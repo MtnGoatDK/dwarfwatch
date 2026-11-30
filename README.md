@@ -31,8 +31,10 @@ for you (their dwarf climbs up to the surface with a green "!").
 - **Day and night** follow your working hours (set them with the ☀ button), with sunrise, sunset and a
   moon.
 - **Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
-  replies and a line per tool call, kept up to date while it works. It is read-only; desktop-app sessions
-  get an **Open in Claude** button to reply there. Each session card has a **Chat** button too. The **◨**
+  replies and a line per tool call, kept up to date while it works. Sessions you start or continue from
+  **＋ New session** can be typed into, with Allow / Deny for Claude's permission questions (see
+  [Typing into sessions](#typing-into-sessions)); others are read-only, and desktop-app sessions get an
+  **Open in Claude** button to reply there. Each session card has a **Chat** button too. The **◨**
   button docks the chat at the side instead (remembered): the overlay window then widens to make room
   and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
   Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
@@ -99,6 +101,31 @@ already uses the port, the server stops and the overlay says so; set `DWARFWATCH
 The chat panel reads the same transcripts (`/api/chat`), only for running sessions and only while the
 panel is open, keeping the latest 400 messages.
 
+### Typing into sessions
+
+**＋ New session** (in the page header and the overlay bar) starts Claude in a folder you pick, with a
+model and a first message, or continues a recent session that is not running anywhere else. Dwarfwatch
+runs those sessions itself through the Claude Code CLI (`claude -p` in its stream-json mode), so you can
+type into them from the chat panel:
+
+- your messages go in from the box at the bottom; **Stop** interrupts a turn, **End** stops the session
+  (continue it later from the same panel or from New session);
+- when Claude wants to run a command or edit a file you have not allowed, the question shows in the
+  chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
+  the session) and **Deny**; the dwarf climbs up for it like for any question;
+- they write their transcripts like any session, so they are dwarves in the mine and can be opened in
+  the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it.
+
+Sessions open in the desktop app or a terminal belong to that process and stay read-only here; they have
+**Open in Claude** instead.
+
+This needs the CLI installed and logged in once (`claude auth login`, the same account as the desktop
+app); Dwarfwatch never sees your credentials. Claude's `AskUserQuestion` tool is turned off in these
+sessions, so it asks in its reply instead. The way the CLI asks for permission over its pipes
+(`--permission-prompt-tool stdio`) is what the Agent SDK uses but is not documented on its own, so a CLI
+update could change it. Starting and steering sessions runs code on your machine, so those requests are
+only accepted from Dwarfwatch's own page (a custom header, our own origin and Host, and POST only).
+
 It serves the page and a small JSON API on `127.0.0.1` only. `mine.js` is the canvas engine that draws
 the mine; `index.html` is the page and the overlay's UI.
 
@@ -119,7 +146,8 @@ The file used to go next to `server.js`; one found there is copied to the data f
 
 ### Your data
 
-Everything stays on your machine. The overlay keeps its window position, and the server keeps the dwarf
+Dwarfwatch itself sends nothing anywhere; sessions you start from it talk to Anthropic through the Claude
+CLI, like any Claude Code session. The overlay keeps its window position, and the server keeps the dwarf
 roster, the ore, your day-and-night hours and the usage calibration, in `%LOCALAPPDATA%\Dwarfwatch\` (`~/.local/share/Dwarfwatch`
 elsewhere). It used to be called Agent Watch; data in an old `AgentWatch` folder is copied over on first
 start, and the old `AGENT_WATCH_*` settings below still work.
@@ -131,9 +159,10 @@ node --test
 ```
 
 The tests (`test/`) cover what the server reads from Claude Code's files: tool calls, tokens, whether a
-turn asked you something, subagents, the roster, ore, schedules and the HTTP guards. They run on made-up
-transcripts in a temporary folder, never on yours. CI runs them on every push, along with a build of the
-overlay.
+turn asked you something, subagents, the roster, ore, schedules, the chat and the HTTP guards. They run on
+made-up transcripts in a temporary folder, never on yours. Starting and steering sessions is tested against
+`tools/fake-claude.js`, a stand-in that speaks the CLI's protocol without calling any model. CI runs them on
+every push, along with a build of the overlay.
 
 ### Building a release
 
@@ -163,6 +192,7 @@ write `demo.gif` (needs Pillow).
 | `CONTEXT_WINDOW` | `1000000` | the context window size the tunnel signs measure against |
 | `DWARFWATCH_PORT` | `4777` | the port the overlay app connects to |
 | `DWARFWATCH_SERVER` | found next to the app | the `server.js` the overlay app starts when none is running |
+| `DWARFWATCH_CLAUDE` | `claude` | the command that runs the Claude Code CLI for sessions started from the chat (quote a path with spaces) |
 
 ## License
 
