@@ -1,14 +1,18 @@
 'use strict';
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
-// Each message asks to use the Write tool; an answer ends the turn; an interrupt stops it. Everything it
-// gets is appended to FAKE_CLAUDE_LOG, with its arguments first.
+// Each message asks to use the Write tool; an answer ends the turn; an interrupt stops it; /effort is
+// answered at once; model and permission mode can be changed. Everything it gets is appended to
+// FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
 
 const log = (o) => { if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(o) + '\n'); };
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 log({ args: process.argv.slice(2) });
 
+const argAfter = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : ''; };
+let model = argAfter('--model') ? 'claude-' + argAfter('--model') + '-5-5' : 'claude-opus-5-5';
+const mode = argAfter('--permission-mode');
 let next = 0, started = false, buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -21,7 +25,13 @@ process.stdin.on('data', (chunk) => {
     const m = JSON.parse(line);
     log(m);
     if (m.type === 'user') {
-      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake' }); }
+      // the real CLI reports manual as "default"
+      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', model, permissionMode: !mode || mode === 'manual' ? 'default' : mode }); }
+      if (/^\/effort /.test(m.message.content)) { // a command: answered at once, no tools
+        out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Set effort level to ' + m.message.content.slice(8) }] } });
+        out({ type: 'result', subtype: 'success', is_error: false, result: 'Set effort level' });
+        continue;
+      }
       out({ type: 'control_request', request_id: 'r-' + ++next, request: {
         subtype: 'can_use_tool', tool_name: 'Write', display_name: 'Write', description: 'a.txt',
         input: { file_path: 'a.txt', content: 'hi' },
@@ -30,6 +40,12 @@ process.stdin.on('data', (chunk) => {
       } });
     } else if (m.type === 'control_response') {
       out({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_model') {
+      model = 'claude-' + m.request.model + '-5-5';
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { model } } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_permission_mode') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { mode: m.request.mode } } });
+      out({ type: 'system', subtype: 'status', status: null, permissionMode: m.request.mode });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });

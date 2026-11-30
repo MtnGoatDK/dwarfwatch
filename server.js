@@ -324,9 +324,12 @@ const chats = new Map(); // transcript file -> chat
 let chatGens = 0;
 const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0 });
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
-// A slash command you typed: the entry starts with its tags (the command's message may come first). Only at
-// the start, so a prompt that just quotes such a tag stays your prompt.
-const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-args>([^<]*)<\/command-args>)?/;
+// A slash command you typed: the entry starts with its tags (the command's message may come before or after
+// its name; Dwarfwatch's own /model and /effort changes write it after). Only at the start, so a prompt that
+// just quotes such a tag stays your prompt.
+const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-message>[^<]*<\/command-message>\s*)?(?:<command-args>([^<]*)<\/command-args>)?/;
+// What a command printed, such as "Set model to sonnet": shown as a note.
+const COMMAND_OUT = /^\s*<local-command-stdout>([\s\S]*?)<\/local-command-stdout>\s*$/;
 
 function chatIngest(c, line) {
   if (!line || line.startsWith('{"type":"api-request')) return;
@@ -388,7 +391,9 @@ function chatIngest(c, line) {
     }
     const command = COMMAND.exec(text);
     if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at }); return; }
-    if (NOT_A_PROMPT.test(text)) return; // command output, shell mode
+    const printed = COMMAND_OUT.exec(text);
+    if (printed) { const note = clip(printed[1].replace(/`/g, ''), 200); if (note) push({ kind: 'note', text: note, at }); return; }
+    if (NOT_A_PROMPT.test(text)) return; // other command output, shell mode
     if (human) for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped'; // never got a result
     push({ kind: human ? 'user' : 'event', text: cut(text), at }); // event: a turn started by something else (a task notification)
   }
@@ -455,11 +460,17 @@ async function chatOf(sessionId, haveVersion) {
 // It uses your own CLI login (claude auth login); Dwarfwatch never sees credentials.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DRIVE_MODELS = ['opus', 'sonnet', 'haiku', 'fable']; // aliases the CLI takes; none: your default model
+const DRIVE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // --effort; none: your default
+// --permission-mode, without bypassPermissions (it skips every check, so not from a web page); none: your
+// default. The CLI reports manual as "default".
+const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
+const modeName = (m) => (m === 'default' ? 'manual' : String(m || ''));
 const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
 const DRIVE_TEXT_MAX = 100000;     // characters in one message
 const DRIVE_GONE_MS = 2 * 60 * 1000; // a session that ended stays listed this long, so its error can be read
 // The CLI, as a command line (quote a path with spaces). Run through the shell, which finds claude.cmd on
-// Windows; everything appended to it is a fixed flag, a UUID or a model name from DRIVE_MODELS.
+// Windows; everything appended to it is a fixed flag, a UUID, or a value from DRIVE_MODELS, DRIVE_EFFORTS
+// or DRIVE_MODES.
 const CLAUDE_CMD = process.env.DWARFWATCH_CLAUDE || 'claude';
 const drivers = new Map(); // session id -> driver
 
@@ -485,6 +496,9 @@ function controlOf(sessionId) {
     pending: [...d.pending.values()].map((p) => ({ id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
+    model: d.model, // the model's full name as the CLI reports it, '' until it has said
+    effort: d.effort, // what was asked for, '' for your default
+    mode: d.mode,
   };
 }
 
@@ -497,16 +511,19 @@ function inputPreview(input) {
   return String(pick).slice(0, 4000);
 }
 
-function startDriver({ id, cwd, model, resume, text }) {
+function startDriver({ id, cwd, model, effort, mode, resume, text }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio',
     '--disallowedTools', 'AskUserQuestion', // its questions need the app's UI; here Claude asks in its reply
     resume ? '--resume' : '--session-id', id];
   if (model) args.push('--model', model);
+  if (effort) args.push('--effort', effort);
+  if (mode) args.push('--permission-mode', mode);
   // its own process group outside Windows, so killTree can end the shell and the CLI together
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
-  const d = { id, cwd, proc, buf: '', busy: false, pending: new Map(), error: '', stderr: '', ended: null, startedAt: Date.now(), next: 0 };
+  const d = { id, cwd, proc, buf: '', busy: false, pending: new Map(), error: '', stderr: '', ended: null, startedAt: Date.now(), next: 0,
+    model: '', effort: effort || '', mode: mode || '', calls: new Map() }; // calls: our control requests awaiting an answer
   drivers.set(id, d);
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', (chunk) => {
@@ -551,6 +568,15 @@ function driverLine(d, line) {
   } else if (m.type === 'control_request') {
     // something this host does not do (the CLI only sends these when asked to, so far)
     writeDriver(d, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported by Dwarfwatch' } });
+  } else if (m.type === 'control_response' && m.response) {
+    // the answer to one of ours: a model or mode change says what it is now
+    const r = m.response, done = d.calls.get(r.request_id);
+    d.calls.delete(r.request_id);
+    if (r.subtype === 'error') d.error = clip(r.error || 'The CLI refused that.', 300);
+    else if (done) done(r.response || {});
+  } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
+    if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
+    if (typeof m.permissionMode === 'string') d.mode = modeName(m.permissionMode);
   } else if (m.type === 'result') {
     d.busy = false;
     d.pending.clear();
@@ -577,10 +603,40 @@ function driveSend(body) {
   return 'This session is not running. Continue it from New session.';
 }
 
+// A choice from a list, or '' when none was given; null when the value is not on the list.
+const pickFrom = (list, v) => (v === undefined || v === null || v === '' ? '' : typeof v === 'string' && list.includes(v) ? v : null);
+
+// Model, effort and permission mode of a running session, like the bar under the Claude app's message box.
+// Model and mode change through the CLI's own requests; effort has none, so it goes in as the /effort
+// command, which the CLI runs as a turn of its own (it shows in the chat).
+function driveSettings(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  const model = pickFrom(DRIVE_MODELS, body.model), effort = pickFrom(DRIVE_EFFORTS, body.effort), mode = pickFrom(DRIVE_MODES, body.mode);
+  if (model === null) return 'Unknown model.';
+  if (effort === null) return 'Unknown effort level.';
+  if (mode === null) return 'Unknown permission mode.';
+  if (!model && !effort && !mode) return 'Nothing to change.';
+  const call = (request, done) => {
+    const rid = 'dw-' + ++d.next;
+    d.calls.set(rid, done);
+    writeDriver(d, { type: 'control_request', request_id: rid, request });
+  };
+  if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; });
+  if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); });
+  if (effort) {
+    sendToDriver(d, '/effort ' + effort); // a short turn of its own; queued behind one that is running
+    d.effort = effort;
+  }
+  return '';
+}
+
 function driveStart(body) {
   if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) return { error: `Dwarfwatch runs at most ${DRIVE_MAX} sessions at once. End one first.` };
-  const model = typeof body.model === 'string' && DRIVE_MODELS.includes(body.model) ? body.model : '';
-  if (body.model && !model) return { error: 'Unknown model.' };
+  const model = pickFrom(DRIVE_MODELS, body.model), effort = pickFrom(DRIVE_EFFORTS, body.effort), mode = pickFrom(DRIVE_MODES, body.mode);
+  if (model === null) return { error: 'Unknown model.' };
+  if (effort === null) return { error: 'Unknown effort level.' };
+  if (mode === null) return { error: 'Unknown permission mode.' };
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (text.length > DRIVE_TEXT_MAX) return { error: 'That message is too long.' };
   if (body.resume !== undefined) {
@@ -590,14 +646,14 @@ function driveStart(body) {
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
-    startDriver({ id, cwd, model, resume: true, text });
+    startDriver({ id, cwd, model, effort, mode, resume: true, text });
     return { id, cwd };
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
   if (!cwd || !path.isAbsolute(cwd) || !isDir(cwd)) return { error: 'Pick an existing folder (a full path).' };
   if (!text) return { error: 'Type the first message.' };
   const id = require('crypto').randomUUID();
-  startDriver({ id, cwd: path.resolve(cwd), model, resume: false, text });
+  startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text });
   return { id, cwd: path.resolve(cwd) };
 }
 
@@ -1378,6 +1434,7 @@ const createServer = () => http.createServer((req, res) => {
       answer: (b) => ({ error: driveAnswer(b) }),
       stop: (b) => ({ error: driveStop(b) }),
       end: (b) => ({ error: driveEnd(b) }),
+      settings: (b) => ({ error: driveSettings(b) }),
     };
     if (!Object.hasOwn(actions, action)) { res.writeHead(404).end(); return; }
     const origin = req.headers.origin;

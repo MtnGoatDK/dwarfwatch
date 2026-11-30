@@ -499,6 +499,19 @@
   }
   .ch-compose textarea:focus { outline: none; border-color: #c8962c; }
   .ch-send { padding: 6px 14px; }
+  /* model · effort · mode, quiet like the app's bar; a picker shows its border only on hover or focus */
+  .ch-opts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; padding: 4px 8px 0; border-top: 1px solid #2c231d; background: #1b1511; }
+  .ch-opts[hidden] { display: none; }
+  .ch-opts + .ch-compose { border-top: 0; padding-top: 4px; }
+  .ch-opt {
+    max-width: 12em; padding: 2px 4px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: #d8c9b4; font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; color-scheme: dark;
+  }
+  .ch-opt:hover, .ch-opt:focus-visible { border-color: #4a3a2c; background: #241b14; outline: none; }
+  .ch-opt:disabled { opacity: .6; cursor: progress; }
+  .ch-opt option { background: #1b1511; color: #f3e9dc; }
+  .ch-fieldrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+  .ch-field select { color-scheme: dark; }
   .ch-send:disabled, .ch-askrow .tv-btn:disabled { opacity: .6; cursor: default; }
   .ch-end { padding: 3px 8px; }
   /* New session */
@@ -1216,6 +1229,11 @@ const chatPanel = (() => {
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button></div>' +
       '<div class="ch-ask"></div>' +
+      '<div class="ch-opts" hidden>' +
+        '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
+        '<select class="ch-opt" data-kind="effort" aria-label="Effort" title="Effort: how hard Claude thinks"></select>' +
+        '<select class="ch-opt" data-kind="mode" aria-label="Permission mode" title="Permission mode: what Claude may do without asking"></select>' +
+      '</div>' +
       '<form class="ch-compose" hidden><textarea rows="1" aria-label="Message to Claude"' +
         ' placeholder="Reply to Claude… (Enter sends, Shift+Enter for a new line)"></textarea>' +
         '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
@@ -1232,6 +1250,7 @@ const chatPanel = (() => {
   $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  for (const sel of el.querySelectorAll('.ch-opt')) sel.addEventListener('change', () => changeSetting(sel));
   $('.tv-close', el).addEventListener('click', () => closeChat());
   $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
   $('.ch-size', el).addEventListener('click', () => setChatSize((chatSize + 1) % CHAT_SIZES.length));
@@ -1495,6 +1514,7 @@ function renderControl(c) {
   $('.ch-stop', chatPanel).hidden = !working;
 
   $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);
+  renderOpts(driven && c.canSend ? c : null);
   const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
   foot.hidden = driven && c.canSend;
   cont.hidden = !(driven && c.ended);
@@ -1510,6 +1530,65 @@ function renderControl(c) {
   chat.asked = key;
   $('.ch-ask', chatPanel).replaceChildren(...pending.map(askEl));
   if (pending.length) { const scroller = $('.ch-scroll', chatPanel); scroller.scrollTop = scroller.scrollHeight; }
+}
+
+// --- model, effort and permission mode, like the bar under the Claude app's message box ---
+const MODEL_CHOICES = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
+const EFFORT_CHOICES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
+const MODE_CHOICES = [['manual', 'Ask'], ['acceptEdits', 'Accept edits'], ['auto', 'Auto'], ['plan', 'Plan'], ['dontAsk', "Don't ask"]];
+const MODE_HELP = {
+  manual: 'Asks before it edits files or runs commands',
+  acceptEdits: 'Edits files without asking; asks before commands',
+  auto: 'Decides by itself what is safe to do without asking',
+  plan: 'Only reads and plans; changes nothing',
+  dontAsk: "Never asks: anything you haven't allowed is denied",
+};
+
+// "claude-opus-5-5" -> "Opus 5.5" (a date or a context-size suffix is dropped)
+function modelLabel(id) {
+  const m = /^(?:claude-)?([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(String(id).replace(/\[.*\]$/, ''));
+  return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id);
+}
+const modelAlias = (id) => (MODEL_CHOICES.find(([alias]) => String(id).toLowerCase().includes(alias)) || [''])[0];
+
+// A picker's options: the choices, with the current one selected; a current value that is not a choice
+// (a model without an alias) is added; none known yet shows the placeholder.
+function fillPicker(sel, choices, current, currentLabel, placeholder) {
+  sel.replaceChildren();
+  if (!current) { const o = make('option', '', placeholder); o.value = ''; o.disabled = true; o.hidden = true; sel.append(o); }
+  else if (!choices.some(([v]) => v === current)) { const o = make('option', '', currentLabel || current); o.value = current; sel.append(o); }
+  for (const [v, label] of choices) { const o = make('option', '', v === current && currentLabel ? currentLabel : label); o.value = v; sel.append(o); }
+  sel.value = current || '';
+}
+
+function renderOpts(c) {
+  const bar = $('.ch-opts', chatPanel);
+  bar.hidden = !c;
+  if (!c) return;
+  for (const sel of bar.querySelectorAll('.ch-opt')) {
+    if (sel.disabled) continue; // being changed: leave it alone
+    const kind = sel.dataset.kind;
+    const value = kind === 'model' ? (modelAlias(c.model) || c.model || '') : kind === 'effort' ? c.effort || '' : c.mode || '';
+    const key = value + '|' + (kind === 'model' ? c.model : '');
+    if (sel.dataset.v === key) continue;
+    sel.dataset.v = key;
+    if (kind === 'model') fillPicker(sel, MODEL_CHOICES, value, c.model ? modelLabel(c.model) : '', 'Model');
+    else if (kind === 'effort') fillPicker(sel, EFFORT_CHOICES, value, '', 'Effort');
+    else fillPicker(sel, MODE_CHOICES, value, '', 'Mode');
+    sel.title = kind === 'model' ? 'Model' + (c.model ? ': ' + c.model : '')
+      : kind === 'effort' ? 'Effort: how hard Claude thinks' + (value ? '' : ' (your default)')
+      : 'Permission mode: ' + (MODE_HELP[value] || 'your default');
+  }
+}
+
+async function changeSetting(sel) {
+  if (!chat.id || !sel.value) return;
+  sel.disabled = true;
+  const out = await sessionAction('settings', { id: chat.id, [sel.dataset.kind]: sel.value });
+  sel.disabled = false;
+  sel.dataset.v = ''; // draw it again from what the session reports
+  if (out.error) chatError(out.error);
+  renderOpts(chat.control);
 }
 
 // The words for "allow, and don't ask again", from what the CLI suggests.
@@ -1588,6 +1667,18 @@ function openNewSession() {
   const model = make('select');
   for (const [v, label] of NEW_MODELS) { const o = make('option', '', label); o.value = v; model.append(o); }
   model.value = store.get('dwarfwatch-new-model') || '';
+  const choose = (choices, saved) => {
+    const sel = make('select');
+    for (const [v, label] of [['', 'Your default'], ...choices]) { const o = make('option', '', label); o.value = v; sel.append(o); }
+    sel.value = choices.some(([v]) => v === saved) ? saved : '';
+    return sel;
+  };
+  const effort = choose(EFFORT_CHOICES, store.get('dwarfwatch-new-effort'));
+  const mode = choose(MODE_CHOICES, store.get('dwarfwatch-new-mode'));
+  const modeHelp = make('p', 'ch-hint');
+  const paintModeHelp = () => set(modeHelp, mode.value ? MODE_HELP[mode.value] : 'Permission mode from your Claude Code settings');
+  mode.addEventListener('change', paintModeHelp);
+  paintModeHelp();
   const text = make('textarea');
   text.rows = 4; text.required = true;
   text.placeholder = 'What should Claude do?';
@@ -1595,7 +1686,9 @@ function openNewSession() {
   const start = make('button', 'tv-btn primary', 'Start');
   start.type = 'submit';
   const field = (label, input) => { const l = make('label', 'ch-field'); l.append(make('span', '', label), input); return l; };
-  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, field('Model', model), field('First message', text),
+  const row = make('div', 'ch-fieldrow');
+  row.append(field('Model', model), field('Effort', effort), field('Mode', mode));
+  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, row, modeHelp, field('First message', text),
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
     error, start);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -1603,11 +1696,13 @@ function openNewSession() {
     e.preventDefault();
     start.disabled = true;
     set(error, '');
-    const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value || undefined, text: text.value });
+    const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value, effort: effort.value, mode: mode.value, text: text.value });
     start.disabled = false;
     if (out.error) { set(error, out.error); return; }
     store.set('dwarfwatch-new-folder', folder.value.trim());
     store.set('dwarfwatch-new-model', model.value);
+    store.set('dwarfwatch-new-effort', effort.value);
+    store.set('dwarfwatch-new-mode', mode.value);
     const parts = folder.value.trim().split(/[\\/]/).filter(Boolean);
     openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
   });
