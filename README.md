@@ -109,7 +109,8 @@ panel is open, keeping the latest 400 messages.
 ### Typing into sessions
 
 **＋ New session** (in the page header and the overlay bar) starts Claude in a folder you pick, with a
-model and a first message, or continues a recent session that is not running anywhere else. Dwarfwatch
+model and a first message, or continues a session that is not running anywhere else: the latest 30, or
+**All** of them, newest first or grouped **By project** (the project with the newest session first). Dwarfwatch
 runs those sessions itself through the Claude Code CLI (`claude -p` in its stream-json mode), so you can
 type into them from the chat panel:
 

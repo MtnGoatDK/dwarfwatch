@@ -721,7 +721,8 @@ function tailLines(file, bytes) {
 }
 
 // Recent sessions that are not running, for "continue a session": newest first, with their folder and
-// the last thing you asked.
+// the last thing you asked. limit Infinity lists them all.
+const recentCache = new Map(); // transcript -> { at, cwd, prompt }, read again only when it changed
 async function recentSessions(limit = 30) {
   const projects = path.join(CLAUDE_DIR, 'projects');
   const files = [];
@@ -740,8 +741,10 @@ async function recentSessions(limit = 30) {
   const out = [];
   for (const f of files) {
     if (out.length >= limit) break;
+    const cached = recentCache.get(f.file);
     let cwd = null, prompt = '';
-    const lines = tailLines(f.file, 256 * 1024);
+    if (cached && cached.at === f.at) ({ cwd, prompt } = cached);
+    const lines = cached && cached.at === f.at ? [] : tailLines(f.file, 256 * 1024);
     for (let i = lines.length - 1; i >= 0 && (!cwd || !prompt); i--) {
       let d;
       try { d = JSON.parse(lines[i]); } catch { continue; }
@@ -753,6 +756,7 @@ async function recentSessions(limit = 30) {
         : Array.isArray(m.content) && !m.content.some((b) => b && b.type === 'tool_result') ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : '');
       if (!prompt && text && !NOT_A_PROMPT.test(text) && !INTERRUPTED.test(text)) prompt = clip(text, 160);
     }
+    recentCache.set(f.file, { at: f.at, cwd, prompt });
     if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
     out.push({ id: f.id, cwd, project: path.basename(cwd) || cwd, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
   }
@@ -1456,7 +1460,9 @@ const createServer = () => http.createServer((req, res) => {
     return;
   }
   if (url === '/api/recent' && req.method === 'GET') {
-    recentSessions().then((list) => {
+    // ?all=1 lists every session, not just the latest
+    const all = new URL(req.url, 'http://localhost').searchParams.get('all') === '1';
+    recentSessions(all ? Infinity : undefined).then((list) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ sessions: list }));
     }, () => res.writeHead(500).end());

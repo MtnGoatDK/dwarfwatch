@@ -540,6 +540,11 @@
   .ch-recentrow b { color: #ffe9b8; white-space: nowrap; }
   .ch-recentrow .ch-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b3a594; }
   .ch-recentrow b { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+  .ch-recent.by-project .ch-recentrow { grid-template-columns: minmax(0, 1fr) auto; padding-left: 18px; }
+  .ch-recenthead { display: flex; align-items: center; gap: 8px; }
+  .ch-recenthead h3 { flex: 1; }
+  .ch-recenthead .tv-btn[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; }
+  .ch-recent h4 { margin: 10px 0 2px; padding: 0 8px; color: #ffe9b8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-age { color: #8a7d6e; font-size: 12px; white-space: nowrap; }
   .ch-state[data-k="ended"] { color: #8a7d6e; }
   .ch-foot { flex: none; padding: 5px 12px; border-top: 1px solid #2c231d; color: #8a7d6e; background: #1b1511; font-size: 11px; text-align: center; }
@@ -1713,33 +1718,65 @@ function openNewSession() {
     openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
   });
   const recent = make('div', 'ch-recent');
-  recent.append(make('h3', '', 'Or continue a recent session'), make('p', 'ch-hint', 'Loading…'));
   view.append(form, recent);
   showNewView(true);
   (folder.value ? text : folder).focus();
   loadRecent(recent, list);
 }
 
+// The sessions you can continue: the latest or all of them, newest first or grouped by folder (the
+// folder with the newest session first). Both choices are remembered.
 async function loadRecent(box, folders) {
+  const all = store.get('dwarfwatch-recent-all') === '1', byProject = store.get('dwarfwatch-recent-group') === 'project';
+  const head = make('div', 'ch-recenthead');
+  const toggle = (label, title, on, key, value) => {
+    const b = make('button', 'tv-btn', label);
+    b.type = 'button'; b.title = title;
+    b.setAttribute('aria-pressed', String(on));
+    b.addEventListener('click', () => { store.set(key, on ? '' : value); loadRecent(box, folders); });
+    return b;
+  };
+  head.append(make('h3', '', all ? 'Or continue any session' : 'Or continue a recent session'),
+    toggle('All', 'List every session, not just the latest 30', all, 'dwarfwatch-recent-all', '1'),
+    toggle('By project', 'Group the sessions by their folder', byProject, 'dwarfwatch-recent-group', 'project'));
+  const hint = make('p', 'ch-hint', 'Loading…');
+  box.replaceChildren(head, hint);
+  box.classList.toggle('by-project', byProject);
   let sessions = [];
-  try { sessions = (await (await fetch('/api/recent', { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
-  const hint = $('.ch-hint', box);
+  try { sessions = (await (await fetch('/api/recent' + (all ? '?all=1' : ''), { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
+  if (!box.contains(hint)) return; // a toggle was clicked meanwhile
   set(hint, sessions.length ? "Picks up where it left off. Don't open it in the Claude app while it runs here." : 'No other sessions found.');
-  for (const cwd of [...new Set(sessions.map((s) => s.cwd))].slice(0, 12)) { const o = make('option'); o.value = cwd; folders.append(o); }
-  const now = Date.now();
+  if (!folders.childElementCount) {
+    for (const cwd of [...new Set(sessions.map((s) => s.cwd))].slice(0, 12)) { const o = make('option'); o.value = cwd; folders.append(o); }
+  }
+  const groups = new Map(); // cwd -> sessions, in the order of their newest session
   for (const s of sessions) {
-    const b = make('button', 'ch-recentrow');
-    b.type = 'button';
-    b.disabled = s.missing;
-    b.append(make('b', '', s.project), make('span', 'ch-detail', s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
-    b.title = `${s.cwd}\n${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
-    b.addEventListener('click', async () => {
-      b.disabled = true;
-      const out = await sessionAction('start', { resume: s.id });
-      if (out.error) { b.disabled = false; set(hint, out.error); return; }
-      openChat(out.id, false, { name: s.project, cwd: s.cwd });
-    });
-    box.append(b);
+    const key = byProject ? s.cwd : '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const now = Date.now();
+  for (const [cwd, list] of groups) {
+    if (byProject) {
+      const h = make('h4', '', `${list[0].project} · ${list.length}`);
+      h.title = cwd;
+      box.append(h);
+    }
+    for (const s of list) {
+      const b = make('button', 'ch-recentrow');
+      b.type = 'button';
+      b.disabled = s.missing;
+      if (!byProject) b.append(make('b', '', s.project));
+      b.append(make('span', 'ch-detail', s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
+      b.title = `${s.cwd}\n${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        const out = await sessionAction('start', { resume: s.id });
+        if (out.error) { b.disabled = false; set(hint, out.error); return; }
+        openChat(out.id, false, { name: s.project, cwd: s.cwd });
+      });
+      box.append(b);
+    }
   }
 }
 

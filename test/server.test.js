@@ -642,3 +642,21 @@ test('http: a session started with model, effort and mode, then changed while it
     server.close();
   }
 });
+
+test('recent sessions: newest first, limited unless all are asked for, changes read again', async () => {
+  const dir = path.join(CLAUDE, 'projects', 'C--work-recent');
+  fs.mkdirSync(dir, { recursive: true });
+  const ids = [1, 2, 3].map((n) => `0000000${n}-0000-4000-8000-000000000000`);
+  ids.forEach((id, i) => {
+    const file = path.join(dir, `${id}.jsonl`);
+    fs.writeFileSync(file, JSON.stringify({ ...user(`prompt ${i + 1}`), cwd: tmp }) + '\n');
+    fs.utimesSync(file, new Date(2030, 0, 1, 0, i), new Date(2030, 0, 1, 0, i));
+  });
+  const mine = (list) => list.filter((s) => ids.includes(s.id));
+  assert.deepEqual(mine(await dw.recentSessions(Infinity)).map((s) => s.prompt), ['prompt 3', 'prompt 2', 'prompt 1']);
+  assert.equal((await dw.recentSessions(2)).length, 2);
+  const file = path.join(dir, `${ids[0]}.jsonl`);
+  fs.appendFileSync(file, JSON.stringify(user('later')) + '\n');
+  fs.utimesSync(file, new Date(2030, 0, 2), new Date(2030, 0, 2));
+  assert.equal(mine(await dw.recentSessions(Infinity))[0].prompt, 'later');
+});
