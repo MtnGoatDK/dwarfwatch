@@ -30,7 +30,14 @@ for you (their dwarf climbs up to the surface with a green "!").
   that grows over time. No ore is lost to restarts or closed sessions.
 - **Day and night** follow your working hours (set them with the ☀ button), with sunrise, sunset and a
   moon.
-- **Click a dwarf or a sign** to open that session in the Claude desktop app.
+- **Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
+  replies and a line per tool call, kept up to date while it works. It is read-only; desktop-app sessions
+  get an **Open in Claude** button to reply there. Each session card has a **Chat** button too. The **◨**
+  button docks the chat at the side instead (remembered): the overlay window then widens to make room
+  and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
+  Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
+  edge for the default width. The width is remembered. In the overlay, resizing takes the room from the
+  mine and keeps the window's size, until the mine is down to 200px; only then does the window grow.
 
 ## Download (Windows)
 
@@ -88,6 +95,9 @@ already uses the port, the server stops and the overlay says so; set `DWARFWATCH
   (`%LOCALAPPDATA%\Claude-Data\…\claude-code-sessions\…\local_….json`), only for which session started
   which (`spawnedFrom`) and its pull requests (`prs`). That file is not documented and has only been
   seen on Windows; without it every session is simply its own gallery off the main shaft, with no PRs.
+
+The chat panel reads the same transcripts (`/api/chat`), only for running sessions and only while the
+panel is open, keeping the latest 400 messages.
 
 It serves the page and a small JSON API on `127.0.0.1` only. `mine.js` is the canvas engine that draws
 the mine; `index.html` is the page and the overlay's UI.

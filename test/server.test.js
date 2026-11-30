@@ -351,6 +351,55 @@ test('usage: scaled by the calibration, and recalibrated when new numbers are ty
   assert.equal(dw.usage().weekly.percent, 30);
 });
 
+// --- the chat panel ---------------------------------------------------------------------------------
+
+test('chat: prompts, replies and tool calls, in order and each once', () => {
+  const c = dw.freshChat();
+  const entries = [
+    { ...user('fix the bug'), uuid: 'u1' },
+    { ...assistant([text('Looking.'), toolUse('t1', 'Read', { file_path: '/x/app.js' })]), uuid: 'a1' },
+    { ...assistant([text('Looking.'), toolUse('t1', 'Read', { file_path: '/x/app.js' })]), uuid: 'a1' }, // written again
+    { ...user([toolResult('t1')]), uuid: 'u2' },
+    { ...assistant([toolUse('t2', 'Bash', { command: 'npm test' })], { id: 'msg_2' }), uuid: 'a2' },
+    { ...user([toolResult('t2', true)]), uuid: 'u3' },
+    { ...user('<command-name>/compact</command-name>\n<command-args>keep tests</command-args>'), uuid: 'u4' },
+    { ...user('<local-command-stdout>Compacted</local-command-stdout>'), uuid: 'u5' },
+    { ...user('summary of before', { isCompactSummary: true }), uuid: 'u6' },
+    { ...user('hook context', { isMeta: true }), uuid: 'u7' },
+    { ...user('<task-notification>agent done</task-notification>', { origin: { kind: 'task' } }), uuid: 'u8' },
+    { ...assistant([toolUse('t3', 'Edit', { file_path: '/x/b.js' }), { type: 'thinking', thinking: 'hm' }], { id: 'msg_3' }), uuid: 'a3' },
+    { ...user([text('[Request interrupted by user]')]), uuid: 'u9' },
+  ];
+  for (const e of entries) dw.chatIngest(c, JSON.stringify(e));
+  assert.deepEqual(c.messages.map((m) => [m.kind, m.text || `${m.tool} ${m.detail} ${m.state}`]), [
+    ['user', 'fix the bug'],
+    ['assistant', 'Looking.'],
+    ['tool', 'Read app.js ok'],
+    ['tool', 'Bash npm test error'],
+    ['user', '/compact keep tests'],
+    ['note', 'Conversation compacted'],
+    ['event', '<task-notification>agent done</task-notification>'],
+    ['tool', 'Edit b.js stopped'],
+    ['note', 'Interrupted'],
+  ]);
+  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'each message numbered once');
+});
+
+test('chat: only the latest messages are kept, read incrementally from the file', () => {
+  const file = path.join(tmp, 'chat.jsonl');
+  const many = Array.from({ length: 450 }, (_, i) => ({ ...user('prompt ' + i), uuid: 'p' + i }));
+  fs.writeFileSync(file, jsonl(many));
+  const c = dw.readChat(file);
+  assert.equal(c.messages.length, 400);
+  assert.equal(c.messages[0].text, 'prompt 50');
+  const v = c.version;
+  assert.equal(dw.readChat(file).version, v, 'nothing new: same version');
+  fs.appendFileSync(file, jsonl([{ ...assistant([text('done')]), uuid: 'x' }]));
+  const again = dw.readChat(file);
+  assert.ok(again.version > v);
+  assert.equal(again.messages.at(-1).text, 'done');
+});
+
 // --- the HTTP server --------------------------------------------------------------------------------
 
 function request(port, { method = 'GET', url = '/', host = 'localhost', headers = {}, body } = {}) {
@@ -414,6 +463,16 @@ test('http: guards, the page and the state of a live session', async () => {
     assert.deepEqual(s.feed.map((f) => f.detail), ['a.js']);
     assert.equal(s.pricing.tier, 'gold');
     assert.equal(typeof s.dwarf.id, 'string');
+
+    const chat = await request(port, { url: '/api/chat?id=live-1' });
+    assert.equal(chat.status, 200);
+    const c = JSON.parse(chat.body);
+    assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool']);
+    assert.equal(c.messages[0].text, 'make it so');
+    assert.deepEqual(JSON.parse((await request(port, { url: '/api/chat?id=live-1&v=' + c.version })).body), { version: c.version, same: true });
+    assert.equal((await request(port, { url: '/api/chat?id=not-running' })).status, 404, 'only running sessions');
+    assert.equal((await request(port, { url: '/api/chat?id=' + encodeURIComponent('../../x') })).status, 404);
+    assert.equal((await request(port, { url: '/api/chat?id=live-1', host: 'evil.test' })).status, 403, 'foreign Host');
 
     const settings = { method: 'POST', url: '/api/settings', headers: { 'X-Dwarfwatch': '1' } };
     const ok = await request(port, { ...settings, body: JSON.stringify({ schedule: { days: [1, 2], windows: [['08:00', '16:00']] } }) });

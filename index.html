@@ -360,6 +360,112 @@
   .tv-actions { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
   .tv-note { color: #b3a594; align-self: center; }
 
+  /* the chat panel: one session's conversation, read-only, over the mine like the tavern. Solid, and the
+     text in a column of comfortable width, at the size chosen with the Aa button (--ch-font). */
+  .tavern.chat { background: #17120e; --ch-font: 14px; }
+  .ch-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .ch-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-state { flex: none; color: #b3a594; white-space: nowrap; }
+  .ch-state[data-k="busy"] { color: #8fc0ff; }
+  .ch-state[data-k="ready"] { color: #3ddc97; }
+  .ch-size { padding: 3px 8px; }
+  .ch-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .ch-scroll:focus-visible { outline: 2px solid #c8962c; outline-offset: -2px; }
+  .ch-list {
+    max-width: 48em; margin: 0 auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px;
+    font-size: var(--ch-font); line-height: 1.6; color: #efe4d4;
+  }
+  .ch-sep { display: flex; align-items: center; gap: 10px; color: #8a7d6e; font-size: .78em; }
+  .ch-sep::before, .ch-sep::after { content: ""; flex: 1; height: 1px; background: #33281f; }
+  .ch-user { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .ch-bubble {
+    padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: #3d3024; color: #fff3dc;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .ch-time { font-size: .74em; color: #8a7d6e; }
+  .ch-reply { overflow-wrap: anywhere; }
+  .ch-reply > * { margin: 0; }
+  .ch-reply > * + * { margin-top: .7em; }
+  .ch-label { font-size: .72em; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: #c8962c; }
+  .ch-reply > .ch-label + * { margin-top: .15em; }
+  .ch-h { font-weight: 700; color: #ffe9b8; line-height: 1.35; }
+  .ch-h[data-level="1"] { font-size: 1.25em; }
+  .ch-h[data-level="2"] { font-size: 1.12em; }
+  .ch-reply > .ch-h:not(:first-child) { margin-top: 1.1em; }
+  .ch-reply b { color: #fff3dc; font-weight: 650; }
+  .ch-li { display: flex; gap: .45em; }
+  .ch-li + .ch-li { margin-top: .3em; }
+  .ch-mark { flex: none; min-width: 1.3em; text-align: right; color: #c8962c; font-variant-numeric: tabular-nums; }
+  .ch-li-body { min-width: 0; }
+  .ch-reply blockquote { padding-left: 10px; border-left: 3px solid #4a3a2c; color: #cbbca7; }
+  .ch-reply hr { border: 0; border-top: 1px solid #3a2e24; }
+  .ch-reply a { color: #8fc0ff; }
+  .ch-ref { color: #e8c98c; text-decoration: underline dotted; text-underline-offset: 2px; }
+  .ch-list code { font: .88em/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  .ch-list :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: #2c231d; color: #f5d9a8; }
+  .ch-list pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: #0e0b08; border: 1px solid #2c231d; overflow: auto; }
+  .ch-table { overflow: auto; }
+  .ch-table table { border-collapse: collapse; font-size: .92em; }
+  .ch-table th, .ch-table td { border: 1px solid #3a2e24; padding: 4px 10px; text-align: left; vertical-align: top; }
+  .ch-table th { background: #241b14; color: #ffe9b8; }
+  .ch-note { align-self: center; max-width: 90%; color: #8a7d6e; font-style: italic; font-size: .85em; text-align: center; overflow-wrap: anywhere; }
+  /* tool calls: one quiet line each; a run of them folds into one line you can open */
+  .ch-tool, .ch-tools > summary {
+    display: flex; gap: 8px; align-items: center; min-width: 0;
+    color: #a89a88; font-size: .82em; line-height: 1.5; white-space: nowrap; overflow: hidden;
+  }
+  .ch-tool b, .ch-tools > summary b { font-weight: 600; color: #d8c9b4; }
+  .ch-detail { overflow: hidden; text-overflow: ellipsis; }
+  .ch-tool::before, .ch-tools > summary::before {
+    content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #6ea8fe;
+  }
+  .chat [data-state="ok"]::before { background: #3ddc97; }
+  .chat [data-state="error"]::before { background: #f97066; }
+  .chat [data-state="stopped"]::before { background: #6b5f52; }
+  .chat [data-state="running"]::before { animation: ch-pulse 1.2s ease-in-out infinite; }
+  @keyframes ch-pulse { 50% { opacity: .3; } }
+  .ch-tools > summary { cursor: pointer; list-style: none; padding: 2px 6px; margin: 0 -6px; border-radius: 6px; }
+  .ch-tools > summary::-webkit-details-marker { display: none; }
+  .ch-tools > summary:hover { background: #221a14; }
+  .ch-fold { flex: none; color: #8a7d6e; }
+  .ch-fold::after { content: "▸"; }
+  .ch-tools[open] .ch-fold::after { content: "▾"; }
+  .ch-fail { flex: none; color: #f97066; }
+  .ch-tools > .ch-tool { padding-left: 15px; margin-top: 3px; }
+  .ch-jump {
+    position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); z-index: 1;
+    border: 0; border-radius: 999px; padding: 5px 14px; background: #c8962c; color: #2a1c05;
+    font: 600 12px system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  }
+  .ch-jump:hover, .ch-jump:focus-visible { background: #e0aa38; }
+  .ch-jump[hidden] { display: none; }
+  /* docked: a column down the right of the window instead of over the mine, which narrows to make room.
+     In the overlay app the window widens by exactly --chat-w, so the mine keeps its size there. */
+  :root { --chat-w: clamp(260px, 42vw, 520px); }
+  body.overlay { --chat-w: min(360px, 55vw); }
+  body.overlay.app { --chat-w: 360px; }
+  body.chat-docked { padding-right: var(--chat-w); }
+  .tavern.chat.docked {
+    position: fixed; inset: 0 0 0 auto; width: var(--chat-w); z-index: 5;
+    border-left: 1px solid #3a2e24; box-shadow: -6px 0 20px rgba(0, 0, 0, .3);
+  }
+  .ch-dock { padding: 3px 8px; }
+  /* the docked panel's left edge: drag (or arrow keys) to resize, double-click for the default width */
+  .ch-grip { display: none; }
+  .docked .ch-grip {
+    display: block; position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 2;
+    cursor: ew-resize; touch-action: none; outline: none;
+  }
+  .docked .ch-grip::after {
+    content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s;
+  }
+  .docked .ch-grip:hover::after, .docked .ch-grip:focus-visible::after, .chat.resizing .ch-grip::after { background: #c8962c; }
+  body.chat-resizing { cursor: ew-resize; user-select: none; }
+  .docked .ch-title { flex-direction: column; align-items: flex-start; gap: 0; } /* narrow: status under the name */
+  .docked .ch-title h2 { max-width: 100%; }
+  .docked .ch-state { font-size: 11px; }
+  .ch-foot { flex: none; padding: 5px 12px; border-top: 1px solid #2c231d; color: #8a7d6e; background: #1b1511; font-size: 11px; text-align: center; }
+
   .sc-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: grid; gap: 14px; align-content: start; }
   .sc-body h3 { margin: 0 0 6px; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .sc-days { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -450,7 +556,8 @@
   <article class="card">
     <div class="top">
       <div class="who"><h3 class="name"></h3><p class="cwd"></p><p class="miner"></p></div>
-      <button class="open-btn" type="button" hidden title="Open this session in the Claude app">Open in Claude</button>
+      <button class="chat-btn open-btn" type="button" title="Show this session's conversation over the mine">Chat</button>
+      <button class="open-btn claude-btn" type="button" hidden title="Open this session in the Claude app">Open in Claude</button>
       <span class="pill"></span>
     </div>
     <p class="prompt" hidden><span class="prompt-text"></span></p>
@@ -574,7 +681,7 @@ function renderCard(el, s, now, contextWindow) {
   renderExtras(el, s, now, contextWindow);
   const state = stateOf(s);
   el.dataset.state = state;
-  $('.open-btn', el).hidden = !s.openable;
+  $('.claude-btn', el).hidden = !s.openable;
   set($('.miner', el), '⛏ ' + (s.dwarf ? crewName(s.dwarf) + ' · level ' + s.dwarf.level : Mine.dwarfName(s.id))); // the session's dwarf in the mine
   set($('.name', el), s.name);
   const cwd = $('.cwd', el);
@@ -621,7 +728,8 @@ function render(state) {
       el.feedRows = new Map();
       el.crewRows = new Map();
       const id = s.id;
-      $('.open-btn', el).addEventListener('click', () => openInClaude(id));
+      $('.claude-btn', el).addEventListener('click', () => openInClaude(id));
+      $('.chat-btn', el).addEventListener('click', () => openChat(id, true));
       cards.set(s.id, el);
     }
     renderCard(el, s, now, state.contextWindow || 1000000);
@@ -729,7 +837,7 @@ const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finish
 function setMini(on) {
   miniOn = on;
   store.set('dwarfwatch-mini', on ? '1' : '0');
-  if (on) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); }
+  if (on) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); if (!chatDock) closeChat(); }
   paintMini();
 }
 function paintMini() {
@@ -778,6 +886,7 @@ async function popOut() {
   win.document.body.append(overlayBar, overlayUsage, miniList, mineEl);
   mineEl.dataset.fit = 'both';
   paintMini();
+  placeChat(); // a docked chat follows the mine into the pop-out
   $('#popped').hidden = false;
   Mine.attach(mineEl, win);
   restartPolling();
@@ -790,6 +899,7 @@ async function popOut() {
     delete mineEl.dataset.fit;
     $('#popped').after(mineEl);
     $('#popped').hidden = true;
+    placeChat(); // and back
     Mine.attach(mineEl, window);
     restartPolling();
   });
@@ -932,7 +1042,7 @@ function renderMini(groups) {
         row.className = 'mini-row';
         row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
         const id = s.id;
-        row.addEventListener('click', () => pickSession(id));
+        row.addEventListener('click', () => jumpToSession(id));
         miniList.rows.set(s.id, row);
       }
       const project = s.cwd.split(/[\\/]/).filter(Boolean).pop() || s.cwd;
@@ -942,7 +1052,7 @@ function renderMini(groups) {
       set($('.m-detail', row), key === 'busy' ? step : project);
       set($('.m-age', row), fmtAge(now - sinceOf(s)));
       row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
-        '\n' + (s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
+        '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
       return row;
     });
     placeInOrder($('.mini-rows', sec), rows);
@@ -971,10 +1081,11 @@ function openInClaude(id) {
     .catch((err) => console.warn('Could not open the session in Claude:', err));
 }
 
-// Clicking a dwarf or a tunnel sign opens that session in Claude when it is a desktop-app session;
-// otherwise it shows the session's card (from an overlay: the full page at that card).
-// The mini list's rows do the same.
-function pickSession(id) {
+// The mini list's rows open a session in Claude when it is a desktop-app session; otherwise they show
+// the session's card (from an overlay: the full page at that card). The mine itself is hidden in mini
+// mode, so the chat panel (which lives over the mine) is not used there.
+function jumpToSession(id) {
+  if (chatDock) { openChat(id); return; } // docked at the side, the chat needs no mine
   const s = sessionsById.get(id);
   if (s && s.openable) {
     openInClaude(id);
@@ -986,7 +1097,7 @@ function pickSession(id) {
   showCard(id);
 }
 Mine.init(mineEl, {
-  onSelect: pickSession,
+  onSelect: (id) => openChat(id), // a dwarf or a tunnel sign: that session's conversation
   onLodge() { openCrew(); }, // the tavern: the whole crew
   // ore: a lump landing in a cart, and a load tipped onto the store. Only the view the server picked to
   // report calls these (see server.js); the server keeps the carts and the store.
@@ -998,6 +1109,451 @@ function postOre(body, done) {
   fetch('/api/ore', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify(body) })
     .catch((err) => console.warn('Could not report the ore:', err))
     .finally(done);
+}
+
+// --- the chat panel: one session's conversation -----------------------------------
+// Read-only: your prompts, Claude's replies and the tool calls, from the session's transcript
+// (server.js /api/chat). It lives inside the mine element like the tavern, so it opens over the scene
+// wherever the scene is. Replying still happens in Claude; "Open in Claude" is there for desktop sessions.
+// Each message has a number (n) from the server, so a refresh only draws what is new or changed: what you
+// are reading, selecting or have unfolded stays put.
+const CHAT_SIZES = [['Small', 12.5], ['Medium', 14], ['Large', 16]];
+const CHAT_GAP_MS = 20 * 60 * 1000; // a pause this long gets a time line
+let chatSize = Number(store.get('dwarfwatch-chat-size') ?? 1);
+if (!CHAT_SIZES[chatSize]) chatSize = 1;
+const nearBottom = (sc) => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
+
+const chatPanel = (() => {
+  const el = document.createElement('section');
+  el.className = 'tavern chat';
+  el.hidden = true;
+  el.setAttribute('role', 'dialog');
+  el.innerHTML = '<div class="ch-grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the chat"' +
+    ' title="Drag to resize · double-click for the default width"></div>' +
+    '<div class="tv-head"><div class="ch-title"><h2></h2><span class="ch-state"></span></div>' +
+    '<button type="button" class="tv-btn ch-dock"></button>' +
+    '<button type="button" class="tv-btn ch-size">Aa</button>' +
+    '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
+    '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
+    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div></div>' +
+    '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
+    '<div class="ch-foot">Read-only. Reply to the session where it runs.</div>';
+  const scroller = $('.ch-scroll', el);
+  $('.tv-close', el).addEventListener('click', () => closeChat());
+  $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
+  $('.ch-size', el).addEventListener('click', () => setChatSize((chatSize + 1) % CHAT_SIZES.length));
+  $('.ch-dock', el).addEventListener('click', () => setChatDock(!chatDock));
+  // Resizing measures in screen pixels: in the overlay app the window itself moves as it widens, which
+  // would throw off positions measured inside the page.
+  const grip = $('.ch-grip', el);
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    drag = { x: e.screenX, w: el.getBoundingClientRect().width };
+    el.classList.add('resizing');
+    el.ownerDocument.body.classList.add('chat-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => { if (drag) setChatWidth(drag.w + (drag.x - e.screenX)); });
+  const endDrag = () => {
+    if (!drag) return;
+    drag = null;
+    el.classList.remove('resizing');
+    el.ownerDocument.body.classList.remove('chat-resizing');
+  };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('lostpointercapture', endDrag);
+  grip.addEventListener('dblclick', () => setChatWidth(null));
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 80 : 20, w = el.getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') setChatWidth(w + step);
+    else if (e.key === 'ArrowRight') setChatWidth(w - step);
+    else return;
+    e.preventDefault();
+  });
+  $('.ch-jump', el).addEventListener('click', () => { scroller.scrollTop = scroller.scrollHeight; });
+  scroller.addEventListener('scroll', () => { if (nearBottom(scroller)) $('.ch-jump', el).hidden = true; });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeChat(); } });
+  mineEl.append(el);
+  return el;
+})();
+// units: what is drawn, by key -> { sig, el }; open: the folded tool runs you opened
+const chat = { id: null, version: null, timer: 0, busy: false, units: new Map(), open: new Set(), lastN: -1, drawn: false };
+setChatSize(chatSize);
+
+// Docked or over the mine: remembered. Docked, the panel lives in the body of whichever document shows the
+// mine (the page, the overlay, the pop-out) and that body makes room for it; over the mine, it lives in the
+// mine element like the tavern. The overlay app is told the panel's width while a docked chat is open
+// ({ type: 'chat', width }; 0 when it closes): it widens the window for it on opening, takes a resize out of
+// the mine first, and gives all the added width back on closing.
+const CHAT_APP_W = 360; // css px, until you resize it; matches --chat-w in the overlay app
+let chatDock = store.get('dwarfwatch-chat-dock') === '1';
+let chatAppWidth = -1; // what the overlay app was last asked to add (-1: nothing said yet, so a reload resets it)
+if (appHost) document.body.classList.add('app');
+
+function setChatDock(on) {
+  chatDock = on;
+  store.set('dwarfwatch-chat-dock', on ? '1' : '0');
+  if (!on && !chatPanel.hidden) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); } // they share the mine
+  if (!on && miniOn && overlayBar) closeChat(); // over a mine that the mini view hides: nowhere to show it
+  placeChat();
+  const scroller = $('.ch-scroll', chatPanel);
+  scroller.scrollTop = scroller.scrollHeight;
+}
+// The docked width you dragged to, remembered separately for the full page, the small windows (overlay
+// tab, pop-out) and the overlay app; none saved means the default from the CSS (--chat-w).
+const CHAT_MIN_W = 260;
+const chatWidthKey = () => 'dwarfwatch-chat-w-' + (appHost ? 'app' : overlayMode || pip ? 'small' : 'page');
+function savedChatWidth() {
+  const w = Number(store.get(chatWidthKey()));
+  return w >= CHAT_MIN_W ? w : null;
+}
+// How wide the panel can be shown: the mine keeps some room.
+function maxChatWidth(doc) {
+  return Math.max(CHAT_MIN_W, doc.defaultView.innerWidth - (doc === document && !overlayMode ? 240 : 120));
+}
+let chatPlaceFrame = 0;
+function setChatWidth(w) { // null: back to the default
+  const doc = mineEl.ownerDocument;
+  // The overlay app takes a wider panel's room from the mine first and widens its window only when the
+  // mine runs short (OverlayForm.cs), so there the width you drag to is kept even before the window has
+  // caught up; it is shown at most maxChatWidth until then.
+  const max = appHost ? 1000 : maxChatWidth(doc);
+  store.set(chatWidthKey(), w === null ? '' : String(Math.round(Math.min(max, Math.max(CHAT_MIN_W, w)))));
+  // about once a frame at most: each one may resize the overlay app's window (a timer, not
+  // requestAnimationFrame, which never fires while the window is in the background)
+  if (!chatPlaceFrame) chatPlaceFrame = setTimeout(() => { chatPlaceFrame = 0; placeChat(); }, 16);
+}
+window.addEventListener('resize', () => { if (chatDock && !chatPanel.hidden) placeChat(); });
+
+function placeChat() {
+  const doc = mineEl.ownerDocument, open = !chatPanel.hidden;
+  const w = savedChatWidth();
+  for (const d of [document, pip && pip.document]) if (d) d.body.style.removeProperty('--chat-w');
+  if (w) doc.body.style.setProperty('--chat-w', Math.min(w, maxChatWidth(doc)) + 'px');
+  chatPanel.classList.toggle('docked', chatDock);
+  const home = chatDock ? doc.body : mineEl;
+  if (chatPanel.parentNode !== home) home.append(chatPanel);
+  document.body.classList.toggle('chat-docked', chatDock && open && doc === document);
+  if (pip) pip.document.body.classList.toggle('chat-docked', chatDock && open && doc === pip.document);
+  const b = $('.ch-dock', chatPanel);
+  b.textContent = chatDock ? '▣' : '◨';
+  b.title = chatDock ? 'Show the chat over the mine' : 'Dock the chat at the side, next to the mine';
+  b.setAttribute('aria-label', b.title);
+  const want = appHost && chatDock && open ? w || CHAT_APP_W : 0;
+  if (appHost && want !== chatAppWidth) { chatAppWidth = want; appHost.postMessage({ type: 'chat', width: want }); }
+}
+placeChat();
+
+function setChatSize(i) {
+  const scroller = $('.ch-scroll', chatPanel), follow = nearBottom(scroller);
+  chatSize = i;
+  store.set('dwarfwatch-chat-size', String(i));
+  chatPanel.style.setProperty('--ch-font', CHAT_SIZES[i][1] + 'px');
+  const b = $('.ch-size', chatPanel);
+  b.title = `Text size: ${CHAT_SIZES[i][0]} (click for ${CHAT_SIZES[(i + 1) % CHAT_SIZES.length][0].toLowerCase()})`;
+  b.setAttribute('aria-label', b.title);
+  if (follow) scroller.scrollTop = scroller.scrollHeight;
+}
+
+function openChat(id, fromCard) {
+  if (!sessionsById.has(id)) return;
+  if (!chatDock) { // over the mine, it would cover these
+    if (!crewPanel.hidden) closeCrew();
+    if (!schedulePanel.hidden) closeSchedule(false);
+  }
+  if (chat.id !== id) {
+    Object.assign(chat, { id, version: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
+    $('.ch-list', chatPanel).replaceChildren();
+    $('.ch-jump', chatPanel).hidden = true;
+  }
+  chatPanel.hidden = false;
+  placeChat();
+  paintChatHead();
+  if (fromCard && !chatDock && !pip && !overlayMode) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $('.tv-close', chatPanel).focus({ preventScroll: true });
+  loadChat();
+  clearInterval(chat.timer);
+  chat.timer = setInterval(loadChat, 2000);
+}
+function closeChat() {
+  chatPanel.hidden = true;
+  chat.id = null; chat.version = null;
+  clearInterval(chat.timer);
+  placeChat();
+}
+function paintChatHead() {
+  const s = sessionsById.get(chat.id);
+  if (!s) return;
+  const state = stateOf(s);
+  set($('h2', chatPanel), s.name);
+  chatPanel.setAttribute('aria-label', 'Conversation: ' + s.name);
+  $('h2', chatPanel).title = s.cwd;
+  const st = $('.ch-state', chatPanel);
+  st.dataset.k = state;
+  set(st, state === 'busy' ? 'Working' : state === 'done' ? 'Finished' : 'Needs your input');
+  $('.ch-open', chatPanel).hidden = !s.openable;
+}
+
+async function loadChat() {
+  if (chat.busy || !chat.id) return;
+  chat.busy = true;
+  const id = chat.id;
+  try {
+    paintChatHead();
+    const res = await fetch('/api/chat?id=' + encodeURIComponent(id) + (chat.version === null ? '' : '&v=' + chat.version), { cache: 'no-store' });
+    if (id !== chat.id) return; // switched to another session meanwhile
+    if (res.status === 404) { chatNote('This session is no longer running, or has no transcript yet.'); return; }
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    if (id !== chat.id || data.same) return;
+    chat.version = data.version;
+    renderChat(data.messages || []);
+  } catch {
+    if (id === chat.id) chatNote('Could not reach the server.');
+  } finally {
+    chat.busy = false;
+  }
+}
+
+function chatNote(text) {
+  $('.ch-list', chatPanel).replaceChildren(noteEl(text));
+  Object.assign(chat, { version: null, units: new Map(), lastN: -1, drawn: false });
+}
+
+function renderChat(messages) {
+  const scroller = $('.ch-scroll', chatPanel), list = $('.ch-list', chatPanel);
+  const follow = !chat.drawn || nearBottom(scroller); // keep following the newest unless you scrolled up
+  const units = messages.length ? chatUnits(messages) : [{ key: 'empty', sig: '', build: () => noteEl('No messages yet.') }];
+  const next = new Map(), els = [];
+  for (const u of units) {
+    let have = chat.units.get(u.key);
+    if (!have || have.sig !== u.sig) have = { sig: u.sig, el: u.build() };
+    next.set(u.key, have);
+    els.push(have.el);
+  }
+  const keep = new Set(els);
+  for (const el of [...list.children]) if (!keep.has(el)) el.remove();
+  placeInOrder(list, els);
+  chat.units = next;
+  const lastN = messages.length ? messages[messages.length - 1].n : -1;
+  if (follow) scroller.scrollTop = scroller.scrollHeight;
+  else if (lastN !== chat.lastN) $('.ch-jump', chatPanel).hidden = false;
+  chat.lastN = lastN;
+  chat.drawn = true;
+}
+
+// What to draw: a time line after a long pause, each message, and each run of tool calls as one unit.
+// sig changes when a unit must be drawn again (a tool call finished, a run grew).
+function chatUnits(messages) {
+  const units = [];
+  let prevAt = 0, newTurn = true;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.at && (!prevAt || m.at - prevAt > CHAT_GAP_MS)) units.push({ key: 'd' + m.n, sig: '', build: () => sepEl(m.at) });
+    if (m.kind === 'tool') {
+      const run = [m];
+      while (i + 1 < messages.length && messages[i + 1].kind === 'tool') run.push(messages[++i]);
+      for (const t of run) if (t.at) prevAt = t.at;
+      const key = 't' + m.n;
+      units.push({ key, sig: run.map((t) => t.n + t.state).join(), build: () => toolsEl(run, key) });
+      continue;
+    }
+    if (m.at) prevAt = m.at;
+    const label = m.kind === 'assistant' && newTurn; // "Claude" over the first reply of each turn
+    if (m.kind === 'assistant') newTurn = false;
+    else if (m.kind === 'user' || m.kind === 'event') newTurn = true;
+    units.push({ key: 'm' + m.n, sig: label ? 'l' : '', build: () => messageEl(m, label) });
+  }
+  return units;
+}
+
+const chatDoc = () => chatPanel.ownerDocument; // the page, or the pop-out window while the mine is there
+function make(tag, cls, text) {
+  const e = chatDoc().createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function fmtWhen(at) {
+  const d = new Date(at), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time
+    : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time;
+}
+const noteEl = (text) => make('div', 'ch-note', text);
+const sepEl = (at) => make('div', 'ch-sep', fmtWhen(at));
+
+function messageEl(m, label) {
+  if (m.kind === 'user') {
+    const wrap = make('div', 'ch-user');
+    wrap.append(make('div', 'ch-bubble', m.text));
+    if (m.at) wrap.append(make('div', 'ch-time', fmtWhen(m.at)));
+    return wrap;
+  }
+  if (m.kind === 'assistant') {
+    const el = make('div', 'ch-reply');
+    if (label) el.append(make('div', 'ch-label', 'Claude'));
+    renderMarkdown(el, m.text);
+    if (m.at) el.title = fmtWhen(m.at);
+    return el;
+  }
+  // a note, or a turn started by something else (a task notification): its text without the markup
+  const text = m.kind === 'event' ? String(m.text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) : m.text;
+  return noteEl(text);
+}
+
+const TOOL_STATES = { ok: 'Done', error: 'Failed', stopped: 'Stopped', running: 'Running' };
+function toolEl(t) {
+  const row = make('div', 'ch-tool');
+  row.dataset.state = t.state;
+  row.append(make('b', '', t.tool), make('span', 'ch-detail', t.detail));
+  row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
+  return row;
+}
+// One tool call is a line; several in a row fold into one line (open it to see each call).
+function toolsEl(run, key) {
+  if (run.length === 1) return toolEl(run[0]);
+  const d = make('details', 'ch-tools');
+  d.open = chat.open.has(key);
+  d.addEventListener('toggle', () => { if (d.open) chat.open.add(key); else chat.open.delete(key); });
+  const sum = make('summary');
+  const failed = run.filter((t) => t.state === 'error').length;
+  const last = run[run.length - 1];
+  sum.dataset.state = last.state === 'running' ? 'running' : failed ? 'error' : run.every((t) => t.state === 'stopped') ? 'stopped' : 'ok';
+  let what;
+  if (last.state === 'running') {
+    what = 'now ' + last.tool + (last.detail ? ': ' + last.detail : '');
+  } else {
+    const counts = new Map();
+    for (const t of run) counts.set(t.tool, (counts.get(t.tool) || 0) + 1);
+    what = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
+  }
+  sum.append(make('span', 'ch-fold'), make('b', '', run.length + ' tool calls'));
+  if (failed) sum.append(make('span', 'ch-fail', failed + ' failed'));
+  sum.append(make('span', 'ch-detail', what));
+  d.append(sum, ...run.map(toolEl));
+  return d;
+}
+
+// --- Markdown, the common parts of it ------------------------------------------------
+// Headings, lists, quotes, tables, rules, ``` code blocks, `code`, **bold**, *italic* and [links](…).
+// Everything goes in as text nodes, never as HTML. Web links open in a new window; other link targets
+// (file paths) are shown with the path as a tooltip.
+const MD_FENCE = /^\s*(```|~~~)/;
+const MD_HEAD = /^(#{1,6})\s+(.*)$/;
+const MD_RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const MD_TABLE = /^\s*\|.*\|\s*$/;
+const MD_QUOTE = /^\s*>\s?(.*)$/;
+const MD_LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+const MD_INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/g;
+const mdBlockStart = (l) => MD_FENCE.test(l) || MD_HEAD.test(l) || MD_RULE.test(l) || MD_TABLE.test(l) || MD_QUOTE.test(l) || MD_LIST.test(l);
+
+function renderMarkdown(el, text) {
+  const lines = String(text).replace(/\r/g, '').split('\n');
+  let i = 0, m;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (MD_FENCE.test(line)) {
+      const fence = line.trim().slice(0, 3), body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) body.push(lines[i]);
+      i++; // the closing fence
+      const pre = make('pre');
+      pre.append(make('code', '', body.join('\n')));
+      el.append(pre);
+    } else if ((m = MD_HEAD.exec(line))) {
+      const h = make('div', 'ch-h');
+      h.dataset.level = String(m[1].length);
+      inline(h, m[2].replace(/\s#+\s*$/, ''));
+      el.append(h);
+      i++;
+    } else if (MD_RULE.test(line)) {
+      el.append(make('hr'));
+      i++;
+    } else if (MD_TABLE.test(line)) {
+      const rows = [];
+      while (i < lines.length && MD_TABLE.test(lines[i])) rows.push(lines[i++]);
+      el.append(mdTable(rows));
+    } else if (MD_QUOTE.test(line)) {
+      const quoted = [];
+      while (i < lines.length && (m = MD_QUOTE.exec(lines[i]))) { quoted.push(m[1]); i++; }
+      const q = make('blockquote', 'ch-reply');
+      renderMarkdown(q, quoted.join('\n'));
+      el.append(q);
+    } else if (MD_LIST.test(line)) {
+      const list = make('div', 'ch-ul');
+      let body = null;
+      while (i < lines.length) {
+        const l = lines[i];
+        if ((m = MD_LIST.exec(l))) {
+          const item = make('div', 'ch-li');
+          const depth = Math.min(4, Math.floor(m[1].replace(/\t/g, '  ').length / 2));
+          if (depth) item.style.marginLeft = depth * 1.4 + 'em';
+          body = make('div', 'ch-li-body');
+          inline(body, m[3]);
+          item.append(make('span', 'ch-mark', /\d/.test(m[2]) ? m[2] : '•'), body);
+          list.append(item);
+          i++;
+        } else if (body && l.trim() && /^\s/.test(l)) { // a wrapped line of the item above
+          body.append(make('br'));
+          inline(body, l.trim());
+          i++;
+        } else if (!l.trim() && i + 1 < lines.length && MD_LIST.test(lines[i + 1])) {
+          i++; // a blank line between items
+        } else break;
+      }
+      el.append(list);
+    } else {
+      const p = make('p');
+      for (let first = true; i < lines.length && lines[i].trim() && (first || !mdBlockStart(lines[i])); first = false, i++) {
+        if (!first) p.append(make('br'));
+        inline(p, lines[i]);
+      }
+      el.append(p);
+    }
+  }
+}
+
+function mdTable(rows) {
+  const cells = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const head = rows.length > 1 && /^[\s|:-]+$/.test(rows[1]);
+  const wrap = make('div', 'ch-table'), table = make('table');
+  rows.forEach((r, k) => {
+    if (head && k === 1) return; // the |---|---| line
+    const tr = make('tr');
+    for (const c of cells(r)) {
+      const cell = make(head && k === 0 ? 'th' : 'td');
+      inline(cell, c);
+      tr.append(cell);
+    }
+    table.append(tr);
+  });
+  wrap.append(table);
+  return wrap;
+}
+
+function inline(el, text) {
+  text = String(text);
+  let last = 0;
+  for (const m of text.matchAll(MD_INLINE)) {
+    if (m.index > last) el.append(chatDoc().createTextNode(text.slice(last, m.index)));
+    last = m.index + m[0].length;
+    let node;
+    if (m[1] !== undefined) node = make('code', '', m[1]);
+    else if (m[2] !== undefined) {
+      const url = m[3];
+      if (/^https?:\/\//i.test(url)) {
+        node = make('a');
+        node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer';
+      } else node = make('span', 'ch-ref');
+      node.title = url;
+      inline(node, m[2]);
+    } else if (m[4] !== undefined) { node = make('b'); inline(node, m[4]); }
+    else { node = make('i'); inline(node, m[5]); }
+    el.append(node);
+  }
+  if (last < text.length) el.append(chatDoc().createTextNode(text.slice(last)));
 }
 
 // --- the tavern: the whole crew -------------------------------------------------
@@ -1026,6 +1582,7 @@ let crewTimer = 0, crewEditing = null, crewData = [];
 
 async function openCrew() {
   if (!schedulePanel.hidden) closeSchedule(false);
+  if (!chatDock) closeChat();
   crewPanel.hidden = false;
   await loadCrew();
   $('.tv-close', crewPanel).focus();
@@ -1304,6 +1861,7 @@ function closeSchedule(keep) {
 
 function openSchedule() {
   closeCrew();
+  if (!chatDock) closeChat();
   const cur = savedSchedule || Mine.DEFAULT_SCHEDULE;
   const draft = { days: [...cur.days], windows: cur.windows.map((w) => [...w]) };
   scheduleEditing = true;
