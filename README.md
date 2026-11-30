@@ -69,7 +69,11 @@ dotnet publish -c Release -o app
 app\Dwarfwatch.exe
 ```
 
-Drag it by its top bar; hold **Alt** while dragging to place it without snapping. If another program
+Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
+the bar switches to a mini view for small screens: no mine, just the sessions in a short list (needs you,
+working, finished), each opening its session on a click; **⛏** brings the mine back. The overlay
+remembers which you used last, and the pop-out window has the same button (`?overlay=1&mini=1` opens
+straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
 
 ## How it works

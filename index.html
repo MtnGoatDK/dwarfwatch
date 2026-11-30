@@ -144,6 +144,41 @@
   }
   body.overlay .mine-wrap canvas { flex: none; margin: 0; }
 
+  /* mini mode: the overlay without the mine, just a short clickable list of the sessions */
+  .mini-list { display: none; }
+  body.overlay.mini .mine-wrap { display: none; }
+  body.overlay.mini .ov-names { visibility: hidden; } /* the list shows them; the span keeps the bar's layout */
+  body.overlay.mini .ov-sched { display: none; }       /* its panel lives over the (hidden) mine */
+  body.overlay.mini .mini-list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
+  .mini-sec { margin: 0; }
+  .mini-sec[hidden] { display: none; }
+  .mini-head {
+    display: flex; align-items: center; gap: 6px; width: 100%; margin: 0; padding: 6px 10px 2px;
+    border: 0; background: none; text-align: left;
+    font: 600 10px/1.4 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: #8a7d6e;
+  }
+  button.mini-head { cursor: pointer; }
+  button.mini-head:hover, button.mini-head:focus-visible { color: #f3e9dc; }
+  .mini-sec[data-k="ready"] .mini-head { color: #3ddc97; }
+  .mini-n { font-variant-numeric: tabular-nums; }
+  .mini-hint { margin: 0; padding: 2px 10px 4px; color: #8a7d6e; }
+  .mini-rows { display: grid; }
+  .mini-sec[data-k="done"]:not([data-open="true"]) .mini-rows { display: none; }
+  .mini-row {
+    display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; padding: 4px 10px;
+    border: 0; background: none; color: #f3e9dc; text-align: left; font: inherit; cursor: pointer;
+  }
+  .mini-row:hover, .mini-row:focus-visible { background: #2c231d; outline: none; }
+  .m-dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: #8a8f99; }
+  .mini-row[data-state="ready"] .m-dot { background: #3ddc97; box-shadow: 0 0 0 2px rgba(61, 220, 151, .25); }
+  .mini-row[data-state="busy"] .m-dot { background: #6ea8fe; }
+  .mini-row[data-state="done"] { color: #b3a594; }
+  .m-name { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .mini-row[data-state="done"] .m-name { font-weight: 400; }
+  .m-detail { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8a7d6e; }
+  .m-age { flex: none; color: #8a7d6e; font-variant-numeric: tabular-nums; }
+  .mini-empty { margin: 0; padding: 10px; color: #b3a594; }
+
   #offline, #server-error {
     background: #b42318; color: #fff; border-radius: 10px;
     padding: 10px 14px; margin-bottom: 20px;
@@ -441,6 +476,10 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
 
 const fmtAge = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -660,10 +699,10 @@ function makeOverlayBar(doc, buttons) {
     span.className = cls;
     bar.append(span);
   }
-  for (const [label, title, onClick] of buttons) {
+  for (const [label, title, onClick, cls] of buttons) {
     const b = doc.createElement('button');
     b.type = 'button';
-    b.className = 'ov-btn';
+    b.className = 'ov-btn' + (cls ? ' ' + cls : '');
     b.textContent = label;
     b.title = title;
     b.setAttribute('aria-label', title);
@@ -679,15 +718,40 @@ function openFull(hash = '') {
   else window.open('/' + hash, 'dwarfwatch');
 }
 
+// Mini mode (overlay and pop-out): the mine swapped for a short list of the sessions, for when there
+// is no room for the scene. Remembered across restarts; ?mini=1 starts in it.
+let miniOn = new URLSearchParams(location.search).has('mini') || store.get('dwarfwatch-mini') === '1';
+let miniList = null;     // the list, in whichever document shows the overlay
+const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
+const SCHED_BTN = ['☀', 'Day & night hours', () => openSchedule(), 'ov-sched'];
+const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finished']];
+
+function setMini(on) {
+  miniOn = on;
+  store.set('dwarfwatch-mini', on ? '1' : '0');
+  if (on) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); }
+  paintMini();
+}
+function paintMini() {
+  if (!overlayBar) return;
+  overlayBar.ownerDocument.body.classList.toggle('mini', miniOn);
+  const b = $('.ov-mini', overlayBar);
+  b.textContent = miniOn ? '⛏' : '☰';
+  b.title = miniOn ? 'Show the mine' : 'Mini view: just the list of sessions';
+  b.setAttribute('aria-label', b.title);
+}
+
 if (overlayMode) {
   document.body.className = 'overlay';
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [['☀', 'Day & night hours', () => openSchedule()], ['⤢', 'Open the full Dwarfwatch page', () => openFull()], ['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]
-    : [['☀', 'Day & night hours', () => openSchedule()], ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
+    ? [MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], ['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]
+    : [MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
-  document.body.append(overlayBar, overlayUsage, mineEl);
+  miniList = makeMiniList(document);
+  document.body.append(overlayBar, overlayUsage, miniList, mineEl);
+  paintMini();
 }
 
 if ('documentPictureInPicture' in window && !overlayMode) $('#popout').hidden = false;
@@ -708,10 +772,12 @@ async function popOut() {
   win.document.title = 'Dwarfwatch';
   win.document.body.className = 'overlay';
 
-  overlayBar = makeOverlayBar(win.document, [['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
+  overlayBar = makeOverlayBar(win.document, [MINI_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
   overlayUsage = makeOverlayUsage(win.document);
-  win.document.body.append(overlayBar, overlayUsage, mineEl);
+  miniList = makeMiniList(win.document);
+  win.document.body.append(overlayBar, overlayUsage, miniList, mineEl);
   mineEl.dataset.fit = 'both';
+  paintMini();
   $('#popped').hidden = false;
   Mine.attach(mineEl, win);
   restartPolling();
@@ -720,6 +786,7 @@ async function popOut() {
     pip = null;
     overlayBar = null;
     overlayUsage = null;
+    miniList = null;
     delete mineEl.dataset.fit;
     $('#popped').after(mineEl);
     $('#popped').hidden = true;
@@ -799,6 +866,88 @@ function renderOverlay(groups) {
   const count = $('.ov-count', overlayBar), names = $('.ov-names', overlayBar);
   set(count, n.ready ? `${n.ready} need${n.ready === 1 ? 's' : ''} you` : n.busy ? `${n.busy} working` : 'All finished');
   set(names, (tone === 'done' ? [] : groups[tone]).map((g) => g.s.name).join(' · '));
+  renderMini(groups);
+}
+
+function makeMiniList(doc) {
+  const el = doc.createElement('nav');
+  el.className = 'mini-list';
+  el.setAttribute('aria-label', 'Sessions');
+  el.rows = new Map(); // session id -> row button
+  const empty = doc.createElement('p');
+  empty.className = 'mini-empty';
+  empty.textContent = 'No Claude sessions are running.';
+  el.append(empty);
+  for (const [key, label] of MINI_SECS) {
+    const sec = doc.createElement('section');
+    sec.className = 'mini-sec';
+    sec.dataset.k = key;
+    // Finished folds away (remembered), so the list stays about what needs you and what is working
+    const head = doc.createElement(key === 'done' ? 'button' : 'h2');
+    head.className = 'mini-head';
+    head.innerHTML = '<span class="mini-fold"></span><span></span> · <span class="mini-n"></span>';
+    head.children[1].textContent = label;
+    if (key === 'done') {
+      head.type = 'button';
+      const paintFold = () => {
+        const open = store.get('dwarfwatch-mini-done') === '1';
+        sec.dataset.open = String(open);
+        head.setAttribute('aria-expanded', String(open));
+        head.firstChild.textContent = open ? '▾ ' : '▸ ';
+      };
+      head.addEventListener('click', () => { store.set('dwarfwatch-mini-done', sec.dataset.open === 'true' ? '0' : '1'); paintFold(); });
+      paintFold();
+    }
+    const rows = doc.createElement('div');
+    rows.className = 'mini-rows';
+    sec.append(head, rows);
+    if (key === 'ready') {
+      const hint = doc.createElement('p');
+      hint.className = 'mini-hint';
+      hint.textContent = 'Nothing needs you.';
+      sec.append(hint);
+    }
+    el.append(sec);
+  }
+  return el;
+}
+
+function renderMini(groups) {
+  if (!miniList) return;
+  const now = Date.now(), doc = miniList.ownerDocument;
+  const total = groups.ready.length + groups.busy.length + groups.done.length;
+  $('.mini-empty', miniList).hidden = total > 0;
+  const seen = new Set();
+  for (const [key] of MINI_SECS) {
+    const sec = $(`.mini-sec[data-k="${key}"]`, miniList), list = groups[key];
+    sec.hidden = !total || (key !== 'ready' && !list.length);
+    set($('.mini-n', sec), String(list.length));
+    if (key === 'ready') $('.mini-hint', sec).hidden = list.length > 0;
+    const rows = list.map(({ s }) => {
+      seen.add(s.id);
+      let row = miniList.rows.get(s.id);
+      if (!row) {
+        row = doc.createElement('button');
+        row.type = 'button';
+        row.className = 'mini-row';
+        row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
+        const id = s.id;
+        row.addEventListener('click', () => pickSession(id));
+        miniList.rows.set(s.id, row);
+      }
+      const project = s.cwd.split(/[\\/]/).filter(Boolean).pop() || s.cwd;
+      const [step, detail] = stepOf(s.activity);
+      row.dataset.state = key;
+      set($('.m-name', row), s.name);
+      set($('.m-detail', row), key === 'busy' ? step : project);
+      set($('.m-age', row), fmtAge(now - sinceOf(s)));
+      row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
+        '\n' + (s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
+      return row;
+    });
+    placeInOrder($('.mini-rows', sec), rows);
+  }
+  for (const [id, row] of miniList.rows) if (!seen.has(id)) { row.remove(); miniList.rows.delete(id); }
 }
 
 function showCard(id) {
@@ -824,18 +973,20 @@ function openInClaude(id) {
 
 // Clicking a dwarf or a tunnel sign opens that session in Claude when it is a desktop-app session;
 // otherwise it shows the session's card (from an overlay: the full page at that card).
+// The mini list's rows do the same.
+function pickSession(id) {
+  const s = sessionsById.get(id);
+  if (s && s.openable) {
+    openInClaude(id);
+    if (!overlayMode) showCard(id);
+    return;
+  }
+  if (overlayMode) { openFull('#s=' + encodeURIComponent(id)); return; }
+  if (pip) window.focus();
+  showCard(id);
+}
 Mine.init(mineEl, {
-  onSelect(id) {
-    const s = sessionsById.get(id);
-    if (s && s.openable) {
-      openInClaude(id);
-      if (!overlayMode) showCard(id);
-      return;
-    }
-    if (overlayMode) { openFull('#s=' + encodeURIComponent(id)); return; }
-    if (pip) window.focus();
-    showCard(id);
-  },
+  onSelect: pickSession,
   onLodge() { openCrew(); }, // the tavern: the whole crew
   // ore: a lump landing in a cart, and a load tipped onto the store. Only the view the server picked to
   // report calls these (see server.js); the server keeps the carts and the store.
@@ -1318,10 +1469,6 @@ function followHash() {
 
 // --- alerts -------------------------------------------------------------------
 
-const store = {
-  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
-};
 let alertsOn = (store.get('dwarfwatch-alerts') || store.get('agent-watch-alerts')) === '1'; // (the old name's setting still counts)
 let audio = null;
 const alertsBtn = $('#alerts');

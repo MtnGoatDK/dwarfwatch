@@ -2298,6 +2298,7 @@
     if (G.ro) G.ro.disconnect();
     let size = '', timer = 0;
     G.ro = new G.win.ResizeObserver(() => {
+      if (!root.clientWidth) return; // hidden (the overlay's mini mode): keep the world as it is
       const next = root.clientWidth + 'x' + (root.dataset.fit ? root.clientHeight : 0);
       if (next === size) return;
       size = next;
@@ -2317,7 +2318,8 @@
       acc += Math.min(0.25, (now - last) / 1000);
       last = now;
       while (acc >= STEP) { update(STEP); acc -= STEP; }
-      render();
+      // hidden (the overlay's mini mode): the dwarves keep digging, so ore is still counted, but nothing is drawn
+      if (G.root.clientWidth) render();
       win.requestAnimationFrame(frame);
     };
     win.requestAnimationFrame(frame);
