@@ -85,6 +85,11 @@ remembers which you used last, and the pop-out window has the same button (`?ove
 straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
 
+**❐** in the bar turns the overlay into a normal window: a title bar, a taskbar button, minimize and
+maximize, not always on top and no snapping of its own (Windows Snap works as usual). **❐** again turns it
+back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
+As a normal window, a docked chat takes its room from the mine instead of widening the window.
+
 ## How it works
 
 `server.js` (no dependencies) reads Claude Code's own local files:
@@ -167,6 +172,16 @@ turn asked you something, subagents, the roster, ore, schedules, the chat and th
 made-up transcripts in a temporary folder, never on yours. Starting and steering sessions is tested against
 `tools/fake-claude.js`, a stand-in that speaks the CLI's protocol without calling any model. CI runs them on
 every push, along with a build of the overlay.
+
+### Trying out overlay changes
+
+```
+dotnet publish overlay -c Release -o overlay\app-next
+```
+
+An overlay running from `overlay\app` notices the new build a few seconds after the publish, closes, and
+`scripts\refresh-overlay.ps1` copies the build over and starts it (log: `%LOCALAPPDATA%\Dwarfwatch\refresh.log`).
+That ends the sessions Dwarfwatch started, as it restarts the server; continue them from **＋ New session**.
 
 ### Building a release
 

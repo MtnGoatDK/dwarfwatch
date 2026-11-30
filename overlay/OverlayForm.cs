@@ -14,6 +14,8 @@ namespace Dwarfwatch.Overlay;
 /// be resized from the sides and bottom and keeps its shadow and rounded corners; only the caption is
 /// given to the page. If nothing answers on the port, the window starts server.js itself and stops it
 /// again when it closes.
+/// Its ❐ button switches to a normal window (title bar, taskbar button, minimize and maximize, not on top,
+/// no snapping) and back; each mode keeps its own spot, and the mode is remembered.
 /// </summary>
 sealed class OverlayForm : Form
 {
@@ -27,21 +29,28 @@ sealed class OverlayForm : Form
     readonly System.Windows.Forms.Timer _retry = new() { Interval = 3000 };
     readonly System.Windows.Forms.Timer _saveSoon = new() { Interval = 500 }; // saves the position shortly after a move
     bool _placed; // set once the saved position has been applied, so that first move is not saved back
-    Process? _server; // only set when this window started the server
+    static Process? _server; // only set when this app started the server; kept across a switch of mode
+    SavedBounds? _saved; // as loaded or last saved, so saving one mode keeps the other's spot
+    readonly bool _windowed; // a normal window rather than the overlay
+
+    /// <summary>Closed to reopen in the other mode (Program then starts the next form).</summary>
+    public bool Switching { get; private set; }
 
     public OverlayForm()
     {
+        _saved = LoadSaved();
+        _windowed = _saved?.Windowed ?? false;
         Text = "Dwarfwatch";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); // the dwarf from icon.ico, for Alt+Tab
         BackColor = Color.FromArgb(18, 14, 11);
         FormBorderStyle = FormBorderStyle.Sizable;
-        // No maximize/minimize styles: without WS_MAXIMIZEBOX, Windows Snap leaves the window alone, so a
-        // drag to the screen edge keeps its size (our own snapping lines it up) instead of tiling it to half
-        // the screen, and a double-click on the bar does not maximize it.
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false; // it lives in a corner; close it with the ✕ in its bar
-        TopMost = true;
+        // As an overlay, no maximize/minimize styles: without WS_MAXIMIZEBOX, Windows Snap leaves the window
+        // alone, so a drag to the screen edge keeps its size (our own snapping lines it up) instead of tiling
+        // it to half the screen, and a double-click on the bar does not maximize it.
+        MaximizeBox = _windowed;
+        MinimizeBox = _windowed;
+        ShowInTaskbar = _windowed; // the overlay lives in a corner; close it with the ✕ in its bar
+        TopMost = !_windowed;
         StartPosition = FormStartPosition.Manual;
         Controls.Add(_web);
         _retry.Tick += async (_, _) =>
@@ -51,7 +60,8 @@ sealed class OverlayForm : Form
             catch (Win32Exception) { /* node could not start; the waiting page stays up */ }
             Navigate();
         };
-        FormClosing += (_, _) => { SaveBounds(); StopServer(); };
+        FormClosing += (_, _) => { SaveBounds(); _builds?.Dispose(); if (!Switching) StopServer(); };
+        _buildSettled.Tick += (_, _) => { _buildSettled.Stop(); UpdateToNewBuild(); };
         // Save as soon as it has been moved or resized (dragging, snapping, a monitor change), not only on
         // close, so the spot survives the app being killed or Windows shutting down.
         _saveSoon.Tick += (_, _) => { _saveSoon.Stop(); SaveBounds(); };
@@ -73,10 +83,22 @@ sealed class OverlayForm : Form
     {
         base.OnLoad(e);
         MinimumSize = LogicalToDeviceUnits(new Size(240, 160));
-        var saved = LoadBounds();
-        Bounds = saved?.Rect ?? DefaultBounds();
-        _anchor = saved?.Anchor ?? (Edge.Right | Edge.Bottom);
+        if (_windowed)
+        {
+            var w = _saved?.Window;
+            var rect = w is null ? Rectangle.Empty : new Rectangle(w.X, w.Y, w.Width, w.Height);
+            Bounds = OnScreen(rect) ? rect : DefaultWindowBounds();
+            if (w is { Maximized: true }) WindowState = FormWindowState.Maximized;
+        }
+        else
+        {
+            var rect = _saved is null ? Rectangle.Empty : new Rectangle(_saved.X, _saved.Y, _saved.Width, _saved.Height);
+            var ok = OnScreen(rect);
+            Bounds = ok ? rect : DefaultBounds();
+            _anchor = ok ? (Edge)_saved!.Anchor : Edge.Right | Edge.Bottom;
+        }
         _placed = true;
+        WatchForBuilds();
         try
         {
             await EnsureServerAsync();
@@ -119,7 +141,7 @@ sealed class OverlayForm : Form
     void Navigate()
     {
         SetChatWidth(0); // a fresh page has no chat open
-        _web.CoreWebView2?.Navigate(Origin + "/?overlay=1");
+        _web.CoreWebView2?.Navigate(Origin + "/?overlay=1" + (_windowed ? "&window=1" : ""));
     }
 
     /* ---------- room for the docked chat ---------- */
@@ -136,7 +158,7 @@ sealed class OverlayForm : Form
 
     void SetChatWidth(int cssWidth)
     {
-        if (WindowState != FormWindowState.Normal) return;
+        if (_windowed || WindowState != FormWindowState.Normal) return; // a normal window keeps the size you gave it
         int want;
         if (cssWidth <= 0) want = 0; // closed
         else if (_chatExtra == 0) want = LogicalToDeviceUnits(cssWidth); // opened: room for all of it
@@ -189,6 +211,10 @@ sealed class OverlayForm : Form
             switch (root.GetProperty("type").GetString())
             {
                 case "close":
+                    Close();
+                    break;
+                case "mode": // the ❐ button: reopen as a normal window, or back as the overlay
+                    Switching = true; // closing saves the other mode as the one to start in
                     Close();
                     break;
                 case "open":
@@ -338,6 +364,66 @@ sealed class OverlayForm : Form
     [DllImport("kernel32.dll")]
     static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
+    /* ---------- new builds ---------- */
+    // For working on Dwarfwatch itself: a build published to overlay\app-next, next to this app's folder,
+    // takes over from this one. The app starts scripts\refresh-overlay.ps1 and closes; the script copies the
+    // build over this folder and starts it. A session that Dwarfwatch drives can't do that swap itself:
+    // whatever it starts is in the server's job object and ends with this app. Release builds have no
+    // scripts folder next to server.js, so they never watch.
+
+    FileSystemWatcher? _builds;
+    readonly System.Windows.Forms.Timer _buildSettled = new() { Interval = 3000 }; // after the publish's last write
+    string _here = "", _next = "", _refreshScript = "";
+
+    void WatchForBuilds()
+    {
+        _here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(_here);
+        var server = FindServerScript();
+        if (parent is null || server is null) return;
+        _next = Path.Combine(parent, "app-next");
+        _refreshScript = Path.Combine(Path.GetDirectoryName(server)!, "scripts", "refresh-overlay.ps1");
+        if (!File.Exists(_refreshScript) || string.Equals(_here, _next, StringComparison.OrdinalIgnoreCase)) return;
+        // the parent, as app-next may not exist yet; changes under bin\ and obj\ are left out below
+        _builds = new FileSystemWatcher(parent, "Dwarfwatch.dll")
+        {
+            IncludeSubdirectories = true,
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+            SynchronizingObject = this,
+        };
+        FileSystemEventHandler changed = (_, e) =>
+        {
+            if (!string.Equals(Path.GetDirectoryName(e.FullPath), _next, StringComparison.OrdinalIgnoreCase)) return;
+            _buildSettled.Stop();
+            _buildSettled.Start();
+        };
+        _builds.Created += changed;
+        _builds.Changed += changed;
+        _builds.Renamed += (s, e) => changed(s, e);
+        _builds.EnableRaisingEvents = true;
+    }
+
+    void UpdateToNewBuild()
+    {
+        try
+        {
+            var dll = Path.Combine(_next, "Dwarfwatch.dll");
+            if (!File.Exists(dll) || File.ReadAllBytes(dll).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(_here, "Dwarfwatch.dll"))))
+                return; // the same build as this one
+            Process.Start(new ProcessStartInfo("powershell.exe",
+                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{_refreshScript}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            Close();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            // still being written, or PowerShell would not start: the next write tries again
+        }
+    }
+
     /* ---------- position ---------- */
 
     Rectangle DefaultBounds()
@@ -349,19 +435,28 @@ sealed class OverlayForm : Form
         return new Rectangle(area.Right - size.Width - gap, area.Bottom - size.Height - gap, size.Width, size.Height);
     }
 
-    static (Rectangle Rect, Edge Anchor)? LoadBounds()
+    Rectangle DefaultWindowBounds()
+    {
+        // first time as a normal window: in the middle of the main screen
+        var area = (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
+        var size = LogicalToDeviceUnits(new Size(900, 640));
+        size = new Size(Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height));
+        return new Rectangle(area.Left + (area.Width - size.Width) / 2, area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
+    }
+
+    // only if it is still (mostly) on a screen, e.g. not on a monitor that has been unplugged
+    static bool OnScreen(Rectangle rect) =>
+        !rect.IsEmpty && Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect) &&
+            Rectangle.Intersect(s.WorkingArea, rect).Width > 80);
+
+    static SavedBounds? LoadSaved()
     {
         try
         {
             // the project used to be called Agent Watch: bring its saved window position over once
             var old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentWatch", "overlay.json");
             if (!File.Exists(BoundsFile) && File.Exists(old)) { Directory.CreateDirectory(DataDir); File.Copy(old, BoundsFile); }
-            var b = JsonSerializer.Deserialize<SavedBounds>(File.ReadAllText(BoundsFile));
-            if (b is null) return null;
-            var rect = new Rectangle(b.X, b.Y, b.Width, b.Height);
-            // only if it is still (mostly) on a screen, e.g. not on a monitor that has been unplugged
-            return Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect) &&
-                Rectangle.Intersect(s.WorkingArea, rect).Width > 80) ? (rect, (Edge)b.Anchor) : null;
+            return JsonSerializer.Deserialize<SavedBounds>(File.ReadAllText(BoundsFile));
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -371,11 +466,25 @@ sealed class OverlayForm : Form
 
     void SaveBounds()
     {
+        var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        var startWindowed = _windowed != Switching; // the mode to start in next: the other one when switching
+        if (_windowed)
+        {
+            var b = _saved ?? FromRect(DefaultBounds(), Edge.Right | Edge.Bottom); // no overlay spot yet: its default
+            WriteSaved(b with { Windowed = startWindowed, Window = new SavedWindow(r.X, r.Y, r.Width, r.Height, WindowState == FormWindowState.Maximized) });
+        }
+        else WriteSaved(FromRect(WithoutChat(r), _anchor) with { Windowed = startWindowed, Window = _saved?.Window });
+    }
+
+    static SavedBounds FromRect(Rectangle r, Edge anchor) => new(r.X, r.Y, r.Width, r.Height, (int)anchor);
+
+    void WriteSaved(SavedBounds b)
+    {
+        _saved = b;
         try
         {
-            var r = WithoutChat(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
             Directory.CreateDirectory(DataDir);
-            File.WriteAllText(BoundsFile, JsonSerializer.Serialize(new SavedBounds(r.X, r.Y, r.Width, r.Height, (int)_anchor)));
+            File.WriteAllText(BoundsFile, JsonSerializer.Serialize(b));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -383,8 +492,10 @@ sealed class OverlayForm : Form
         }
     }
 
-    // Anchor: the screen edges it was snapped to (Edge flags); files from before snapping have none
-    sealed record SavedBounds(int X, int Y, int Width, int Height, int Anchor = 0);
+    // X to Anchor: the overlay's spot; Anchor: the screen edges it was snapped to (Edge flags), none in files
+    // from before snapping. Windowed: start as a normal window, at Window (none until it has been one).
+    sealed record SavedBounds(int X, int Y, int Width, int Height, int Anchor = 0, bool Windowed = false, SavedWindow? Window = null);
+    sealed record SavedWindow(int X, int Y, int Width, int Height, bool Maximized);
 
     /* ---------- snapping to the screen's edges and corners ---------- */
     // Dragged or resized within SnapDistance of an edge of the screen's work area (the screen minus the
@@ -500,12 +611,14 @@ sealed class OverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        if (_windowed) return; // a normal window keeps its title bar
         // Recalculate the frame now, so the caption is gone from the first paint.
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020);
     }
 
     protected override void WndProc(ref Message m)
     {
+        if (_windowed) { base.WndProc(ref m); return; } // a normal window: no caption tricks, Windows snaps it
         switch (m.Msg)
         {
             case WM_MOVING:

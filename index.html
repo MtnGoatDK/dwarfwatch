@@ -873,6 +873,10 @@ for (const li of document.querySelectorAll('.legend li')) li.prepend(clone('#pic
 const mineEl = $('#mine');
 const overlayMode = new URLSearchParams(location.search).has('overlay');
 const appHost = window.chrome && window.chrome.webview; // present only inside the overlay app
+// the overlay app shown as a normal window (title bar, taskbar, not on top) instead of the overlay: &window=1
+const appWindowed = !!appHost && new URLSearchParams(location.search).has('window');
+const MODE_BTN = ['❐', appWindowed ? 'Back to the overlay: small, always on top' : 'Show as a normal window you can minimize',
+  () => appHost.postMessage({ type: 'mode' })];
 // who this view is, when polling: the server picks one view (the overlay app first) to report the mining
 const VIEW_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 36);
 let pip = null;          // the pop-out window while it is open
@@ -935,7 +939,8 @@ if (overlayMode) {
   document.body.className = 'overlay';
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], ['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]
+    ? [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
+       ...appWindowed ? [] : [['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]] // a window has its own ✕
     : [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
@@ -1303,7 +1308,8 @@ setChatSize(chatSize);
 const CHAT_APP_W = 360; // css px, until you resize it; matches --chat-w in the overlay app
 let chatDock = store.get('dwarfwatch-chat-dock') === '1';
 let chatAppWidth = -1; // what the overlay app was last asked to add (-1: nothing said yet, so a reload resets it)
-if (appHost) document.body.classList.add('app');
+const appGrows = appHost && !appWindowed; // the overlay app widens its window for the chat; as a normal window it does not
+if (appGrows) document.body.classList.add('app');
 
 function setChatDock(on) {
   chatDock = on;
@@ -1317,7 +1323,7 @@ function setChatDock(on) {
 // The docked width you dragged to, remembered separately for the full page, the small windows (overlay
 // tab, pop-out) and the overlay app; none saved means the default from the CSS (--chat-w).
 const CHAT_MIN_W = 260;
-const chatWidthKey = () => 'dwarfwatch-chat-w-' + (appHost ? 'app' : overlayMode || pip ? 'small' : 'page');
+const chatWidthKey = () => 'dwarfwatch-chat-w-' + (appGrows ? 'app' : overlayMode || pip ? 'small' : 'page');
 function savedChatWidth() {
   const w = Number(store.get(chatWidthKey()));
   return w >= CHAT_MIN_W ? w : null;
@@ -1332,7 +1338,7 @@ function setChatWidth(w) { // null: back to the default
   // The overlay app takes a wider panel's room from the mine first and widens its window only when the
   // mine runs short (OverlayForm.cs), so there the width you drag to is kept even before the window has
   // caught up; it is shown at most maxChatWidth until then.
-  const max = appHost ? 1000 : maxChatWidth(doc);
+  const max = appGrows ? 1000 : maxChatWidth(doc);
   store.set(chatWidthKey(), w === null ? '' : String(Math.round(Math.min(max, Math.max(CHAT_MIN_W, w)))));
   // about once a frame at most: each one may resize the overlay app's window (a timer, not
   // requestAnimationFrame, which never fires while the window is in the background)
@@ -1354,8 +1360,8 @@ function placeChat() {
   b.textContent = chatDock ? '▣' : '◨';
   b.title = chatDock ? 'Show the chat over the mine' : 'Dock the chat at the side, next to the mine';
   b.setAttribute('aria-label', b.title);
-  const want = appHost && chatDock && open ? w || CHAT_APP_W : 0;
-  if (appHost && want !== chatAppWidth) { chatAppWidth = want; appHost.postMessage({ type: 'chat', width: want }); }
+  const want = appGrows && chatDock && open ? w || CHAT_APP_W : 0;
+  if (appGrows && want !== chatAppWidth) { chatAppWidth = want; appHost.postMessage({ type: 'chat', width: want }); }
 }
 placeChat();
 

@@ -2,6 +2,7 @@
 overlay/bin/
 overlay/obj/
 overlay/app/
+overlay/app-next/
 
 # your own plan-usage calibration (see usage-calibration.example.json)
 usage-calibration.json
