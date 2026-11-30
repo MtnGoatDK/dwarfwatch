@@ -16,9 +16,13 @@ process.env.CLAUDE_CONFIG_DIR = CLAUDE;
 process.env.DWARFWATCH_ROSTER = path.join(tmp, 'data', 'roster.json');
 process.env.DWARFWATCH_CALIBRATION = path.join(tmp, 'data', 'usage-calibration.json');
 process.env.LOCALAPPDATA = path.join(tmp, 'appdata'); // where the Claude desktop app's session metadata is looked for
+// sessions started from the chat run this stand-in for the Claude CLI, which logs what it gets
+const FAKE_LOG = path.join(tmp, 'fake-claude.log');
+process.env.DWARFWATCH_CLAUDE = `"${process.execPath}" "${path.join(__dirname, '..', 'tools', 'fake-claude.js')}"`;
+process.env.FAKE_CLAUDE_LOG = FAKE_LOG;
 const dw = require('../server.js');
 
-process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
+process.on('exit', () => { dw.endAllDrivers(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 // --- transcript entries, shaped like Claude Code writes them -------------------------------------
 
@@ -494,7 +498,7 @@ test('http: guards, the page and the state of a live session', async () => {
     const c = JSON.parse(chat.body);
     assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool']);
     assert.equal(c.messages[0].text, 'make it so');
-    assert.deepEqual(JSON.parse((await request(port, { url: '/api/chat?id=live-1&v=' + c.version })).body), { version: c.version, gen: c.gen, same: true });
+    assert.deepEqual(JSON.parse((await request(port, { url: '/api/chat?id=live-1&v=' + c.version })).body), { version: c.version, gen: c.gen, control: { driven: false, canSend: false }, same: true });
     assert.equal((await request(port, { url: '/api/chat?id=not-running' })).status, 404, 'only running sessions');
     assert.equal((await request(port, { url: '/api/chat?id=' + encodeURIComponent('../../x') })).status, 404);
     assert.equal((await request(port, { url: '/api/chat?id=live-1', host: 'evil.test' })).status, 403, 'foreign Host');
@@ -506,6 +510,83 @@ test('http: guards, the page and the state of a live session', async () => {
     assert.equal((await request(port, { ...settings, body: JSON.stringify({ schedule: 'x' }) })).status, 400);
     assert.equal((await request(port, { ...settings, body: '{' })).status, 400);
   } finally {
+    server.close();
+  }
+});
+
+// --- running sessions from the chat ------------------------------------------------------------------
+
+test('http: start a session, answer its permission prompt, stop it and end it', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data, extra = {}) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const logged = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const cwd = path.join(tmp, 'drive');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    // guards: only Dwarfwatch's own page may start sessions
+    assert.equal((await request(port, { method: 'POST', url: '/api/session/start', host, body: '{}' })).status, 403, 'no custom header');
+    assert.equal((await post('start', { cwd, text: 'hi' }, { Origin: 'https://evil.test' })).status, 403, 'another site');
+    assert.equal((await request(port, { url: '/api/session/start', host, headers: { 'X-Dwarfwatch': '1' } })).status, 403, 'GET');
+    assert.equal((await post('nope', {})).status, 404);
+    // bad input is refused with a reason
+    assert.equal((await post('start', { cwd: path.join(tmp, 'missing'), text: 'hi' })).status, 409);
+    assert.equal((await post('start', { cwd: 'relative', text: 'hi' })).status, 409);
+    assert.equal((await post('start', { cwd, text: 'hi', model: 'gpt; rm -rf /' })).status, 409, 'only known models');
+    assert.equal((await post('start', { resume: 'not-a-uuid' })).status, 409);
+    assert.equal((await post('send', { id: 'nobody', text: 'hi' })).status, 409);
+
+    const started = await post('start', { cwd, text: 'make a file', model: 'haiku' }, { Origin: 'http://' + host });
+    assert.equal(started.status, 200);
+    const { id } = JSON.parse(started.body);
+    assert.match(id, /^[0-9a-f-]{36}$/);
+
+    // it asks before writing; the chat shows the question
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
+    assert.equal(c.driven, true);
+    assert.equal(c.canSend, true);
+    assert.equal(c.busy, true);
+    assert.equal(c.pending[0].tool, 'Write');
+    assert.match(c.pending[0].input, /a\.txt\nhi/);
+    assert.deepEqual(c.pending[0].suggestions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]);
+
+    // allow, and don't ask again: the answer carries the suggested permission change
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'always' })).status, 200);
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'allow' })).status, 409, 'answered once');
+    c = await until(id, (x) => !x.busy, 'the turn to end');
+    const answer = logged().find((m) => m.type === 'control_response');
+    assert.deepEqual(answer.response.response, { behavior: 'allow', updatedInput: { file_path: 'a.txt', content: 'hi' },
+      updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] });
+
+    // a second message, denied this time, then stopped
+    assert.equal((await post('send', { id, text: 'again' })).status, 200);
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the second prompt');
+    assert.equal((await post('stop', { id })).status, 200);
+    await until(id, (x) => !x.busy && !x.pending.length, 'the stop');
+    assert.ok(logged().some((m) => m.type === 'control_request' && m.request.subtype === 'interrupt'));
+
+    // the CLI got the right flags, and messages as stream-json
+    const args = logged()[0].args;
+    for (const flag of ['-p', '--input-format', 'stream-json', '--output-format', '--permission-prompt-tool', 'stdio', '--session-id', id, '--model', 'haiku']) {
+      assert.ok(args.includes(flag), 'passes ' + flag);
+    }
+    assert.deepEqual(logged()[1], { type: 'user', message: { role: 'user', content: 'make a file' } });
+
+    // ending it ends the CLI
+    assert.equal((await post('end', { id })).status, 200);
+    c = await until(id, (x) => x.ended, 'the session to end');
+    assert.equal(c.canSend, false);
+    assert.equal((await post('send', { id, text: 'too late' })).status, 409);
+  } finally {
+    dw.endAllDrivers();
     server.close();
   }
 });

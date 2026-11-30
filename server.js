@@ -1,6 +1,7 @@
 'use strict';
 // Dwarfwatch: local visualiser for running Claude Code sessions and their subagents.
-// Read-only. Data comes from ~/.claude/sessions (live status) and ~/.claude/projects (transcripts).
+// Data comes from ~/.claude/sessions (live status) and ~/.claude/projects (transcripts). Read-only, except
+// for the sessions you start or continue from its chat panel, which it runs through the Claude CLI.
 // Zero dependencies: node server.js
 
 const http = require('http');
@@ -422,15 +423,304 @@ async function readChatNow(file) {
   return c;
 }
 
-// The chat of a running session: { version, gen, messages }, or { version, gen, same: true } when the page
-// already has that version. null when there is no such running session or no transcript yet.
+// The chat of a running session, or of one Dwarfwatch runs: { version, gen, control, messages }, or
+// { version, gen, control, same: true } when the page already has that version. control says whether you
+// can type into it (see controlOf). null when there is no such session; a session Dwarfwatch has just
+// started has no transcript yet and gets an empty chat.
 async function chatOf(sessionId, haveVersion) {
-  if (!liveSessions.has(sessionId)) return null;
+  const d = drivers.get(sessionId);
+  if (!liveSessions.has(sessionId) && !d) return null;
   const known = transcriptPaths.get(sessionId);
-  const file = (known && known.file) || transcriptPath(sessionId, '');
+  const file = d ? transcriptPath(sessionId, d.cwd) : (known && known.file) || transcriptPath(sessionId, '');
   const c = file && await readChat(file);
-  if (!c) return null;
-  return haveVersion === c.version ? { version: c.version, gen: c.gen, same: true } : { version: c.version, gen: c.gen, messages: c.messages };
+  const control = controlOf(sessionId);
+  if (!c) return { version: -1, gen: 0, control, messages: [] };
+  return haveVersion === c.version ? { version: c.version, gen: c.gen, control, same: true }
+    : { version: c.version, gen: c.gen, control, messages: c.messages };
+}
+
+// --- running sessions from the chat panel --------------------------------------------
+// Dwarfwatch can start a session, or continue one that is not running anywhere else, by running the Claude
+// Code CLI in its stream-json mode: `claude -p --input-format stream-json --output-format stream-json`.
+// Your messages go to its stdin; it writes its transcript and session file like any session (so it shows
+// up as a dwarf, and the chat panel reads it as usual). With --permission-prompt-tool stdio it asks
+// Dwarfwatch, over the same pipes, before it uses a tool you have not allowed:
+//   CLI -> { type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name, input,
+//            description, permission_suggestions, tool_use_id } }
+//   Dwarfwatch -> { type: 'control_response', response: { subtype: 'success', request_id,
+//            response: { behavior: 'allow', updatedInput, updatedPermissions? } | { behavior: 'deny', message } } }
+// and a Stop is { type: 'control_request', request_id, request: { subtype: 'interrupt' } }. That protocol is
+// what the Agent SDK speaks to the CLI; it is not documented as such, so a CLI update could change it.
+// A session open in the desktop app or a terminal belongs to that process: it stays read-only here.
+// It uses your own CLI login (claude auth login); Dwarfwatch never sees credentials.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DRIVE_MODELS = ['opus', 'sonnet', 'haiku', 'fable']; // aliases the CLI takes; none: your default model
+const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
+const DRIVE_TEXT_MAX = 100000;     // characters in one message
+const DRIVE_GONE_MS = 2 * 60 * 1000; // a session that ended stays listed this long, so its error can be read
+// The CLI, as a command line (quote a path with spaces). Run through the shell, which finds claude.cmd on
+// Windows; everything appended to it is a fixed flag, a UUID or a model name from DRIVE_MODELS.
+const CLAUDE_CMD = process.env.DWARFWATCH_CLAUDE || 'claude';
+const drivers = new Map(); // session id -> driver
+
+// A server started from inside a Claude Code session (a terminal in the desktop app) inherits that
+// session's settings, such as the app's own API address without its login. Those are not for the CLI
+// sessions Dwarfwatch starts, which use your CLI login.
+function driverEnv() {
+  if (!process.env.CLAUDECODE) return process.env;
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
+  return env;
+}
+
+// What the chat panel needs to know: can you type into it, is it working, what is it asking.
+function controlOf(sessionId) {
+  const d = drivers.get(sessionId);
+  if (!d) return { driven: false, canSend: false };
+  return {
+    driven: true,
+    canSend: !d.ended,
+    busy: d.busy,
+    cwd: d.cwd,
+    pending: [...d.pending.values()].map((p) => ({ id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
+    error: d.error || '',
+    ended: !!d.ended,
+  };
+}
+
+// The part of a tool's input worth showing before you allow it: a command, a path, an edit.
+function inputPreview(input) {
+  if (!input || typeof input !== 'object') return '';
+  const pick = input.command || (input.old_string !== undefined
+    ? `${input.file_path || ''}\n--- old\n${input.old_string}\n--- new\n${input.new_string}`
+    : input.content !== undefined ? `${input.file_path || ''}\n${input.content}` : JSON.stringify(input, null, 1));
+  return String(pick).slice(0, 4000);
+}
+
+function startDriver({ id, cwd, model, resume, text }) {
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--permission-prompt-tool', 'stdio',
+    '--disallowedTools', 'AskUserQuestion', // its questions need the app's UI; here Claude asks in its reply
+    resume ? '--resume' : '--session-id', id];
+  if (model) args.push('--model', model);
+  // its own process group outside Windows, so killTree can end the shell and the CLI together
+  const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
+    detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+  const d = { id, cwd, proc, buf: '', busy: false, pending: new Map(), error: '', stderr: '', ended: null, startedAt: Date.now(), next: 0 };
+  drivers.set(id, d);
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    d.buf += chunk;
+    let i;
+    while ((i = d.buf.indexOf('\n')) >= 0) {
+      const line = d.buf.slice(0, i);
+      d.buf = d.buf.slice(i + 1);
+      if (line.trim()) driverLine(d, line);
+    }
+  });
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => { d.stderr = (d.stderr + chunk).slice(-2000); });
+  proc.stdin.on('error', () => { /* it exited; the exit handler reports it */ });
+  proc.on('error', (err) => { d.error = 'Could not start the Claude CLI: ' + err.message; });
+  proc.on('exit', (code) => {
+    d.ended = { code, at: Date.now() };
+    d.busy = false;
+    d.pending.clear();
+    if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
+    setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
+  });
+  if (text) sendToDriver(d, text);
+  return d;
+}
+
+function driverLine(d, line) {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (!m || typeof m !== 'object') return;
+  if (m.type === 'control_request' && m.request && m.request.subtype === 'can_use_tool') {
+    const r = m.request;
+    d.pending.set(String(m.request_id), {
+      id: String(m.request_id),
+      tool: String(r.display_name || r.tool_name || 'a tool').replace(/^mcp__(.+?)__/, '$1: '),
+      detail: clip(r.description || describe(r.input), 200),
+      input: r.input,
+      preview: inputPreview(r.input),
+      suggestions: Array.isArray(r.permission_suggestions) ? r.permission_suggestions : [],
+      at: Date.now(),
+    });
+  } else if (m.type === 'control_request') {
+    // something this host does not do (the CLI only sends these when asked to, so far)
+    writeDriver(d, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported by Dwarfwatch' } });
+  } else if (m.type === 'result') {
+    d.busy = false;
+    d.pending.clear();
+    // a failed turn (not logged in, an API error) says why in its result; a stopped one needs no message
+    d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
+  }
+}
+
+const writeDriver = (d, obj) => { if (!d.ended) d.proc.stdin.write(JSON.stringify(obj) + '\n'); };
+
+function sendToDriver(d, text) {
+  writeDriver(d, { type: 'user', message: { role: 'user', content: text } });
+  d.busy = true;
+  d.error = '';
+}
+
+// What the panel can ask for. Each returns an error message, or '' when done.
+function driveSend(body) {
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text || text.length > DRIVE_TEXT_MAX) return 'Type a message.';
+  const d = drivers.get(body.id);
+  if (d && !d.ended) { sendToDriver(d, text); return ''; }
+  if (liveSessions.has(body.id)) return 'This session is open in the Claude app or a terminal. Reply there.';
+  return 'This session is not running. Continue it from New session.';
+}
+
+function driveStart(body) {
+  if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) return { error: `Dwarfwatch runs at most ${DRIVE_MAX} sessions at once. End one first.` };
+  const model = typeof body.model === 'string' && DRIVE_MODELS.includes(body.model) ? body.model : '';
+  if (body.model && !model) return { error: 'Unknown model.' };
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (text.length > DRIVE_TEXT_MAX) return { error: 'That message is too long.' };
+  if (body.resume !== undefined) {
+    const id = String(body.resume);
+    if (!UUID.test(id)) return { error: 'Not a session id.' };
+    if (liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) return { error: 'That session is already running.' };
+    const file = transcriptPath(id, '');
+    const cwd = file && cwdOf(file);
+    if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
+    startDriver({ id, cwd, model, resume: true, text });
+    return { id, cwd };
+  }
+  const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
+  if (!cwd || !path.isAbsolute(cwd) || !isDir(cwd)) return { error: 'Pick an existing folder (a full path).' };
+  if (!text) return { error: 'Type the first message.' };
+  const id = require('crypto').randomUUID();
+  startDriver({ id, cwd: path.resolve(cwd), model, resume: false, text });
+  return { id, cwd: path.resolve(cwd) };
+}
+
+function driveAnswer(body) {
+  const d = drivers.get(body.id);
+  const p = d && d.pending.get(String(body.request));
+  if (!p) return 'That question has already been answered.';
+  d.pending.delete(p.id);
+  const response = body.decision === 'deny'
+    ? { behavior: 'deny', message: 'The user denied this in Dwarfwatch.' }
+    : { behavior: 'allow', updatedInput: p.input, ...(body.decision === 'always' && p.suggestions.length ? { updatedPermissions: p.suggestions } : {}) };
+  writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });
+  return '';
+}
+
+function driveStop(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  writeDriver(d, { type: 'control_request', request_id: 'dw-' + ++d.next, request: { subtype: 'interrupt' } });
+  d.pending.clear();
+  return '';
+}
+
+function driveEnd(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  d.proc.stdin.end(); // the CLI exits when its input ends
+  setTimeout(() => { if (!d.ended) killTree(d.proc.pid); }, 5000).unref();
+  return '';
+}
+
+// The shell started the CLI as its child, so ending the shell alone would leave the CLI running.
+function killTree(pid) {
+  try {
+    if (process.platform === 'win32') require('child_process').execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    else process.kill(-pid, 'SIGTERM');
+  } catch { /* already gone */ }
+}
+
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+// The folder a transcript's session ran in: its entries carry cwd; the latest one wins.
+function cwdOf(file) {
+  const lines = tailLines(file, 256 * 1024);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { const d = JSON.parse(lines[i]); if (d && typeof d.cwd === 'string' && d.cwd) return d.cwd; } catch { /* partial line */ }
+  }
+  return null;
+}
+
+// The last whole lines of a file, from its last `bytes` bytes.
+function tailLines(file, bytes) {
+  let fd;
+  try {
+    const size = fs.statSync(file).size, start = Math.max(0, size - bytes);
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift(); // cut mid-line
+    return lines.filter(Boolean);
+  } catch { return []; } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// Recent sessions that are not running, for "continue a session": newest first, with their folder and
+// the last thing you asked.
+async function recentSessions(limit = 30) {
+  const projects = path.join(CLAUDE_DIR, 'projects');
+  const files = [];
+  let dirs = [];
+  try { dirs = await fs.promises.readdir(projects); } catch { return []; }
+  for (const dir of dirs) {
+    let names = [];
+    try { names = await fs.promises.readdir(path.join(projects, dir)); } catch { continue; }
+    for (const name of names) {
+      const id = name.slice(0, -'.jsonl'.length);
+      if (!name.endsWith('.jsonl') || !UUID.test(id) || liveSessions.has(id) || drivers.has(id)) continue;
+      try { files.push({ id, file: path.join(projects, dir, name), at: (await fs.promises.stat(path.join(projects, dir, name))).mtimeMs }); } catch { /* gone */ }
+    }
+  }
+  files.sort((a, b) => b.at - a.at);
+  const out = [];
+  for (const f of files) {
+    if (out.length >= limit) break;
+    let cwd = null, prompt = '';
+    const lines = tailLines(f.file, 256 * 1024);
+    for (let i = lines.length - 1; i >= 0 && (!cwd || !prompt); i--) {
+      let d;
+      try { d = JSON.parse(lines[i]); } catch { continue; }
+      if (!d) continue;
+      if (!cwd && typeof d.cwd === 'string') cwd = d.cwd;
+      if (!prompt && d.type === 'last-prompt' && d.lastPrompt) prompt = clip(d.lastPrompt, 160);
+      const m = d.type === 'user' && !d.isMeta && (!d.origin || d.origin.kind === 'human') && d.message;
+      const text = m && (typeof m.content === 'string' ? m.content
+        : Array.isArray(m.content) && !m.content.some((b) => b && b.type === 'tool_result') ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : '');
+      if (!prompt && text && !NOT_A_PROMPT.test(text) && !INTERRUPTED.test(text)) prompt = clip(text, 160);
+    }
+    if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
+    out.push({ id: f.id, cwd, project: path.basename(cwd) || cwd, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
+  }
+  return out;
+}
+
+// Sessions Dwarfwatch runs: whether they are working comes from the pipes, not the session file (which
+// says busy all along in this mode); one waiting for your answer needs you.
+function addDriven(sessions) {
+  for (const s of sessions) {
+    const d = drivers.get(s.id);
+    if (!d || d.ended) continue;
+    s.driven = true;
+    if (d.pending.size) {
+      s.status = 'idle';
+      s.turn = { at: Math.max(...[...d.pending.values()].map((p) => p.at)), asked: true };
+    } else {
+      s.status = d.busy ? 'busy' : 'idle';
+    }
+  }
+}
+
+function endAllDrivers() {
+  for (const d of drivers.values()) if (!d.ended) killTree(d.proc.pid);
 }
 
 const activityOf = (s) => (s ? { at: s.at, ...s.step } : null);
@@ -743,6 +1033,7 @@ function state(viewId, app) {
     }
   }
   addAppMeta(sessions, now);
+  addDriven(sessions);
   for (const [file, t] of transcripts) if (now - t.used > CACHE_IDLE_MS) transcripts.delete(file);
   for (const [file, c] of chats) if (now - c.used > CACHE_IDLE_MS) chats.delete(file);
   const live = new Set(sessions.map((x) => x.id));
@@ -1075,6 +1366,45 @@ const createServer = () => http.createServer((req, res) => {
     });
     return;
   }
+  if (url.startsWith('/api/session/')) {
+    // Starting and steering sessions runs code on this machine, so these only come from Dwarfwatch's own
+    // page: a POST with the custom header (another site cannot send it without a CORS preflight, which
+    // this server never approves), from our own origin when the browser says which, on our own Host
+    // (checked above, against DNS rebinding).
+    const action = url.slice('/api/session/'.length);
+    const actions = {
+      start: (b) => driveStart(b),
+      send: (b) => ({ error: driveSend(b) }),
+      answer: (b) => ({ error: driveAnswer(b) }),
+      stop: (b) => ({ error: driveStop(b) }),
+      end: (b) => ({ error: driveEnd(b) }),
+    };
+    if (!Object.hasOwn(actions, action)) { res.writeHead(404).end(); return; }
+    const origin = req.headers.origin;
+    if (req.method !== 'POST' || req.headers['x-dwarfwatch'] !== '1' || (origin && origin !== 'http://' + req.headers.host)) {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { body += chunk; if (body.length > 4 * DRIVE_TEXT_MAX + 1000) req.destroy(); });
+    req.on('end', () => {
+      let data;
+      try { data = JSON.parse(body); } catch { res.writeHead(400).end(); return; }
+      if (!data || typeof data !== 'object' || (action !== 'start' && typeof data.id !== 'string')) { res.writeHead(400).end(); return; }
+      const out = actions[action](data);
+      res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out.error ? { error: out.error } : out));
+    });
+    return;
+  }
+  if (url === '/api/recent' && req.method === 'GET') {
+    recentSessions().then((list) => {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ sessions: list }));
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat' && req.method === 'GET') {
     // ?id=<session id>&v=<version the page has>; read-only, like /api/state
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -1169,7 +1499,7 @@ const createServer = () => http.createServer((req, res) => {
 function start() {
   if (bringOverOldData()) { Object.assign(roster, loadRoster()); schedule = loadSchedule(); }
   bringOverCalibration();
-  process.on('exit', () => saveRoster(true));
+  process.on('exit', () => { saveRoster(true); endAllDrivers(); }); // sessions it runs end with it
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveRoster(true); process.exit(0); });
   refreshUsage();
   setInterval(refreshUsage, 30 * 1000);
@@ -1188,6 +1518,6 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster,
+  replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster, recentSessions, endAllDrivers,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

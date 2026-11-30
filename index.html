@@ -433,7 +433,7 @@
   .ch-fail { flex: none; color: #f97066; }
   .ch-tools > .ch-tool { padding-left: 15px; margin-top: 3px; }
   .ch-jump {
-    position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); z-index: 1;
+    position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 1;
     border: 0; border-radius: 999px; padding: 5px 14px; background: #c8962c; color: #2a1c05;
     font: 600 12px system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
   }
@@ -464,7 +464,74 @@
   .docked .ch-title { flex-direction: column; align-items: flex-start; gap: 0; } /* narrow: status under the name */
   .docked .ch-title h2 { max-width: 100%; }
   .docked .ch-state { font-size: 11px; }
+  /* the bottom of the panel: status, Claude's questions, the message box */
+  .ch-bottom { flex: none; position: relative; }
+  .ch-bottom[hidden], .ch-scroll[hidden], .ch-new[hidden] { display: none; }
+  .ch-status {
+    display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid #2c231d;
+    color: #8fc0ff; font-size: 12px;
+  }
+  .ch-status[hidden] { display: none; }
+  .ch-status-text { flex: 1; min-width: 0; }
+  .ch-status[data-k="busy"] .ch-status-text::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
+    background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite;
+  }
+  .ch-status[data-k="error"] { color: #ff9b8a; }
+  .ch-stop { padding: 2px 10px; }
+  .ch-ask { max-height: 55%; overflow: auto; }
+  .ch-ask:empty { display: none; }
+  .ch-askcard { margin: 8px 12px; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
+  .ch-askhead { color: #ffe9b8; overflow-wrap: anywhere; }
+  .ch-askhead b { color: #fff3dc; }
+  .ch-askcard pre {
+    margin: 8px 0 0; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 6px;
+    background: #0e0b08; border: 1px solid #2c231d; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .ch-askcard code { font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #e8dccb; }
+  .ch-askrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ch-askrow .tv-btn { white-space: normal; text-align: left; }
+  .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #2c231d; background: #1b1511; }
+  .ch-compose[hidden] { display: none; }
+  .ch-compose textarea {
+    flex: 1; min-width: 0; resize: none; max-height: 180px; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .ch-compose textarea:focus { outline: none; border-color: #c8962c; }
+  .ch-send { padding: 6px 14px; }
+  .ch-send:disabled, .ch-askrow .tv-btn:disabled { opacity: .6; cursor: default; }
+  .ch-end { padding: 3px 8px; }
+  /* New session */
+  .ch-new { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px; font-size: 13px; }
+  .ch-new h3 { margin: 0 0 10px; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  .ch-newform { display: grid; gap: 10px; max-width: 40em; }
+  .ch-field { display: grid; gap: 4px; color: #b3a594; }
+  .ch-field input, .ch-field select, .ch-field textarea {
+    width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 7px; border: 1px solid #4a3a2c;
+    background: #120e0b; color: #f3e9dc; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .ch-field textarea { resize: vertical; }
+  .ch-field :focus { outline: none; border-color: #c8962c; }
+  .ch-newform .tv-btn.primary { justify-self: start; padding: 6px 18px; }
+  .ch-hint { margin: 0; color: #8a7d6e; font-size: 12px; }
+  .ch-newerror { margin: 0; color: #ff9b8a; }
+  .ch-newerror:empty { display: none; }
+  .ch-recent { margin-top: 22px; max-width: 40em; display: grid; gap: 2px; }
+  .ch-recent .ch-hint { margin-bottom: 6px; }
+  .ch-recentrow {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; text-align: left; min-width: 0;
+    padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: #d8c9b4; font: inherit; cursor: pointer;
+  }
+  .ch-recentrow:hover:not(:disabled), .ch-recentrow:focus-visible { background: #2c231d; outline: none; }
+  .ch-recentrow:disabled { opacity: .5; cursor: default; }
+  .ch-recentrow b { color: #ffe9b8; white-space: nowrap; }
+  .ch-recentrow .ch-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b3a594; }
+  .ch-recentrow b { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+  .ch-age { color: #8a7d6e; font-size: 12px; white-space: nowrap; }
+  .ch-state[data-k="ended"] { color: #8a7d6e; }
   .ch-foot { flex: none; padding: 5px 12px; border-top: 1px solid #2c231d; color: #8a7d6e; background: #1b1511; font-size: 11px; text-align: center; }
+  .ch-foot[hidden] { display: none; }
+  .ch-continue { margin-left: 6px; padding: 2px 10px; }
 
   .sc-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: grid; gap: 14px; align-content: start; }
   .sc-body h3 { margin: 0 0 6px; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
@@ -497,6 +564,7 @@
   <header>
     <h1>Dwarfwatch</h1>
     <p id="summary">Connecting…</p>
+    <button id="new-session" type="button" title="Start Claude in a folder, or continue a recent session">＋ New session</button>
     <button id="popout" type="button" hidden
             title="Open the mine in a small always-on-top window that you can drag to a corner of the screen">Pop out</button>
     <button id="schedule-btn" type="button" title="When it is day and night in the mine">☀ Day &amp; night</button>
@@ -832,6 +900,7 @@ let miniOn = new URLSearchParams(location.search).has('mini') || store.get('dwar
 let miniList = null;     // the list, in whichever document shows the overlay
 const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
 const SCHED_BTN = ['☀', 'Day & night hours', () => openSchedule(), 'ov-sched'];
+const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
 const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finished']];
 
 function setMini(on) {
@@ -853,8 +922,8 @@ if (overlayMode) {
   document.body.className = 'overlay';
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], ['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]
-    : [MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
+    ? [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], ['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]
+    : [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
   miniList = makeMiniList(document);
@@ -864,6 +933,10 @@ if (overlayMode) {
 
 if ('documentPictureInPicture' in window && !overlayMode) $('#popout').hidden = false;
 $('#popout').addEventListener('click', popOut);
+$('#new-session').addEventListener('click', () => {
+  openNewSession();
+  if (!chatDock && !pip) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 $('#popin').addEventListener('click', () => { if (pip) pip.close(); });
 
 async function popOut() {
@@ -880,7 +953,7 @@ async function popOut() {
   win.document.title = 'Dwarfwatch';
   win.document.body.className = 'overlay';
 
-  overlayBar = makeOverlayBar(win.document, [MINI_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
+  overlayBar = makeOverlayBar(win.document, [NEW_BTN, MINI_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
   overlayUsage = makeOverlayUsage(win.document);
   miniList = makeMiniList(win.document);
   win.document.body.append(overlayBar, overlayUsage, miniList, mineEl);
@@ -1134,11 +1207,31 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-btn ch-size">Aa</button>' +
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
+    '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
+    '<div class="ch-new" hidden></div>' +
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div></div>' +
-    '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
-    '<div class="ch-foot">Read-only. Reply to the session where it runs.</div>';
+    '<div class="ch-bottom">' +
+      '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
+      '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
+        '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button></div>' +
+      '<div class="ch-ask"></div>' +
+      '<form class="ch-compose" hidden><textarea rows="1" aria-label="Message to Claude"' +
+        ' placeholder="Reply to Claude… (Enter sends, Shift+Enter for a new line)"></textarea>' +
+        '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
+      '<div class="ch-foot"><span class="ch-foot-text"></span> ' +
+        '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button></div>' +
+    '</div>';
   const scroller = $('.ch-scroll', el);
+  const box = $('.ch-compose textarea', el);
+  $('.ch-compose', el).addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+  });
+  box.addEventListener('input', () => fitBox(box));
+  $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
+  $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
+  $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
   $('.tv-close', el).addEventListener('click', () => closeChat());
   $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
   $('.ch-size', el).addEventListener('click', () => setChatSize((chatSize + 1) % CHAT_SIZES.length));
@@ -1258,43 +1351,53 @@ function setChatSize(i) {
   if (follow) scroller.scrollTop = scroller.scrollHeight;
 }
 
-function openChat(id, fromCard) {
-  if (!sessionsById.has(id)) return;
+// meta: { name, cwd } for a session Dwarfwatch has just started or continued, which the mine does not know
+// about yet (its session file comes a moment later).
+function openChat(id, fromCard, meta) {
+  if (!sessionsById.has(id) && !meta) return;
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
     if (!schedulePanel.hidden) closeSchedule(false);
   }
   if (chat.id !== id) {
-    Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
+    Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
     $('.ch-list', chatPanel).replaceChildren();
+    $('.ch-ask', chatPanel).replaceChildren();
     $('.ch-jump', chatPanel).hidden = true;
   }
+  if (meta) chat.meta = meta;
+  showNewView(false);
   chatPanel.hidden = false;
   placeChat();
   paintChatHead();
+  renderControl(chat.control);
   if (fromCard && !chatDock && !pip && !overlayMode) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   $('.tv-close', chatPanel).focus({ preventScroll: true });
   loadChat();
   clearInterval(chat.timer);
-  chat.timer = setInterval(loadChat, 2000);
+  // every second while Dwarfwatch runs the session (its questions should not wait), else every two
+  chat.timer = setInterval(() => { chat.tick = (chat.tick || 0) + 1; if ((chat.control && chat.control.driven) || chat.tick % 2) loadChat(); }, 1000);
 }
 function closeChat() {
   chatPanel.hidden = true;
-  chat.id = null; chat.version = null;
+  chat.id = null; chat.version = null; chat.meta = null;
   clearInterval(chat.timer);
   placeChat();
 }
 function paintChatHead() {
-  const s = sessionsById.get(chat.id);
-  if (!s) return;
-  const state = stateOf(s);
-  set($('h2', chatPanel), s.name);
-  chatPanel.setAttribute('aria-label', 'Conversation: ' + s.name);
-  $('h2', chatPanel).title = s.cwd;
+  if (chat.id === null) return;
+  const s = sessionsById.get(chat.id), c = chat.control;
+  const name = s ? s.name : chat.meta ? chat.meta.name : 'Session';
+  set($('h2', chatPanel), name);
+  chatPanel.setAttribute('aria-label', 'Conversation: ' + name);
+  $('h2', chatPanel).title = s ? s.cwd : chat.meta ? chat.meta.cwd : '';
   const st = $('.ch-state', chatPanel);
+  const state = c && c.driven && c.ended ? 'ended' : c && c.driven && c.pending && c.pending.length ? 'ready'
+    : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
   st.dataset.k = state;
-  set(st, state === 'busy' ? 'Working' : state === 'done' ? 'Finished' : 'Needs your input');
-  $('.ch-open', chatPanel).hidden = !s.openable;
+  set(st, { busy: 'Working', done: c && c.driven ? 'Waiting for you' : 'Finished', ready: 'Needs your input', ended: 'Ended' }[state]);
+  $('.ch-open', chatPanel).hidden = !(s && s.openable);
+  $('.ch-end', chatPanel).hidden = !(c && c.driven && !c.ended);
 }
 
 // One fetch at a time per session; a fetch still running for a session you have left does not hold up the
@@ -1304,23 +1407,238 @@ async function loadChat() {
   const id = chat.id;
   chat.loading = id;
   try {
-    paintChatHead();
     const res = await fetch('/api/chat?id=' + encodeURIComponent(id) + (chat.version === null ? '' : '&v=' + chat.version), { cache: 'no-store' });
     if (id !== chat.id) return; // switched to another session meanwhile
-    if (res.status === 404) { chatNote('This session is no longer running, or has no transcript yet.'); return; }
+    if (res.status === 404) { chat.control = null; renderControl(null); chatNote('This session is no longer running.'); return; }
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
-    if (id !== chat.id || data.same) return;
+    if (id !== chat.id) return;
+    chat.control = data.control || null;
+    renderControl(chat.control);
+    paintChatHead();
+    if (data.same) return;
     if (data.gen !== chat.gen) { // read again from the start: numbers mean other messages now
       if (chat.gen !== null) clearChat();
       chat.gen = data.gen;
     }
     chat.version = data.version;
+    if (data.version === -1 && chat.control && chat.control.driven) { // started, nothing written yet
+      if (!$('.ch-list', chatPanel).children.length) $('.ch-list', chatPanel).append(noteEl('Starting…'));
+      chat.version = null;
+      return;
+    }
     renderChat(data.messages || []);
   } catch {
     if (id === chat.id) chatNote('Could not reach the server.');
   } finally {
     if (chat.loading === id) chat.loading = null;
+  }
+}
+
+// --- typing into a session ---------------------------------------------------------
+// Only into a session Dwarfwatch runs (server.js "running sessions from the chat panel"): one you started
+// with New session, or continued. Its questions about using a tool come here as Allow / Deny cards.
+
+async function sessionAction(action, body) {
+  try {
+    const res = await fetch('/api/session/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: data.error || `The server said no (${res.status}).` };
+    chat.localError = '';
+    if (chat.id) setTimeout(loadChat, 150);
+    return data;
+  } catch {
+    return { error: 'Could not reach the server.' };
+  }
+}
+
+const fitBox = (box) => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 180) + 'px'; };
+
+async function sendChat() {
+  const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
+  if (!text || !chat.id) return;
+  const send = $('.ch-send', chatPanel);
+  send.disabled = true;
+  const out = await sessionAction('send', { id: chat.id, text });
+  send.disabled = false;
+  if (out.error) { chatError(out.error); return; }
+  box.value = '';
+  fitBox(box);
+  const scroller = $('.ch-scroll', chatPanel);
+  scroller.scrollTop = scroller.scrollHeight; // you said something: follow the reply
+}
+
+async function continueSession(id) {
+  const out = await sessionAction('start', { resume: id });
+  if (out.error) { chatError(out.error); return; }
+  const parts = String(out.cwd || '').split(/[\\/]/).filter(Boolean);
+  openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
+}
+
+// An error from something you just did, under the status line, until the next thing works.
+function chatError(text) {
+  chat.localError = text;
+  renderControl(chat.control);
+}
+
+// The bottom of the panel: working or not, Claude's questions, and the message box (or why there is none).
+function renderControl(c) {
+  const driven = !!(c && c.driven);
+  const status = $('.ch-status', chatPanel), statusText = $('.ch-status-text', status);
+  const err = chat.localError || (c && c.error) || '';
+  const working = driven && c.busy && !(c.pending && c.pending.length);
+  status.hidden = !working && !err;
+  status.dataset.k = err ? 'error' : 'busy';
+  set(statusText, err || 'Claude is working…');
+  $('.ch-stop', chatPanel).hidden = !working;
+
+  $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);
+  const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
+  foot.hidden = driven && c.canSend;
+  cont.hidden = !(driven && c.ended);
+  const s = sessionsById.get(chat.id);
+  set($('.ch-foot-text', foot), driven && c.ended ? 'This session has ended.'
+    : s && s.openable ? 'Read-only: this session is open in the Claude app. Reply there.'
+    : 'Read-only: this session is running in a terminal or another app. Reply there.');
+
+  // the questions: redrawn only when they change, so a half-read card does not jump
+  const pending = (driven && c.pending) || [];
+  const key = pending.map((p) => p.id).join();
+  if (key === chat.asked) return;
+  chat.asked = key;
+  $('.ch-ask', chatPanel).replaceChildren(...pending.map(askEl));
+  if (pending.length) { const scroller = $('.ch-scroll', chatPanel); scroller.scrollTop = scroller.scrollHeight; }
+}
+
+// The words for "allow, and don't ask again", from what the CLI suggests.
+function suggestionText(list) {
+  const MODES = { acceptEdits: 'accept edits for the rest of this session', plan: 'switch to plan mode', bypassPermissions: 'stop asking for this session' };
+  const parts = list.map((s) => s.type === 'setMode' ? MODES[s.mode] || 'switch to ' + s.mode
+    : s.type === 'addRules' && Array.isArray(s.rules) ? 'always allow ' + s.rules.map((r) => r.toolName + (r.ruleContent ? ` ${r.ruleContent}` : '')).join(', ')
+    : s.type === 'addDirectories' && Array.isArray(s.directories) ? 'allow ' + s.directories.join(', ')
+    : 'remember this');
+  return 'Allow, and ' + parts.join('; ');
+}
+
+function askEl(p) {
+  const card = make('div', 'ch-askcard');
+  const head = make('div', 'ch-askhead');
+  head.append('Claude wants to use ', make('b', '', p.tool), p.detail ? ': ' : '', p.detail ? make('span', 'ch-detail', p.detail) : '');
+  card.append(head);
+  if (p.input) { const pre = make('pre'); pre.append(make('code', '', p.input)); card.append(pre); }
+  const row = make('div', 'ch-askrow');
+  const answer = async (decision, btn) => {
+    for (const b of row.querySelectorAll('button')) b.disabled = true;
+    btn.textContent += '…';
+    const out = await sessionAction('answer', { id: chat.id, request: p.id, decision });
+    if (out.error) { chatError(out.error); for (const b of row.querySelectorAll('button')) b.disabled = false; }
+  };
+  const allow = make('button', 'tv-btn primary', 'Allow');
+  allow.type = 'button';
+  allow.addEventListener('click', () => answer('allow', allow));
+  row.append(allow);
+  if (p.suggestions && p.suggestions.length) {
+    const always = make('button', 'tv-btn', suggestionText(p.suggestions));
+    always.type = 'button';
+    always.addEventListener('click', () => answer('always', always));
+    row.append(always);
+  }
+  const deny = make('button', 'tv-btn', 'Deny');
+  deny.type = 'button';
+  deny.addEventListener('click', () => answer('deny', deny));
+  row.append(deny);
+  card.append(row);
+  return card;
+}
+
+// --- New session: start one in a folder, or continue a recent one ---------------------
+const NEW_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
+
+function showNewView(on) {
+  $('.ch-new', chatPanel).hidden = !on;
+  $('.ch-scroll', chatPanel).hidden = on;
+  $('.ch-bottom', chatPanel).hidden = on;
+}
+
+function openNewSession() {
+  if (miniOn && overlayBar && !chatDock) setMini(false); // over the mine, the form needs the mine shown
+  if (!chatDock) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); }
+  clearInterval(chat.timer);
+  Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
+  chatPanel.hidden = false;
+  placeChat();
+  set($('h2', chatPanel), 'New session');
+  $('h2', chatPanel).title = '';
+  set($('.ch-state', chatPanel), '');
+  $('.ch-open', chatPanel).hidden = true;
+  $('.ch-end', chatPanel).hidden = true;
+  chatPanel.setAttribute('aria-label', 'New session');
+  const view = $('.ch-new', chatPanel);
+  view.replaceChildren();
+  const form = make('form', 'ch-newform');
+  const folder = make('input');
+  folder.type = 'text'; folder.required = true; folder.spellcheck = false;
+  folder.placeholder = 'C:\\path\\to\\project';
+  folder.value = store.get('dwarfwatch-new-folder') || '';
+  const list = make('datalist');
+  list.id = 'ch-folders';
+  folder.setAttribute('list', list.id);
+  const model = make('select');
+  for (const [v, label] of NEW_MODELS) { const o = make('option', '', label); o.value = v; model.append(o); }
+  model.value = store.get('dwarfwatch-new-model') || '';
+  const text = make('textarea');
+  text.rows = 4; text.required = true;
+  text.placeholder = 'What should Claude do?';
+  const error = make('p', 'ch-newerror');
+  const start = make('button', 'tv-btn primary', 'Start');
+  start.type = 'submit';
+  const field = (label, input) => { const l = make('label', 'ch-field'); l.append(make('span', '', label), input); return l; };
+  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, field('Model', model), field('First message', text),
+    make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
+    error, start);
+  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    start.disabled = true;
+    set(error, '');
+    const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value || undefined, text: text.value });
+    start.disabled = false;
+    if (out.error) { set(error, out.error); return; }
+    store.set('dwarfwatch-new-folder', folder.value.trim());
+    store.set('dwarfwatch-new-model', model.value);
+    const parts = folder.value.trim().split(/[\\/]/).filter(Boolean);
+    openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
+  });
+  const recent = make('div', 'ch-recent');
+  recent.append(make('h3', '', 'Or continue a recent session'), make('p', 'ch-hint', 'Loading…'));
+  view.append(form, recent);
+  showNewView(true);
+  (folder.value ? text : folder).focus();
+  loadRecent(recent, list);
+}
+
+async function loadRecent(box, folders) {
+  let sessions = [];
+  try { sessions = (await (await fetch('/api/recent', { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
+  const hint = $('.ch-hint', box);
+  set(hint, sessions.length ? "Picks up where it left off. Don't open it in the Claude app while it runs here." : 'No other sessions found.');
+  for (const cwd of [...new Set(sessions.map((s) => s.cwd))].slice(0, 12)) { const o = make('option'); o.value = cwd; folders.append(o); }
+  const now = Date.now();
+  for (const s of sessions) {
+    const b = make('button', 'ch-recentrow');
+    b.type = 'button';
+    b.disabled = s.missing;
+    b.append(make('b', '', s.project), make('span', 'ch-detail', s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
+    b.title = `${s.cwd}\n${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      const out = await sessionAction('start', { resume: s.id });
+      if (out.error) { b.disabled = false; set(hint, out.error); return; }
+      openChat(out.id, false, { name: s.project, cwd: s.cwd });
+    });
+    box.append(b);
   }
 }
 
