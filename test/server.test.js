@@ -369,6 +369,8 @@ test('chat: prompts, replies and tool calls, in order and each once', () => {
     { ...user('<task-notification>agent done</task-notification>', { origin: { kind: 'task' } }), uuid: 'u8' },
     { ...assistant([toolUse('t3', 'Edit', { file_path: '/x/b.js' }), { type: 'thinking', thinking: 'hm' }], { id: 'msg_3' }), uuid: 'a3' },
     { ...user([text('[Request interrupted by user]')]), uuid: 'u9' },
+    { ...user('this quotes <command-name>/x</command-name> mid-text'), uuid: 'u10' }, // not a command
+    { ...user('<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>1</command-args>'), uuid: 'u11' },
   ];
   for (const e of entries) dw.chatIngest(c, JSON.stringify(e));
   assert.deepEqual(c.messages.map((m) => [m.kind, m.text || `${m.tool} ${m.detail} ${m.state}`]), [
@@ -381,23 +383,46 @@ test('chat: prompts, replies and tool calls, in order and each once', () => {
     ['event', '<task-notification>agent done</task-notification>'],
     ['tool', 'Edit b.js stopped'],
     ['note', 'Interrupted'],
+    ['user', 'this quotes <command-name>/x</command-name> mid-text'],
+    ['user', '/review 1'],
   ]);
-  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'each message numbered once');
+  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 'each message numbered once');
 });
 
-test('chat: only the latest messages are kept, read incrementally from the file', () => {
+test('chat: only the latest messages are kept, read incrementally from the file', async () => {
   const file = path.join(tmp, 'chat.jsonl');
   const many = Array.from({ length: 450 }, (_, i) => ({ ...user('prompt ' + i), uuid: 'p' + i }));
   fs.writeFileSync(file, jsonl(many));
-  const c = dw.readChat(file);
+  const c = await dw.readChat(file);
   assert.equal(c.messages.length, 400);
   assert.equal(c.messages[0].text, 'prompt 50');
   const v = c.version;
-  assert.equal(dw.readChat(file).version, v, 'nothing new: same version');
+  assert.equal((await dw.readChat(file)).version, v, 'nothing new: same version');
   fs.appendFileSync(file, jsonl([{ ...assistant([text('done')]), uuid: 'x' }]));
-  const again = dw.readChat(file);
+  const again = await dw.readChat(file);
   assert.ok(again.version > v);
   assert.equal(again.messages.at(-1).text, 'done');
+});
+
+test('chat: reads at the same time see each line once', async () => {
+  const file = path.join(tmp, 'chat-race.jsonl');
+  fs.writeFileSync(file, jsonl(Array.from({ length: 50 }, (_, i) => ({ ...user('p' + i), uuid: 'r' + i }))));
+  const [a, b] = await Promise.all([dw.readChat(file), dw.readChat(file)]);
+  assert.equal(a, b);
+  assert.equal(a.messages.length, 50);
+  assert.deepEqual(a.messages.map((m) => m.n), Array.from({ length: 50 }, (_, i) => i));
+});
+
+test('chat: a transcript that shrinks is read again as a new generation', async () => {
+  const file = path.join(tmp, 'chat-gen.jsonl');
+  fs.writeFileSync(file, jsonl([{ ...user('first one, a long prompt'), uuid: 'g1' }, { ...user('second'), uuid: 'g2' }]));
+  const before = await dw.readChat(file);
+  const { gen, version } = before;
+  fs.writeFileSync(file, jsonl([{ ...user('other'), uuid: 'g3' }]));
+  const after = await dw.readChat(file);
+  assert.notEqual(after.gen, gen, 'the page must not keep messages by number');
+  assert.ok(after.version > version);
+  assert.deepEqual(after.messages.map((m) => [m.n, m.text]), [[0, 'other']]);
 });
 
 // --- the HTTP server --------------------------------------------------------------------------------
@@ -469,7 +494,7 @@ test('http: guards, the page and the state of a live session', async () => {
     const c = JSON.parse(chat.body);
     assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool']);
     assert.equal(c.messages[0].text, 'make it so');
-    assert.deepEqual(JSON.parse((await request(port, { url: '/api/chat?id=live-1&v=' + c.version })).body), { version: c.version, same: true });
+    assert.deepEqual(JSON.parse((await request(port, { url: '/api/chat?id=live-1&v=' + c.version })).body), { version: c.version, gen: c.gen, same: true });
     assert.equal((await request(port, { url: '/api/chat?id=not-running' })).status, 404, 'only running sessions');
     assert.equal((await request(port, { url: '/api/chat?id=' + encodeURIComponent('../../x') })).status, 404);
     assert.equal((await request(port, { url: '/api/chat?id=live-1', host: 'evil.test' })).status, 403, 'foreign Host');
