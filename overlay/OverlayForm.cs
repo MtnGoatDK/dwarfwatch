@@ -116,7 +116,64 @@ sealed class OverlayForm : Form
         };
     }
 
-    void Navigate() => _web.CoreWebView2?.Navigate(Origin + "/?overlay=1");
+    void Navigate()
+    {
+        SetChatWidth(0); // a fresh page has no chat open
+        _web.CoreWebView2?.Navigate(Origin + "/?overlay=1");
+    }
+
+    /* ---------- room for the docked chat ---------- */
+    // Opening the page's docked chat panel widens the window by the panel's width, so the mine keeps its
+    // size. Resizing the panel then takes the room from the mine and leaves the window alone, until the
+    // mine would get narrower than MinMine: only then does the window grow. The window grows away from the
+    // screen edge it is snapped to (or towards the side with more room) and only as far as the screen
+    // allows; closing the chat takes all the added width back, from the side that is not snapped. The saved
+    // position never includes it.
+
+    const int MinMine = 200; // CSS px of mine kept before a wider chat grows the window
+    int _chatExtra;          // device px added for the chat
+    bool _chatGrewLeft;      // which side it was added on
+
+    void SetChatWidth(int cssWidth)
+    {
+        if (WindowState != FormWindowState.Normal) return;
+        int want;
+        if (cssWidth <= 0) want = 0; // closed
+        else if (_chatExtra == 0) want = LogicalToDeviceUnits(cssWidth); // opened: room for all of it
+        else
+        {
+            // resized: the panel takes the mine's room first
+            int deficit = LogicalToDeviceUnits(MinMine) - (ClientSize.Width - LogicalToDeviceUnits(cssWidth));
+            if (deficit <= 0) return;
+            want = _chatExtra + deficit;
+        }
+        if (want == _chatExtra) return;
+        var b = WithoutChat(Bounds);
+        _chatExtra = 0;
+        if (want > 0)
+        {
+            var ins = Insets();
+            var wa = Screen.FromRectangle(b).WorkingArea;
+            int roomLeft = b.Left + ins.Left - wa.Left, roomRight = wa.Right - (b.Right - ins.Right);
+            _chatGrewLeft = _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && roomLeft > roomRight);
+            want = Math.Min(want, Math.Max(0, _chatGrewLeft ? roomLeft : roomRight));
+            if (_chatGrewLeft) b.X -= want;
+            b.Width += want;
+            _chatExtra = want;
+        }
+        Bounds = b;
+    }
+
+    /// <summary>The window as it would be without the chat's extra width.</summary>
+    Rectangle WithoutChat(Rectangle r)
+    {
+        if (_chatExtra <= 0) return r;
+        // dragged to another edge since: give the width back from the side that is not snapped
+        bool left = _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && _chatGrewLeft);
+        if (left) r.X += _chatExtra;
+        r.Width = Math.Max(MinimumSize.Width, r.Width - _chatExtra);
+        return r;
+    }
 
     void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -133,9 +190,12 @@ sealed class OverlayForm : Form
                     var hash = root.TryGetProperty("hash", out var h) ? h.GetString() ?? "" : "";
                     OpenExternal(Origin + "/" + (hash.StartsWith('#') ? hash : ""));
                     break;
+                case "chat": // the docked chat panel opened (width in CSS px) or closed (0)
+                    SetChatWidth(Math.Clamp(root.GetProperty("width").GetInt32(), 0, 1200));
+                    break;
             }
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             // not one of ours; ignore
         }
@@ -308,7 +368,7 @@ sealed class OverlayForm : Form
     {
         try
         {
-            var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            var r = WithoutChat(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
             Directory.CreateDirectory(DataDir);
             File.WriteAllText(BoundsFile, JsonSerializer.Serialize(new SavedBounds(r.X, r.Y, r.Width, r.Height, (int)_anchor)));
         }

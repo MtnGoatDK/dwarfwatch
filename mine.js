@@ -2151,7 +2151,7 @@
         const g = G.galleries.get(s.id);
         return {
           text: `${g.name}\n${tokenLine(g)}\nTunnel: ${g.len} tiles for ${g.calls} tool calls · ${g.gems} of ${CART_FULL} ore in the cart\n` +
-            (g.openable ? 'Click to open it in Claude' : 'Click to open the session card'),
+            'Click to read its conversation',
           session: s.id,
         };
       }
@@ -2262,7 +2262,7 @@
             (w ? `${w.xp - w.levelAt} of ${w.nextAt - w.levelAt} XP to level ${w.level + 1} · ${w.xp} XP over ${w.sessions} session${w.sessions === 1 ? '' : 's'}\n` : '') +
             tokenLine(G.galleries.get(s.id)) + '\n' +
             ({ ready: 'Asked you something', done: 'Finished', busy: stepText(s.activity) })[stateOf(s)] +
-            (s.openable ? '\nClick to open it in Claude' : '\nClick to open the session card'),
+            '\nClick to read its conversation',
         });
       }
       for (const a of s.agents) {
@@ -2276,7 +2276,7 @@
           prop: GNOME_PROPS[a.type] || 'pick',
           tip: `${gnomeName(a.id)}, gnome\n${a.description || a.type}\n${a.type} ·${shortModel(a.model)} · ${TIER_NAMES[p.tier]} pickaxe (${priceText(p)})\n` +
             (a.finished ? 'Finished' : stepText(a.activity)) + `\nWorking for: ${s.name}` +
-            (s.openable ? '\nClick to open that session in Claude' : ''),
+            "\nClick to read that session's conversation",
         });
       }
     }

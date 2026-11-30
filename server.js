@@ -253,29 +253,141 @@ function readTranscript(file) {
   }
   s.ino = st.ino;
   s.used = Date.now();
-  if (st.size > s.offset) {
-    let fd;
-    try {
-      fd = fs.openSync(file, 'r');
-      while (s.offset < st.size) {
-        const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, st.size - s.offset));
-        const n = fs.readSync(fd, chunk, 0, chunk.length, s.offset);
-        if (!n) break;
-        s.offset += n;
-        const buf = s.rest ? Buffer.concat([s.rest, chunk.subarray(0, n)]) : chunk.subarray(0, n);
-        const end = buf.lastIndexOf(10); // split on whole lines only; keep an unfinished one for next time
-        if (end < 0) { s.rest = buf; continue; }
-        s.rest = end + 1 < buf.length ? buf.subarray(end + 1) : null;
-        for (const line of buf.toString('utf8', 0, end).split('\n')) {
-          try { ingest(s, line); } catch (err) { console.warn('skipped a transcript entry:', err.message); }
-        }
-      }
-    } catch { /* locked or vanished; retry on the next poll */ } finally {
-      if (fd !== undefined) fs.closeSync(fd);
-    }
-  }
+  readAppended(s, file, st.size, (line) => ingest(s, line));
   s.at = Math.round(st.mtimeMs);
   return s;
+}
+
+// Reads what was appended to a file since the last call, in whole lines: r.offset is how far it got and
+// r.rest an unfinished last line, kept for next time. Each line goes to onLine.
+function readAppended(r, file, size, onLine) {
+  if (size <= r.offset) return;
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    while (r.offset < size) {
+      const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, size - r.offset));
+      const n = fs.readSync(fd, chunk, 0, chunk.length, r.offset);
+      if (!n) break;
+      r.offset += n;
+      const buf = r.rest ? Buffer.concat([r.rest, chunk.subarray(0, n)]) : chunk.subarray(0, n);
+      const end = buf.lastIndexOf(10); // split on whole lines only; keep an unfinished one for next time
+      if (end < 0) { r.rest = buf; continue; }
+      r.rest = end + 1 < buf.length ? buf.subarray(end + 1) : null;
+      for (const line of buf.toString('utf8', 0, end).split('\n')) {
+        try { onLine(line); } catch (err) { console.warn('skipped a transcript entry:', err.message); }
+      }
+    }
+  } catch { /* locked or vanished; retry on the next poll */ } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// --- the chat panel --------------------------------------------------------------
+// A session's conversation, for the chat panel: your prompts, Claude's replies, and a line per tool call
+// with how it went. Read only when the panel asks for it, then kept up to date like the stats above. Only
+// the latest CHAT_KEEP messages are kept, and a very long message is cut.
+const CHAT_KEEP = 400;
+const CHAT_TEXT_MAX = 20000;
+const chats = new Map(); // transcript file -> chat
+
+// Each message gets a number (n) that stays with it, so the page can keep what it has already drawn.
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0 });
+const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
+const COMMAND = /<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-args>([^<]*)<\/command-args>)?/; // a slash command you typed
+
+function chatIngest(c, line) {
+  if (!line || line.startsWith('{"type":"api-request')) return;
+  let d;
+  try { d = JSON.parse(line); } catch { return; }
+  if (!d || typeof d !== 'object') return;
+  // an entry written again later (it keeps its uuid) is shown once
+  if (typeof d.uuid === 'string') {
+    if (c.seen.has(d.uuid)) return;
+    c.seen.add(d.uuid);
+    if (c.seen.size > 20000) c.seen = new Set([...c.seen].slice(-10000));
+  }
+  const m = d.message && typeof d.message === 'object' ? d.message : null;
+  const blocks = m && Array.isArray(m.content) ? m.content.filter((b) => b && typeof b === 'object') : [];
+  const at = Date.parse(d.timestamp) || 0;
+  const push = (msg) => {
+    msg.n = c.next++;
+    c.messages.push(msg);
+    c.changed = true;
+    if (c.messages.length > CHAT_KEEP) {
+      for (const old of c.messages.splice(0, c.messages.length - CHAT_KEEP)) if (old.kind === 'tool') c.tools.delete(old.id);
+    }
+  };
+
+  if (d.type === 'assistant' && m) {
+    for (const b of blocks) {
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        push({ kind: 'assistant', text: cut(b.text.trim()), at });
+      } else if (b.type === 'tool_use' && !c.tools.has(b.id)) {
+        const call = { kind: 'tool', id: String(b.id), tool: String(b.name || '').replace(/^mcp__(.+?)__/, '$1: '), detail: describe(b.input), state: 'running', at };
+        c.tools.set(b.id, call);
+        push(call);
+      }
+    }
+    return;
+  }
+
+  if (d.type === 'user' && m) {
+    if (d.isCompactSummary) { push({ kind: 'note', text: 'Conversation compacted', at }); return; }
+    if (d.isMeta) return;
+    const human = !d.origin || d.origin.kind === 'human';
+    const texts = typeof m.content === 'string' ? [m.content] : [];
+    for (const b of blocks) {
+      if (b.type === 'tool_result') {
+        const call = c.tools.get(b.tool_use_id);
+        if (call) { call.state = b.is_error ? 'error' : 'ok'; c.changed = true; }
+      } else if (b.type === 'text' && typeof b.text === 'string') {
+        texts.push(b.text);
+      } else if (b.type === 'image') {
+        texts.push('[image]');
+      }
+    }
+    const text = texts.join('\n\n').trim();
+    if (!text) return;
+    if (INTERRUPTED.test(text)) {
+      for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped';
+      push({ kind: 'note', text: 'Interrupted', at });
+      return;
+    }
+    const command = COMMAND.exec(text);
+    if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at }); return; }
+    if (NOT_A_PROMPT.test(text)) return; // command output, shell mode
+    if (human) for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped'; // never got a result
+    push({ kind: human ? 'user' : 'event', text: cut(text), at }); // event: a turn started by something else (a task notification)
+  }
+}
+
+function readChat(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  let c = chats.get(file);
+  if (!c || st.size < c.offset || (c.ino && st.ino && st.ino !== c.ino)) {
+    const version = c ? c.version + 1 : 0; // a fresh read must not look unchanged to a page that has the old one
+    c = freshChat();
+    c.version = version;
+    chats.set(file, c);
+  }
+  c.ino = st.ino;
+  c.used = Date.now();
+  readAppended(c, file, st.size, (line) => chatIngest(c, line));
+  if (c.changed) { c.version++; c.changed = false; }
+  return c;
+}
+
+// The chat of a running session: { version, messages }, or { version, same: true } when the page already
+// has that version. null when there is no such running session or no transcript yet.
+function chatOf(sessionId, haveVersion) {
+  if (!liveSessions.has(sessionId)) return null;
+  const known = transcriptPaths.get(sessionId);
+  const file = (known && known.file) || transcriptPath(sessionId, '');
+  const c = file && readChat(file);
+  if (!c) return null;
+  return haveVersion === c.version ? { version: c.version, same: true } : { version: c.version, messages: c.messages };
 }
 
 const activityOf = (s) => (s ? { at: s.at, ...s.step } : null);
@@ -589,6 +701,7 @@ function state(viewId, app) {
   }
   addAppMeta(sessions, now);
   for (const [file, t] of transcripts) if (now - t.used > CACHE_IDLE_MS) transcripts.delete(file);
+  for (const [file, c] of chats) if (now - c.used > CACHE_IDLE_MS) chats.delete(file);
   const live = new Set(sessions.map((x) => x.id));
   for (const id of transcriptPaths.keys()) if (!live.has(id)) transcriptPaths.delete(id);
   liveSessions = new Set(sessions.map((s) => s.id));
@@ -919,6 +1032,16 @@ const createServer = () => http.createServer((req, res) => {
     });
     return;
   }
+  if (url === '/api/chat' && req.method === 'GET') {
+    // ?id=<session id>&v=<version the page has>; read-only, like /api/state
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const v = q.get('v');
+    const chat = chatOf(String(q.get('id') || ''), v === null || v === '' ? null : Number(v));
+    if (!chat) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(chat));
+    return;
+  }
   if (url === '/api/roster' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ dwarves: rosterList() }));
@@ -1016,7 +1139,7 @@ function start() {
 if (require.main === module) start();
 
 module.exports = {
-  pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath,
+  pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
