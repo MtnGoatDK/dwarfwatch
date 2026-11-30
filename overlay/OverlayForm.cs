@@ -148,6 +148,7 @@ sealed class OverlayForm : Form
             want = _chatExtra + deficit;
         }
         if (want == _chatExtra) return;
+        bool opening = _chatExtra == 0, side = ChatSideLeft(); // the side the width is on now
         var b = WithoutChat(Bounds);
         _chatExtra = 0;
         if (want > 0)
@@ -155,7 +156,9 @@ sealed class OverlayForm : Form
             var ins = Insets();
             var wa = Screen.FromRectangle(b).WorkingArea;
             int roomLeft = b.Left + ins.Left - wa.Left, roomRight = wa.Right - (b.Right - ins.Right);
-            _chatGrewLeft = _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && roomLeft > roomRight);
+            // A side is chosen when the chat opens; a resize grows on the side the width is already on, so a
+            // window that was moved since does not jump.
+            _chatGrewLeft = opening ? _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && roomLeft > roomRight) : side;
             want = Math.Min(want, Math.Max(0, _chatGrewLeft ? roomLeft : roomRight));
             if (_chatGrewLeft) b.X -= want;
             b.Width += want;
@@ -168,12 +171,14 @@ sealed class OverlayForm : Form
     Rectangle WithoutChat(Rectangle r)
     {
         if (_chatExtra <= 0) return r;
-        // dragged to another edge since: give the width back from the side that is not snapped
-        bool left = _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && _chatGrewLeft);
-        if (left) r.X += _chatExtra;
+        if (ChatSideLeft()) r.X += _chatExtra;
         r.Width = Math.Max(MinimumSize.Width, r.Width - _chatExtra);
         return r;
     }
+
+    /// <summary>Which side the chat's width is taken back from (and a resize adds to): the side that is not
+    /// snapped to a screen edge, in case it was dragged to another edge since; unsnapped, where it was added.</summary>
+    bool ChatSideLeft() => _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && _chatGrewLeft);
 
     void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {

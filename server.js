@@ -283,6 +283,32 @@ function readAppended(r, file, size, onLine) {
   }
 }
 
+// The same, without holding up the server: reads a chunk at a time and lets other requests through between
+// chunks. Errors (a locked or vanished file) are passed on; what was read before them stays read.
+async function readAppendedAsync(r, file, size, onLine) {
+  if (size <= r.offset) return;
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    while (r.offset < size) {
+      const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, size - r.offset));
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, r.offset);
+      if (!bytesRead) break;
+      r.offset += bytesRead;
+      const buf = r.rest ? Buffer.concat([r.rest, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
+      const end = buf.lastIndexOf(10);
+      // copies, so a kept unfinished line does not hold on to the whole chunk
+      if (end < 0) { r.rest = Buffer.from(buf); continue; }
+      r.rest = end + 1 < buf.length ? Buffer.from(buf.subarray(end + 1)) : null;
+      for (const line of buf.toString('utf8', 0, end).split('\n')) {
+        try { onLine(line); } catch (err) { console.warn('skipped a transcript entry:', err.message); }
+      }
+      await new Promise((done) => setImmediate(done));
+    }
+  } finally {
+    await fh.close();
+  }
+}
+
 // --- the chat panel --------------------------------------------------------------
 // A session's conversation, for the chat panel: your prompts, Claude's replies, and a line per tool call
 // with how it went. Read only when the panel asks for it, then kept up to date like the stats above. Only
@@ -291,10 +317,15 @@ const CHAT_KEEP = 400;
 const CHAT_TEXT_MAX = 20000;
 const chats = new Map(); // transcript file -> chat
 
-// Each message gets a number (n) that stays with it, so the page can keep what it has already drawn.
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0 });
+// Each message gets a number (n) that stays with it, so the page can keep what it has already drawn. A chat
+// read again from the start (its transcript shrank or was replaced) numbers from 0 again, so it gets a new
+// generation (gen): the page then draws everything anew instead of keeping messages by number.
+let chatGens = 0;
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0 });
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
-const COMMAND = /<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-args>([^<]*)<\/command-args>)?/; // a slash command you typed
+// A slash command you typed: the entry starts with its tags (the command's message may come first). Only at
+// the start, so a prompt that just quotes such a tag stays your prompt.
+const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-args>([^<]*)<\/command-args>)?/;
 
 function chatIngest(c, line) {
   if (!line || line.startsWith('{"type":"api-request')) return;
@@ -362,9 +393,19 @@ function chatIngest(c, line) {
   }
 }
 
+// Reads are queued per file: two at once would both read from the same offset.
+const chatQueue = new Map(); // file -> the latest read's promise
 function readChat(file) {
+  const run = (chatQueue.get(file) || Promise.resolve()).then(() => readChatNow(file));
+  const tail = run.catch(() => null);
+  chatQueue.set(file, tail);
+  tail.then(() => { if (chatQueue.get(file) === tail) chatQueue.delete(file); });
+  return run;
+}
+
+async function readChatNow(file) {
   let st;
-  try { st = fs.statSync(file); } catch { return null; }
+  try { st = await fs.promises.stat(file); } catch { return null; }
   let c = chats.get(file);
   if (!c || st.size < c.offset || (c.ino && st.ino && st.ino !== c.ino)) {
     const version = c ? c.version + 1 : 0; // a fresh read must not look unchanged to a page that has the old one
@@ -374,20 +415,22 @@ function readChat(file) {
   }
   c.ino = st.ino;
   c.used = Date.now();
-  readAppended(c, file, st.size, (line) => chatIngest(c, line));
+  try {
+    await readAppendedAsync(c, file, st.size, (line) => chatIngest(c, line));
+  } catch { /* locked or vanished: what was read is kept, the rest comes next time */ }
   if (c.changed) { c.version++; c.changed = false; }
   return c;
 }
 
-// The chat of a running session: { version, messages }, or { version, same: true } when the page already
-// has that version. null when there is no such running session or no transcript yet.
-function chatOf(sessionId, haveVersion) {
+// The chat of a running session: { version, gen, messages }, or { version, gen, same: true } when the page
+// already has that version. null when there is no such running session or no transcript yet.
+async function chatOf(sessionId, haveVersion) {
   if (!liveSessions.has(sessionId)) return null;
   const known = transcriptPaths.get(sessionId);
   const file = (known && known.file) || transcriptPath(sessionId, '');
-  const c = file && readChat(file);
+  const c = file && await readChat(file);
   if (!c) return null;
-  return haveVersion === c.version ? { version: c.version, same: true } : { version: c.version, messages: c.messages };
+  return haveVersion === c.version ? { version: c.version, gen: c.gen, same: true } : { version: c.version, gen: c.gen, messages: c.messages };
 }
 
 const activityOf = (s) => (s ? { at: s.at, ...s.step } : null);
@@ -1036,10 +1079,14 @@ const createServer = () => http.createServer((req, res) => {
     // ?id=<session id>&v=<version the page has>; read-only, like /api/state
     const q = new URL(req.url, 'http://localhost').searchParams;
     const v = q.get('v');
-    const chat = chatOf(String(q.get('id') || ''), v === null || v === '' ? null : Number(v));
-    if (!chat) { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(chat));
+    chatOf(String(q.get('id') || ''), v === null || v === '' ? null : Number(v)).then((chat) => {
+      if (!chat) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(chat));
+    }, (err) => {
+      console.error('chat failed:', err);
+      res.writeHead(500).end();
+    });
     return;
   }
   if (url === '/api/roster' && req.method === 'GET') {

@@ -1178,8 +1178,9 @@ const chatPanel = (() => {
   mineEl.append(el);
   return el;
 })();
-// units: what is drawn, by key -> { sig, el }; open: the folded tool runs you opened
-const chat = { id: null, version: null, timer: 0, busy: false, units: new Map(), open: new Set(), lastN: -1, drawn: false };
+// units: what is drawn, by key -> { sig, el }; open: the folded tool runs you opened; gen: the server's
+// generation of this chat (a new one numbers its messages afresh); loading: the session being fetched
+const chat = { id: null, version: null, gen: null, timer: 0, loading: null, units: new Map(), open: new Set(), lastN: -1, drawn: false };
 setChatSize(chatSize);
 
 // Docked or over the mine: remembered. Docked, the panel lives in the body of whichever document shows the
@@ -1264,7 +1265,7 @@ function openChat(id, fromCard) {
     if (!schedulePanel.hidden) closeSchedule(false);
   }
   if (chat.id !== id) {
-    Object.assign(chat, { id, version: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
+    Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
     $('.ch-list', chatPanel).replaceChildren();
     $('.ch-jump', chatPanel).hidden = true;
   }
@@ -1296,10 +1297,12 @@ function paintChatHead() {
   $('.ch-open', chatPanel).hidden = !s.openable;
 }
 
+// One fetch at a time per session; a fetch still running for a session you have left does not hold up the
+// new one (its answer is dropped).
 async function loadChat() {
-  if (chat.busy || !chat.id) return;
-  chat.busy = true;
+  if (!chat.id || chat.loading === chat.id) return;
   const id = chat.id;
+  chat.loading = id;
   try {
     paintChatHead();
     const res = await fetch('/api/chat?id=' + encodeURIComponent(id) + (chat.version === null ? '' : '&v=' + chat.version), { cache: 'no-store' });
@@ -1308,18 +1311,28 @@ async function loadChat() {
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     if (id !== chat.id || data.same) return;
+    if (data.gen !== chat.gen) { // read again from the start: numbers mean other messages now
+      if (chat.gen !== null) clearChat();
+      chat.gen = data.gen;
+    }
     chat.version = data.version;
     renderChat(data.messages || []);
   } catch {
     if (id === chat.id) chatNote('Could not reach the server.');
   } finally {
-    chat.busy = false;
+    if (chat.loading === id) chat.loading = null;
   }
 }
 
+function clearChat() {
+  $('.ch-list', chatPanel).replaceChildren();
+  Object.assign(chat, { version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
+}
 function chatNote(text) {
-  $('.ch-list', chatPanel).replaceChildren(noteEl(text));
-  Object.assign(chat, { version: null, units: new Map(), lastN: -1, drawn: false });
+  const open = chat.open; // the same chat comes back after a hiccup: keep what you unfolded
+  clearChat();
+  chat.open = open;
+  $('.ch-list', chatPanel).append(noteEl(text));
 }
 
 function renderChat(messages) {
