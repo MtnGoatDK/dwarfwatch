@@ -375,6 +375,9 @@ test('chat: prompts, replies and tool calls, in order and each once', () => {
     { ...user([text('[Request interrupted by user]')]), uuid: 'u9' },
     { ...user('this quotes <command-name>/x</command-name> mid-text'), uuid: 'u10' }, // not a command
     { ...user('<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>1</command-args>'), uuid: 'u11' },
+    // how the CLI records a model change made from Dwarfwatch: message after the name, then what it printed
+    { ...user('<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>sonnet</command-args>'), uuid: 'u12' },
+    { ...user('<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>'), uuid: 'u13' },
   ];
   for (const e of entries) dw.chatIngest(c, JSON.stringify(e));
   assert.deepEqual(c.messages.map((m) => [m.kind, m.text || `${m.tool} ${m.detail} ${m.state}`]), [
@@ -383,14 +386,17 @@ test('chat: prompts, replies and tool calls, in order and each once', () => {
     ['tool', 'Read app.js ok'],
     ['tool', 'Bash npm test error'],
     ['user', '/compact keep tests'],
+    ['note', 'Compacted'], // what the command printed
     ['note', 'Conversation compacted'],
     ['event', '<task-notification>agent done</task-notification>'],
     ['tool', 'Edit b.js stopped'],
     ['note', 'Interrupted'],
     ['user', 'this quotes <command-name>/x</command-name> mid-text'],
     ['user', '/review 1'],
+    ['user', '/model sonnet'],
+    ['note', 'Set model to sonnet (claude-sonnet-5-5)'],
   ]);
-  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 'each message numbered once');
+  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 'each message numbered once');
 });
 
 test('chat: only the latest messages are kept, read incrementally from the file', async () => {
@@ -585,6 +591,52 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     c = await until(id, (x) => x.ended, 'the session to end');
     assert.equal(c.canSend, false);
     assert.equal((await post('send', { id, text: 'too late' })).status, 409);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: a session started with model, effort and mode, then changed while it runs', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const cwd = path.join(tmp, 'drive-settings');
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(FAKE_LOG, '');
+  try {
+    assert.equal((await post('start', { cwd, text: 'hi', effort: 'huge' })).status, 409, 'only known effort levels');
+    assert.equal((await post('start', { cwd, text: 'hi', mode: 'bypassPermissions' })).status, 409, 'no bypass from a web page');
+    const { id } = JSON.parse((await post('start', { cwd, text: 'hi', model: 'haiku', effort: 'low', mode: 'plan' })).body);
+    let c = await until(id, (x) => x.model, 'the model to be known');
+    assert.deepEqual([c.model, c.effort, c.mode], ['claude-haiku-5-5', 'low', 'plan']);
+    const args = JSON.parse(fs.readFileSync(FAKE_LOG, 'utf8').split('\n')[0]).args;
+    assert.equal(args[args.indexOf('--effort') + 1], 'low');
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'plan');
+    await post('answer', { id, request: c.pending[0].id, decision: 'deny' });
+    await until(id, (x) => !x.busy, 'the first turn to end');
+
+    // while it runs: model and mode through the CLI's requests, effort as the /effort command
+    assert.equal((await post('settings', { id, model: 'sonnet', mode: 'acceptEdits' })).status, 200);
+    c = await until(id, (x) => x.model === 'claude-sonnet-5-5' && x.mode === 'acceptEdits', 'the new model and mode');
+    assert.equal((await post('settings', { id, effort: 'high' })).status, 200);
+    c = await until(id, (x) => x.effort === 'high' && !x.busy, 'the effort change');
+    assert.ok(fs.readFileSync(FAKE_LOG, 'utf8').includes('"content":"/effort high"'));
+    assert.equal((await post('settings', { id, mode: 'bypassPermissions' })).status, 409);
+    assert.equal((await post('settings', { id, model: 'gpt' })).status, 409);
+    assert.equal((await post('settings', { id })).status, 409, 'nothing to change');
+    // a manual session reports itself as "default": shown as manual
+    const m = JSON.parse((await post('start', { cwd, text: 'hi', mode: 'manual' })).body);
+    c = await until(m.id, (x) => x.mode && x.model, 'the second session');
+    assert.equal(c.mode, 'manual');
   } finally {
     dw.endAllDrivers();
     server.close();

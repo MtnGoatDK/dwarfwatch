@@ -110,6 +110,10 @@ type into them from the chat panel:
 
 - your messages go in from the box at the bottom; **Stop** interrupts a turn, **End** stops the session
   (continue it later from the same panel or from New session);
+- like the bar under the Claude app's message box, three pickers above it choose the **model** (Opus,
+  Sonnet, Haiku, Fable), the **effort** (low to max) and the **permission mode** (Ask, Accept edits, Auto,
+  Plan, Don't ask), also when starting; they can be changed while the session runs (an effort change is
+  sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered;
 - when Claude wants to run a command or edit a file you have not allowed, the question shows in the
   chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
   the session) and **Deny**; the dwarf climbs up for it like for any question;
