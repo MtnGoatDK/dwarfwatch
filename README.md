@@ -90,7 +90,9 @@ already uses the port, the server stops and the overlay says so; set `DWARFWATCH
 **❐** in the bar turns the overlay into a normal window: a title bar, a taskbar button, minimize and
 maximize, not always on top and no snapping of its own (Windows Snap works as usual). **❐** again turns it
 back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
-As a normal window, a docked chat takes its room from the mine instead of widening the window.
+As a normal window, a docked chat takes its room from the mine instead of widening the window, and its
+taskbar button carries a green badge with how many sessions need your input (9+ above nine; none when
+nothing waits). The window title says it too, for example "(2) Dwarfwatch".
 
 **Win+Shift+D**, from any app, brings Dwarfwatch to the front and opens the session that has waited longest
 for your input: a session Dwarfwatch runs opens in the chat with its question or Allow/Deny in view, a

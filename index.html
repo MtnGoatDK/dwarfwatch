@@ -883,6 +883,7 @@ function placeInOrder(parent, wanted) {
 }
 
 const sessionsById = new Map(); // the latest data for each session, for click handlers
+let sentWaiting = -1; // the count of sessions needing you last sent to the overlay app
 
 function render(state) {
   const now = Date.now();
@@ -933,6 +934,8 @@ function render(state) {
     summary.append(b, ` · ${nBusy} working · ${groups.done.length} finished · ${nWorkers} subagent${nWorkers === 1 ? '' : 's'} digging`);
   }
   document.title = (nReady ? `(${nReady}) Needs input · ` : '') + 'Dwarfwatch';
+  // the overlay app shows it on its taskbar button (as a normal window) and in its window title
+  if (appHost && nReady !== sentWaiting) { sentWaiting = nReady; appHost.postMessage({ type: 'waiting', n: nReady }); }
   renderOverlay(groups);
   lastGroups = groups;
   renderUsage(state.usage);

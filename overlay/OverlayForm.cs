@@ -19,6 +19,7 @@ namespace Dwarfwatch.Overlay;
 /// no snapping) and back; each mode keeps its own spot, and the mode is remembered.
 /// A global hotkey (Win+Shift+D unless overlay.json says otherwise) brings it to the front and tells the
 /// page to open the session that has waited longest for you; pressing it again moves to the next one.
+/// As a normal window, its taskbar button carries a badge with how many sessions need you.
 /// </summary>
 sealed class OverlayForm : Form
 {
@@ -149,6 +150,7 @@ sealed class OverlayForm : Form
     void Navigate()
     {
         SetChatWidth(0); // a fresh page has no chat open
+        SetWaiting(0);   // nor a count, until it says
         _web.CoreWebView2?.Navigate(Origin + "/?overlay=1" + (_windowed ? "&window=1" : ""));
     }
 
@@ -228,6 +230,9 @@ sealed class OverlayForm : Form
                 case "open":
                     var hash = root.TryGetProperty("hash", out var h) ? h.GetString() ?? "" : "";
                     OpenExternal(Origin + "/" + (hash.StartsWith('#') ? hash : ""));
+                    break;
+                case "waiting": // how many sessions need you, whenever that changes
+                    SetWaiting(Math.Clamp(root.GetProperty("n").GetInt32(), 0, 999));
                     break;
                 case "chat": // the docked chat panel opened (width in CSS px) or closed (0)
                     SetChatWidth(Math.Clamp(root.GetProperty("width").GetInt32(), 0, 1200));
@@ -472,6 +477,102 @@ sealed class OverlayForm : Form
         }
     }
 
+    /* ---------- the taskbar badge ---------- */
+    // As a normal window, the taskbar button shows how many sessions need you, as a small green disc with
+    // the number (9+ above nine) over the dwarf, like the page's own favicon count; the title says it too,
+    // for Alt+Tab and the button's tooltip. The overlay has no taskbar button, so only its title changes.
+
+    int _waiting;
+    ITaskbarList3? _taskbar;
+    Icon? _badge;
+    static readonly int WM_TASKBARBUTTONCREATED = RegisterWindowMessage("TaskbarButtonCreated");
+
+    void SetWaiting(int n)
+    {
+        Text = n > 0 ? $"({n}) Dwarfwatch" : "Dwarfwatch";
+        if (n == _waiting) return;
+        _waiting = n;
+        ShowBadge();
+    }
+
+    void ShowBadge()
+    {
+        if (!_windowed || !IsHandleCreated) return;
+        try
+        {
+            if (_taskbar is null)
+            {
+                _taskbar = (ITaskbarList3)new TaskbarList();
+                _taskbar.HrInit();
+            }
+            var old = _badge;
+            _badge = _waiting > 0 ? DrawBadge(_waiting) : null;
+            _taskbar.SetOverlayIcon(Handle, _badge?.Handle ?? IntPtr.Zero,
+                _waiting > 0 ? $"{_waiting} session{(_waiting == 1 ? "" : "s")} need{(_waiting == 1 ? "s" : "")} you" : "");
+            old?.Dispose();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException)
+        {
+            // no taskbar (Explorer restarting, or none at all): the title still says it
+        }
+    }
+
+    Icon DrawBadge(int n)
+    {
+        var size = SystemInformation.SmallIconSize.Width; // 16 at 100%, scaled with the screen
+        using var bmp = new Bitmap(size, size);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var fill = new SolidBrush(Color.FromArgb(61, 220, 151)); // the page's "needs you" green
+            using var ring = new Pen(Color.FromArgb(18, 14, 11), Math.Max(1f, size / 16f));
+            g.FillEllipse(fill, 0.5f, 0.5f, size - 1.5f, size - 1.5f);
+            g.DrawEllipse(ring, 0.5f, 0.5f, size - 1.5f, size - 1.5f);
+            var text = n > 9 ? "9+" : n.ToString();
+            using var font = new Font("Segoe UI", size * (text.Length > 1 ? 0.5f : 0.66f), FontStyle.Bold, GraphicsUnit.Pixel);
+            using var ink = new SolidBrush(Color.FromArgb(16, 38, 28));
+            using var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString(text, font, ink, new RectangleF(0, 0.5f, size, size), centre);
+        }
+        var h = bmp.GetHicon();
+        try { return (Icon)Icon.FromHandle(h).Clone(); }
+        finally { DestroyIcon(h); }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int RegisterWindowMessage(string name);
+
+    [DllImport("user32.dll")]
+    static extern bool DestroyIcon(IntPtr icon);
+
+    [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)]
+    class TaskbarList { }
+
+    // ITaskbarList, ITaskbarList2 and ITaskbarList3 in their vtable order; only HrInit and SetOverlayIcon are used.
+    [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ITaskbarList3
+    {
+        void HrInit();
+        void AddTab(IntPtr hwnd);
+        void DeleteTab(IntPtr hwnd);
+        void ActivateTab(IntPtr hwnd);
+        void SetActiveAlt(IntPtr hwnd);
+        void MarkFullscreenWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
+        void SetProgressValue(IntPtr hwnd, ulong completed, ulong total);
+        void SetProgressState(IntPtr hwnd, int flags);
+        void RegisterTab(IntPtr tab, IntPtr mdi);
+        void UnregisterTab(IntPtr tab);
+        void SetTabOrder(IntPtr tab, IntPtr insertBefore);
+        void SetTabActive(IntPtr tab, IntPtr mdi, uint reserved);
+        void ThumbBarAddButtons(IntPtr hwnd, uint count, IntPtr buttons);
+        void ThumbBarUpdateButtons(IntPtr hwnd, uint count, IntPtr buttons);
+        void ThumbBarSetImageList(IntPtr hwnd, IntPtr imageList);
+        void SetOverlayIcon(IntPtr hwnd, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
+        void SetThumbnailTooltip(IntPtr hwnd, [MarshalAs(UnmanagedType.LPWStr)] string tip);
+        void SetThumbnailClip(IntPtr hwnd, IntPtr clip);
+    }
+
     /* ---------- the jump hotkey ---------- */
     // Registered for this window's handle (so again after a switch of mode, which makes a new window).
     // Windows lets a program that receives its hotkey take the foreground, so this works from any app.
@@ -707,6 +808,7 @@ sealed class OverlayForm : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_HOTKEY && (int)m.WParam == HotkeyId) { OnJumpHotkey(); return; }
+        if (m.Msg == WM_TASKBARBUTTONCREATED && WM_TASKBARBUTTONCREATED != 0) { base.WndProc(ref m); ShowBadge(); return; }
         if (_windowed) { base.WndProc(ref m); return; } // a normal window: no caption tricks, Windows snaps it
         switch (m.Msg)
         {
