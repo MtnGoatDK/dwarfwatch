@@ -2161,7 +2161,7 @@
       if (G.order.length && ix >= x0 && ix <= x0 + STORE_W + 2 && iy >= b - 7 - heapHeight() && iy <= b) {
         const list = ['diamond', 'gold', 'iron', 'copper', 'wood'].filter((t) => G.store[t])
           .map((t) => `${G.store[t].toLocaleString()} ${TIER_NAMES[t].toLowerCase()}`).join(' · ');
-        return { text: `Ore store\n${list || 'Empty so far'}\nThe windlass hauls each cart up when it is full (${CART_FULL} lumps)` };
+        return { text: `Ore store\n${list || 'Empty so far'}\nThe windlass hauls each cart up when it is full (${CART_FULL} lumps)\nClick to open the ledger: what the work cost`, store: true };
       }
     }
     const inside = restingLeads();
@@ -2339,6 +2339,7 @@
     G.canvas.addEventListener('click', () => {
       if (!G.hover) return;
       if (G.hover.lodge) { if (G.hooks.onLodge) G.hooks.onLodge(); }
+      else if (G.hover.store) { if (G.hooks.onStore) G.hooks.onStore(); }
       else if (G.hooks.onSelect) G.hooks.onSelect(G.hover.session);
     });
     G.layoutKey = '';

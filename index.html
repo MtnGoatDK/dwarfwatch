@@ -624,6 +624,35 @@
   }
   .sc-window .sc-what { color: #b3a594; min-width: 64px; }
   .sc-help { color: #b3a594; margin: 0; }
+  /* the ledger: tokens and cost per project and session (opened from the ore store) */
+  .ledger { container-type: inline-size; }
+  .lg-tabs { display: flex; gap: 4px; }
+  .lg-tabs .tv-btn { padding: 3px 9px; }
+  .lg-tabs .tv-btn[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; color: #ffe9b8; }
+  .lg-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: grid; gap: 14px; align-content: start; }
+  .lg-body h3 { margin: 0 0 4px; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  .lg-total { margin: 0; color: #b3a594; font-variant-numeric: tabular-nums; }
+  .lg-total b { font-size: 18px; color: #ffe9b8; margin-right: 4px; }
+  .lg-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 86px; }
+  .lg-day { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-end; height: 100%; min-width: 0; text-align: center; }
+  .lg-day i { display: block; min-height: 2px; border-radius: 3px 3px 0 0; background: #c8962c; }
+  .lg-day[data-today="true"] i { background: #f5c542; }
+  .lg-day span { color: #b3a594; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lg-day b { font-weight: 600; font-size: 11px; color: #f3e9dc; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+  .lg-rows { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 12px; }
+  .lg-row { display: contents; }
+  .lg-row > * { padding: 5px 0; border-bottom: 1px solid #2c231d; font-variant-numeric: tabular-nums; }
+  .lg-head > * { color: #b3a594; font-size: 11px; padding-top: 0; }
+  .lg-num { text-align: right; white-space: nowrap; }
+  .lg-name { min-width: 0; }
+  .lg-name b, .lg-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lg-name b { font-weight: 600; color: #f3e9dc; }
+  .lg-name small { color: #b3a594; font-size: 11px; }
+  button.lg-name { all: unset; min-width: 0; cursor: pointer; padding: 5px 0; border-bottom: 1px solid #2c231d; }
+  button.lg-name:hover b, button.lg-name:focus-visible b { color: #ffe9b8; text-decoration: underline; }
+  button.lg-name:focus-visible { outline: 2px solid #c8962c; outline-offset: 1px; border-radius: 3px; }
+  .lg-live { color: #3ddc97; }
+  @container (max-width: 380px) { .lg-rows { grid-template-columns: minmax(0, 1fr) auto auto; } .lg-in { display: none; } }
   .sc-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sc-error { color: #ff9b8a; }
 
@@ -641,6 +670,7 @@
     <button id="popout" type="button" hidden
             title="Open the mine in a small always-on-top window that you can drag to a corner of the screen">Pop out</button>
     <button id="schedule-btn" type="button" title="When it is day and night in the mine">☀ Day &amp; night</button>
+    <button id="ledger-btn" type="button" title="Tokens and cost per project and session, today and over the last 7 days">⚖ Ledger</button>
     <button id="alerts" type="button" aria-pressed="false" title="Chime and desktop notification when a session becomes ready">Alerts off</button>
   </header>
   <ul class="legend" aria-label="Pickaxe per model price"
@@ -984,7 +1014,7 @@ const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finish
 function setMini(on) {
   miniOn = on;
   store.set('dwarfwatch-mini', on ? '1' : '0');
-  if (on) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); if (!chatDock) closeChat(); }
+  if (on) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); if (!chatDock) closeChat(); }
   paintMini();
 }
 function paintMini() {
@@ -1318,6 +1348,7 @@ function jumpToSession(id) {
 Mine.init(mineEl, {
   onSelect: (id) => openChat(id), // a dwarf or a tunnel sign: that session's conversation
   onLodge() { openCrew(); }, // the tavern: the whole crew
+  onStore() { openLedger(); }, // the ore store: what the work cost
   // ore: a lump landing in a cart, and a load tipped onto the store. Only the view the server picked to
   // report calls these (see server.js); the server keeps the carts and the store.
   onMine(session, tier, done) { postOre({ op: 'mine', session, tier, n: 1 }, done); },
@@ -1458,7 +1489,7 @@ if (appGrows) document.body.classList.add('app');
 function setChatDock(on) {
   chatDock = on;
   store.set('dwarfwatch-chat-dock', on ? '1' : '0');
-  if (!on && !chatPanel.hidden) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); } // they share the mine
+  if (!on && !chatPanel.hidden) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); } // they share the mine
   if (!on && miniOn && overlayBar) closeChat(); // over a mine that the mini view hides: nowhere to show it
   placeChat();
   const scroller = $('.ch-scroll', chatPanel);
@@ -1526,6 +1557,7 @@ function openChat(id, fromCard, meta) {
   if (!sessionsById.has(id) && !meta) return;
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
+    closeLedger();
     if (!schedulePanel.hidden) closeSchedule(false);
   }
   if (chat.id !== id) {
@@ -2020,7 +2052,7 @@ function showNewView(on) {
 
 function openNewSession() {
   if (miniOn && overlayBar && !chatDock) setMini(false); // over the mine, the form needs the mine shown
-  if (!chatDock) { closeCrew(); if (!schedulePanel.hidden) closeSchedule(false); }
+  if (!chatDock) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); }
   clearInterval(chat.timer);
   Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
   chatPanel.hidden = false;
@@ -2445,6 +2477,7 @@ let crewTimer = 0, crewEditing = null, crewData = [];
 
 async function openCrew() {
   if (!schedulePanel.hidden) closeSchedule(false);
+  closeLedger();
   if (!chatDock) closeChat();
   crewPanel.hidden = false;
   await loadCrew();
@@ -2722,8 +2755,158 @@ function closeSchedule(keep) {
   if (!keep) { scheduleKey = ''; applySchedule(savedSchedule); } // put the saved hours back in the mine
 }
 
+// --- the ledger -------------------------------------------------------------------
+// Tokens and cost per project and per session, today or over the last 7 days (/api/ledger), over the mine
+// like the crew. Opened from the ore store, or the Ledger button on the full page. Cost is at API list
+// prices: how heavy the work was, not what a plan bills.
+let ledgerRange = store.get('dwarfwatch-ledger-range') === 'today' ? 'today' : 'week', ledgerTimer = 0;
+const ledgerPanel = (() => {
+  const el = document.createElement('section');
+  el.className = 'tavern ledger';
+  el.hidden = true;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'The ledger');
+  el.innerHTML = '<div class="tv-head"><h2>⚖ Ledger</h2><span class="tv-count">at API list prices</span>' +
+    '<span class="lg-tabs" role="group" aria-label="Period">' +
+    '<button type="button" class="tv-btn" data-range="today">Today</button>' +
+    '<button type="button" class="tv-btn" data-range="week">7 days</button></span>' +
+    '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
+    '<div class="lg-body"></div>';
+  $('.tv-close', el).addEventListener('click', () => closeLedger());
+  for (const b of el.querySelectorAll('[data-range]')) {
+    b.addEventListener('click', () => { ledgerRange = b.dataset.range; store.set('dwarfwatch-ledger-range', ledgerRange); loadLedger(); });
+  }
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeLedger(); } });
+  mineEl.append(el);
+  return el;
+})();
+$('#ledger-btn').addEventListener('click', () => {
+  openLedger();
+  if (!pip) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
+
+async function openLedger() {
+  closeCrew();
+  if (!schedulePanel.hidden) closeSchedule(false);
+  if (!chatDock) closeChat();
+  ledgerPanel.hidden = false;
+  await loadLedger();
+  $('.tv-close', ledgerPanel).focus();
+  clearInterval(ledgerTimer);
+  ledgerTimer = setInterval(() => { if (!ledgerPanel.hidden) loadLedger(); }, 10000);
+}
+function closeLedger() {
+  if (ledgerPanel.hidden) return;
+  ledgerPanel.hidden = true;
+  clearInterval(ledgerTimer);
+}
+
+// tokens with billions too: cache reads run into them over a week
+const fmtBig = (n) => (n >= 999.5e6 ? (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B' : fmtTokens(n));
+const fmtCost = (n) => (n <= 0 ? '$0' : n < 0.01 ? '<$0.01' : '$' + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2)));
+
+async function loadLedger() {
+  for (const b of ledgerPanel.querySelectorAll('[data-range]')) b.setAttribute('aria-pressed', String(b.dataset.range === ledgerRange));
+  const body = $('.lg-body', ledgerPanel);
+  let data;
+  try {
+    const res = await fetch('/api/ledger?range=' + ledgerRange, { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    data = await res.json();
+  } catch {
+    body.innerHTML = '<p class="tv-empty">Could not reach the server.</p>';
+    return;
+  }
+  const keep = body.scrollTop;
+  body.replaceChildren();
+  const t = data.total, when = ledgerRange === 'week' ? 'in the last 7 days' : 'today';
+  if (!t.replies) {
+    body.append(make('p', 'tv-empty', data.scanned ? `No Claude replies ${when} on this computer.` : 'Still reading the transcripts…'));
+    return;
+  }
+  const total = make('p', 'lg-total');
+  total.append(make('b', '', fmtCost(t.cost)),
+    `${when} · ${fmtBig(t.input)} in · ${fmtBig(t.output)} out · ${t.replies.toLocaleString()} replies · ` +
+    `${t.sessions} session${t.sessions === 1 ? '' : 's'}`);
+  body.append(total);
+
+  if (data.days.length) {
+    const days = make('div', 'lg-days');
+    days.setAttribute('aria-label', 'Cost per day');
+    const most = Math.max(...data.days.map((d) => d.cost), 0.0001);
+    data.days.forEach((d, i) => {
+      const col = make('div', 'lg-day');
+      col.dataset.today = String(i === data.days.length - 1);
+      const label = i === data.days.length - 1 ? 'Today' : new Date(d.from).toLocaleDateString([], { weekday: 'short' });
+      const bar = make('i');
+      bar.style.height = Math.round(d.cost / most * 52) + 'px';
+      col.title = new Date(d.from).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' }) + ': ' + fmtCost(d.cost);
+      col.append(make('b', '', d.cost ? fmtCost(d.cost) : ''), bar, make('span', '', label));
+      days.append(col);
+    });
+    body.append(days);
+  }
+
+  const table = (title, heads, rows) => {
+    const sec = make('section');
+    sec.append(make('h3', '', title));
+    const grid = make('div', 'lg-rows');
+    const head = make('div', 'lg-row lg-head');
+    heads.forEach(([text, cls]) => head.append(make('span', cls, text)));
+    grid.append(head, ...rows);
+    sec.append(grid);
+    return sec;
+  };
+  const nums = (row, o, last) => {
+    row.append(make('span', 'lg-num', fmtCost(o.cost)), make('span', 'lg-num lg-in', fmtBig(o.input)), make('span', 'lg-num', last));
+    return row;
+  };
+  const nameCell = (tag, name, sub, tip) => {
+    const cell = make(tag, 'lg-name');
+    cell.append(make('b', '', name), make('small', '', sub));
+    cell.title = tip;
+    return cell;
+  };
+
+  body.append(table('Projects', [['Folder', ''], ['Cost', 'lg-num'], ['In', 'lg-num lg-in'], ['Out', 'lg-num']],
+    data.projects.map((p) => {
+      const row = make('div', 'lg-row');
+      row.append(nameCell('span', p.name, `${p.sessions} session${p.sessions === 1 ? '' : 's'}`, p.cwd || ''));
+      return nums(row, p, fmtBig(p.output));
+    })));
+
+  const sessionRows = data.sessions.map((s) => {
+    const row = make('div', 'lg-row');
+    const extra = [s.project, modelLabel(s.model), s.sub ? `subagents ${fmtCost(s.sub)}` : '', s.unpriced ? `${s.unpriced} unpriced` : ''].filter(Boolean).join(' · ');
+    const live = sessionsById.get(s.id);
+    const cell = nameCell('button', s.name, extra, `${s.name}\n${s.cwd || ''}\n` +
+      (live ? (live.driven || chatDock ? 'Click to read its conversation' : live.openable ? 'Click to open it in Claude' : 'Click to show it')
+        : 'Finished: click to find it under New session'));
+    cell.type = 'button';
+    if (live) cell.querySelector('b').classList.add('lg-live');
+    cell.addEventListener('click', () => {
+      const now = sessionsById.get(s.id);
+      if (!now) { closeLedger(); openNewSession(); return; }
+      closeLedger();
+      if (now.driven || chatDock) openChat(s.id);
+      else jumpToSession(s.id);
+    });
+    row.append(cell);
+    return nums(row, s, fmtAge(Date.now() - s.last));
+  });
+  body.append(table('Most expensive sessions', [['Session', ''], ['Cost', 'lg-num'], ['In', 'lg-num lg-in'], ['Last', 'lg-num']], sessionRows));
+
+  const notes = ['Priced at Anthropic API list prices, like the pickaxes: how heavy the work was, not what a Pro or Max plan bills.',
+    'In counts cache writes and reads, which are most of it and cost a tenth of fresh input when read.',
+    'Only what this computer’s Claude Code logs hold; claude.ai in a browser and other devices are not in it.'];
+  if (t.unpriced) notes.push(`${t.unpriced} repl${t.unpriced === 1 ? 'y' : 'ies'} came from models not in the price table: their tokens count, their cost does not.`);
+  for (const n of notes) body.append(make('p', 'sc-help', n));
+  body.scrollTop = keep;
+}
+
 function openSchedule() {
   closeCrew();
+  closeLedger();
   if (!chatDock) closeChat();
   const cur = savedSchedule || Mine.DEFAULT_SCHEDULE;
   const draft = { days: [...cur.days], windows: cur.windows.map((w) => [...w]) };

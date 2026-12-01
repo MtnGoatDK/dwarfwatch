@@ -28,6 +28,8 @@ for you (their dwarf climbs up to the surface with a green "!").
   restyled in the tavern.
 - **Ore.** Mined ore fills each tunnel's cart; full carts are hauled up by the windlass onto an ore store
   that grows over time. No ore is lost to restarts or closed sessions.
+- **The ledger:** click the ore store (or **⚖ Ledger** on the full page) for tokens and cost per project
+  and per session, today or over the last 7 days, with a bar per day (see below).
 - **Day and night** follow your working hours (set them with the ☀ button), with sunrise, sunset and a
   moon.
 - **Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
@@ -177,6 +179,17 @@ browser is not included, so the estimate drifts over time; type new numbers and 
 the file now and then (the `capacity` the server adds to it is worked out again for each new reading).
 
 The file used to go next to `server.js`; one found there is copied to the data folder on start.
+
+### The ledger
+
+The ledger adds up the same replies the usage meters read: every reply in this computer's transcripts
+over the last 7 days, a subagent's counting for the session that started it. It shows the total, a bar per
+day, the projects (by working folder) and the ten most expensive sessions; a click on a running session
+opens it, one that has finished is found under **New session**. Days start at local midnight. The cost is
+at Anthropic API list prices, the table the pickaxes come from: it shows how heavy the work was, not what a
+Pro or Max plan bills. Replies from a model that isn't in the table count their tokens but no cost, and
+claude.ai in a browser or other devices aren't in the local logs. Unlike the meters, it needs no
+calibration.
 
 ### Your data
 

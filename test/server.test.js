@@ -355,6 +355,56 @@ test('usage: scaled by the calibration, and recalibrated when new numbers are ty
   assert.equal(dw.usage().weekly.percent, 30);
 });
 
+test('ledger: tokens and cost per session and project, today and over the last 7 days', async () => {
+  const noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const now = noon.getTime(), hour = 3600 * 1000, day = 24 * hour, iso = (t) => new Date(t).toISOString();
+  const reply = (id, t, cwd, model, usage) => ({ type: 'assistant', timestamp: iso(t), cwd, message: { id, model, role: 'assistant', content: [], usage } });
+  const A = 'aaaaaaaa-1111-4111-8111-000000000001', B = 'aaaaaaaa-1111-4111-8111-000000000002';
+  const cwdA = path.join(tmp, 'ledger', 'alpha'), cwdB = path.join(tmp, 'ledger', 'beta');
+  const folder = path.join(CLAUDE, 'projects', 'ledger-test');
+  fs.mkdirSync(path.join(folder, A, 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(folder, A + '.jsonl'), jsonl([
+    { type: 'user', timestamp: iso(now - 2 * hour), cwd: cwdA, message: { role: 'user', content: 'make the thing' } },
+    // one reply written as two entries: counted once
+    reply('a1', now - 2 * hour, cwdA, 'claude-opus-5-5', { input_tokens: 10, output_tokens: 500000 }),
+    reply('a1', now - 2 * hour, cwdA, 'claude-opus-5-5', { input_tokens: 10, output_tokens: 1000000 }),
+    reply('a0', now - 2 * hour, cwdA, '<synthetic>', { input_tokens: 0, output_tokens: 5 }), // not a model call
+    { type: 'custom-title', customTitle: 'Alpha work', sessionId: A },
+  ]));
+  fs.writeFileSync(path.join(folder, A, 'subagents', 'agent-1.jsonl'), jsonl([
+    reply('s1', now - hour, cwdA, 'claude-haiku-5-5', { input_tokens: 1000000, output_tokens: 0 }),
+  ]));
+  fs.writeFileSync(path.join(folder, B + '.jsonl'), jsonl([
+    { type: 'user', timestamp: iso(now - 3 * day), cwd: cwdB, message: { role: 'user', content: 'tidy the beta docs' } },
+    reply('b1', now - 3 * day, cwdB, 'claude-sonnet-5-5', { input_tokens: 0, output_tokens: 1000000 }),
+    reply('b2', now - 10 * day, cwdB, 'claude-sonnet-5-5', { input_tokens: 0, output_tokens: 1000000 }), // too old
+    reply('b3', now - hour, cwdB, 'claude-unknown-1', { input_tokens: 5, output_tokens: 7 }), // not in the price table
+    reply('b4', now + hour, cwdB, 'claude-sonnet-5-5', { input_tokens: 0, output_tokens: 1000000 }), // after "now"
+  ]));
+  await dw.refreshUsage();
+
+  const today = dw.ledger('today', now);
+  const a = today.sessions.find((x) => x.id === A), b = today.sessions.find((x) => x.id === B);
+  assert.deepEqual({ ...a, last: 0 }, {
+    id: A, name: 'Alpha work', cwd: cwdA, project: 'alpha', model: 'claude-opus-5-5', cost: 20.1, sub: 0.1,
+    input: 1000010, output: 1000000, replies: 2, unpriced: 0, last: 0, live: false,
+  });
+  assert.equal(a.last, now - hour, 'its subagent ran last');
+  assert.deepEqual([b.name, b.cost, b.unpriced, b.output], ['tidy the beta docs', 0, 1, 7], 'today: only the unpriced reply');
+  const alpha = today.projects.find((p) => p.cwd === cwdA);
+  assert.deepEqual([alpha.name, alpha.cost, alpha.sessions], ['alpha', 20.1, 1]);
+  assert.equal(today.days.length, 0);
+
+  const week = dw.ledger('week', now);
+  const bw = week.sessions.find((x) => x.id === B);
+  assert.deepEqual([bw.cost, bw.replies, bw.model], [10, 2, 'claude-sonnet-5-5'], 'three days ago counts, ten days ago does not');
+  assert.equal(week.days.length, 7);
+  assert.equal(week.days[3].from, new Date(now - 3 * day).setHours(0, 0, 0, 0), 'days start at local midnight');
+  assert.ok(week.days[3].cost >= 10 && week.days[6].cost >= 20.1);
+  assert.ok(week.sessions.indexOf(week.sessions.find((x) => x.id === A)) < week.sessions.indexOf(bw), 'most expensive first');
+  assert.ok(week.total.cost >= 30.1 && week.total.sessions >= 2);
+});
+
 // --- the chat panel ---------------------------------------------------------------------------------
 
 test('chat: prompts, replies and tool calls, in order and each once', () => {

@@ -1366,6 +1366,7 @@ function state(viewId, app) {
   const live = new Set(sessions.map((x) => x.id));
   for (const id of transcriptPaths.keys()) if (!live.has(id)) transcriptPaths.delete(id);
   liveSessions = new Set(sessions.map((s) => s.id));
+  liveNames = new Map(sessions.map((s) => [s.id, s.name]));
   flushEndedCarts();
   for (const s of sessions) s.cart = cartTotal(roster.carts[s.id]);
   const crew = assignDwarves(sessions, now);
@@ -1543,7 +1544,7 @@ function replyCost(model, u) {
 async function scanUsageFile(file) {
   const st = await fsp.stat(file);
   let u = usageScan.files.get(file);
-  if (!u || st.size < u.offset) { u = { offset: 0, rest: null, replies: new Map(), mtime: 0 }; usageScan.files.set(file, u); }
+  if (!u || st.size < u.offset) { u = { offset: 0, rest: null, replies: new Map(), mtime: 0, ...ledgerFileOf(file) }; usageScan.files.set(file, u); }
   u.mtime = st.mtimeMs;
   if (st.size <= u.offset) return;
   const fh = await fsp.open(file, 'r');
@@ -1558,15 +1559,29 @@ async function scanUsageFile(file) {
       if (end < 0) { u.rest = Buffer.from(buf); continue; }
       u.rest = end + 1 < buf.length ? Buffer.from(buf.subarray(end + 1)) : null;
       for (const line of buf.toString('utf8', 0, end).split('\n')) {
-        if (!line.includes('"usage"') || line.startsWith('{"type":"api-request')) continue;
+        if (line.startsWith('{"type":"api-request')) continue;
+        // a reply's usage; for the ledger's name of the session also its title, or else its first prompt
+        const wantTitle = line.includes('"custom-title"'), wantPrompt = !u.prompt && !u.sub && line.includes('"type":"user"');
+        if (!line.includes('"usage"') && !wantTitle && !wantPrompt) continue;
         let d;
         try { d = JSON.parse(line); } catch { continue; }
-        const m = d && d.type === 'assistant' && d.message;
-        if (!m || !m.usage || !m.id) continue;
+        if (!d || typeof d !== 'object') continue;
+        if (d.type === 'custom-title' && typeof d.customTitle === 'string') { u.title = shortName(d.customTitle); continue; }
+        if (d.type === 'user') {
+          const um = !u.prompt && !d.isMeta && (!d.origin || d.origin.kind === 'human') && d.message;
+          const text = um && typeof um.content === 'string' ? um.content : '';
+          if (text && !NOT_A_PROMPT.test(text) && !INTERRUPTED.test(text)) u.prompt = clip(text, 80);
+          continue;
+        }
+        const m = d.type === 'assistant' && d.message;
+        if (!m || !m.usage || !m.id || m.model === '<synthetic>') continue;
+        if (!u.cwd && typeof d.cwd === 'string') u.cwd = d.cwd;
         const at = Date.parse(d.timestamp) || 0, cost = replyCost(m.model, m.usage);
+        const input = (m.usage.input_tokens || 0) + (m.usage.cache_creation_input_tokens || 0) + (m.usage.cache_read_input_tokens || 0);
+        const output = m.usage.output_tokens || 0;
         const seen = u.replies.get(m.id); // one reply is written as several entries: count it once
-        if (!seen) u.replies.set(m.id, { at, cost });
-        else if (cost > seen.cost) seen.cost = cost;
+        if (!seen) u.replies.set(m.id, { at, cost, model: m.model || '', input, output, priced: pricing(m.model, m.usage.speed).input != null });
+        else Object.assign(seen, { cost: Math.max(cost, seen.cost), input: Math.max(input, seen.input), output: Math.max(output, seen.output) });
       }
       await new Promise((r) => setImmediate(r)); // let polls through while a big file is read
     }
@@ -1607,6 +1622,71 @@ function firstReplyAfter(t) {
   let first = Infinity;
   for (const u of usageScan.files.values()) for (const r of u.replies.values()) if (r.at >= t && r.at < first) first = r.at;
   return first === Infinity ? null : first;
+}
+
+// --- the ledger ------------------------------------------------------------------
+// Tokens and cost per project and per session, today or over the last 7 days, from the replies the usage
+// scan has already read (so nothing more is read for it). Cost is at API list prices, like the pickaxe
+// tiers: a measure of how heavy the work was, not what a Pro or Max plan bills. A subagent's replies count
+// for the session that started it. Days start at local midnight on this machine.
+const LEDGER_TOP = 10;
+let liveNames = new Map(); // running sessions' names, from the latest state()
+
+// projects/<folder>/<id>.jsonl is a session; projects/<folder>/<id>/subagents/<name>.jsonl one of its subagents
+function ledgerFileOf(file) {
+  const parts = file.split(/[\\/]/);
+  const sub = parts[parts.length - 2] === 'subagents';
+  return { session: sub ? parts[parts.length - 3] : path.basename(file, '.jsonl'), sub, cwd: null, title: '', prompt: '' };
+}
+
+const startOfDay = (t, back = 0) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d.getTime(); };
+
+function ledger(range, now = Date.now()) {
+  const week = range === 'week';
+  const from = startOfDay(now, week ? 6 : 0);
+  const blank = () => ({ cost: 0, input: 0, output: 0, replies: 0, unpriced: 0 });
+  const add = (a, r) => { a.cost += r.cost; a.input += r.input; a.output += r.output; a.replies++; if (!r.priced) a.unpriced++; };
+  const total = blank(), sessions = new Map();
+  const days = week ? Array.from({ length: 7 }, (_, i) => ({ from: startOfDay(now, 6 - i), cost: 0 })) : [];
+  for (const u of usageScan.files.values()) {
+    for (const r of u.replies.values()) {
+      if (r.at < from || r.at > now) continue;
+      add(total, r);
+      let s = sessions.get(u.session);
+      if (!s) { s = { id: u.session, ...blank(), sub: 0, last: 0, cwd: null, title: '', prompt: '', models: new Map() }; sessions.set(u.session, s); }
+      add(s, r);
+      if (u.sub) s.sub += r.cost;
+      s.last = Math.max(s.last, r.at);
+      s.models.set(r.model, (s.models.get(r.model) || 0) + r.cost + r.output / 1e9); // by cost; tokens break ties when unpriced
+      for (let i = days.length - 1; i >= 0; i--) if (r.at >= days[i].from) { days[i].cost += r.cost; break; }
+    }
+    const s = sessions.get(u.session);
+    if (s && !u.sub) { s.cwd = u.cwd || s.cwd; s.title = u.title || s.title; s.prompt = u.prompt || s.prompt; }
+    else if (s && !s.cwd) s.cwd = u.cwd;
+  }
+  const projects = new Map();
+  for (const s of sessions.values()) {
+    const key = s.cwd || '';
+    let p = projects.get(key);
+    if (!p) { p = { cwd: s.cwd, name: s.cwd ? path.basename(s.cwd) || s.cwd : 'Unknown folder', ...blank(), sessions: 0 }; projects.set(key, p); }
+    for (const k of ['cost', 'input', 'output', 'replies', 'unpriced']) p[k] += s[k];
+    p.sessions++;
+  }
+  const cents = (n) => Math.round(n * 1e4) / 1e4;
+  const byCost = (a, b) => b.cost - a.cost || b.output - a.output;
+  const top = [...sessions.values()].sort(byCost).slice(0, LEDGER_TOP).map((s) => ({
+    id: s.id, name: liveNames.get(s.id) || nameOf(s.id) || s.title || s.prompt || 'Session ' + s.id.slice(0, 8),
+    cwd: s.cwd, project: s.cwd ? path.basename(s.cwd) || s.cwd : '',
+    model: [...s.models].sort((a, b) => b[1] - a[1])[0][0], cost: cents(s.cost), sub: cents(s.sub),
+    input: s.input, output: s.output, replies: s.replies, unpriced: s.unpriced, last: s.last, live: liveSessions.has(s.id),
+  }));
+  return {
+    range: week ? 'week' : 'today', from, now, scanned: usageScan.files.size > 0,
+    total: { ...total, cost: cents(total.cost), sessions: sessions.size },
+    days: days.map((d) => ({ ...d, cost: cents(d.cost) })),
+    projects: [...projects.values()].sort(byCost).map((p) => ({ ...p, cost: cents(p.cost) })),
+    sessions: top,
+  };
 }
 
 // Turns the calibration into current percentages. Windows roll forward from the calibrated reset times:
@@ -1724,6 +1804,12 @@ const createServer = () => http.createServer((req, res) => {
       res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(out.error ? { error: out.error } : out));
     });
+    return;
+  }
+  if (url === '/api/ledger' && req.method === 'GET') {
+    const range = new URL(req.url, 'http://localhost').searchParams.get('range');
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(ledger(range)));
     return;
   }
   if (url === '/api/recent' && req.method === 'GET') {
@@ -1862,7 +1948,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
