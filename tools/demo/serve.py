@@ -35,6 +35,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(html.encode("utf-8"), "text/html; charset=utf-8")
         elif path == "/mine.js":
             self.send((APP / "mine.js").read_bytes(), "text/javascript")
+        elif path == "/page-lib.js":
+            self.send((APP / "page-lib.js").read_bytes(), "text/javascript")
         elif path == "/demo.js":
             self.send((HERE / "demo.js").read_bytes(), "text/javascript")
         else:

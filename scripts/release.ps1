@@ -43,7 +43,7 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $build 'Dwarfwatch.exe') $stage
-$files = @('server.js', 'mine.js', 'index.html', 'README.md', 'usage-calibration.example.json', 'LICENSE')
+$files = @('server.js', 'mine.js', 'page-lib.js', 'index.html', 'README.md', 'usage-calibration.example.json', 'LICENSE')
 foreach ($f in $files) { if (Test-Path $f) { Copy-Item $f $stage } }
 
 Compress-Archive -Path $stage -DestinationPath $zip

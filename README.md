@@ -165,7 +165,9 @@ documented on its own, so a CLI update could change it. Starting and steering se
 only accepted from Dwarfwatch's own page (a custom header, our own origin and Host, and POST only).
 
 It serves the page and a small JSON API on `127.0.0.1` only. `mine.js` is the canvas engine that draws
-the mine; `index.html` is the page and the overlay's UI.
+the mine; `index.html` is the page and the overlay's UI; `page-lib.js` holds the page's logic that needs
+no page (formatting, the order of the jump, how the chat is grouped, the Markdown renderer), so the tests
+can run it too.
 
 Opening a session in the Claude desktop app uses the app's `claude://code/continue?session=...` link.
 That link is not documented, so an app update could change it.
@@ -208,8 +210,9 @@ node --test
 ```
 
 The tests (`test/`) cover what the server reads from Claude Code's files: tool calls, tokens, whether a
-turn asked you something, subagents, the roster, ore, schedules, the chat and the HTTP guards. They run on
-made-up transcripts in a temporary folder, never on yours. Starting and steering sessions is tested against
+turn asked you something, subagents, the roster, ore, schedules, the ledger, the chat and the HTTP guards.
+They run on made-up transcripts in a temporary folder, never on yours. `test/page.test.js` covers
+`page-lib.js`, the Markdown renderer included, against a small stand-in for the DOM. Starting and steering sessions is tested against
 `tools/fake-claude.js`, a stand-in that speaks the CLI's protocol without calling any model. CI runs them on
 every push, along with a build of the overlay.
 

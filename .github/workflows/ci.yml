@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Syntax check
-        run: node --check server.js && node --check mine.js
+        run: node --check server.js && node --check mine.js && node --check page-lib.js
       - name: Tests
         run: node --test
 

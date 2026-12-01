@@ -1751,6 +1751,7 @@ async function refreshUsage() {
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/mine.js': ['mine.js', 'text/javascript; charset=utf-8'],
+  '/page-lib.js': ['page-lib.js', 'text/javascript; charset=utf-8'],
 };
 
 const createServer = () => http.createServer((req, res) => {
