@@ -441,7 +441,31 @@
   .ch-fold::after { content: "▸"; }
   .ch-tools[open] .ch-fold::after { content: "▾"; }
   .ch-fail { flex: none; color: #f97066; }
-  .ch-tools > .ch-tool { padding-left: 15px; margin-top: 3px; }
+  .ch-tools > .ch-tool, .ch-tools > .ch-edit { padding-left: 15px; margin-top: 3px; }
+  /* diffs: an Edit or Write on its permission card, and a finished one opened from its line in the chat */
+  .ch-edit > .ch-tool { cursor: pointer; border-radius: 6px; padding: 0 6px; margin: 0 -6px; }
+  .ch-edit > .ch-tool:hover, .ch-edit > .ch-tool:focus-visible { background: #221a14; outline: none; }
+  .ch-edit > .ch-tool .ch-fold { order: 9; }
+  .ch-edit[data-open="true"] > .ch-tool .ch-fold::after { content: "▾"; }
+  .ch-dstat { flex: none; font-variant-numeric: tabular-nums; }
+  .ch-dstat .add { color: #3ddc97; } .ch-dstat .del { color: #f97066; margin-left: 4px; }
+  .ch-dfile { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; color: #b3a594; font-size: .85em; min-width: 0; }
+  .ch-dfile b { color: #d8c9b4; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-diff {
+    margin: 4px 0 2px; border: 1px solid #3a2e24; border-radius: 6px; overflow: hidden; background: #120e0b;
+    font: .8em/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #e8dccb;
+  }
+  .ch-dl { display: grid; grid-template-columns: minmax(3ch, auto) 1.4ch 1fr; }
+  .ch-dl[data-k="del"] { background: rgba(249, 112, 102, .13); }
+  .ch-dl[data-k="ins"] { background: rgba(61, 220, 151, .12); }
+  .ch-dn { color: #6b5f52; text-align: right; padding: 0 6px 0 4px; user-select: none; }
+  .ch-ds { user-select: none; color: #8a7d6e; }
+  .ch-dl[data-k="del"] .ch-ds { color: #f97066; } .ch-dl[data-k="ins"] .ch-ds { color: #3ddc97; }
+  .ch-dc { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 6px; min-width: 0; }
+  .ch-dl[data-k="del"] .ch-dw { background: rgba(249, 112, 102, .38); border-radius: 2px; }
+  .ch-dl[data-k="ins"] .ch-dw { background: rgba(61, 220, 151, .34); border-radius: 2px; }
+  .ch-dhunk { color: #8a7d6e; background: #1b1511; padding: 1px 8px; font-size: .95em; }
+  .ch-dnote { color: #8a7d6e; font-size: .82em; margin-top: 2px; }
   .ch-jump {
     position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 1;
     border: 0; border-radius: 999px; padding: 5px 14px; background: #c8962c; color: #2a1c05;
@@ -756,7 +780,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // the logic that needs no page (page-lib.js, which the tests load too)
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, renderMarkdown,
+  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, renderMarkdown, hunksOf, patchStats, renderPatch,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -1451,7 +1475,7 @@ const chatPanel = (() => {
 })();
 // units: what is drawn, by key -> { sig, el }; open: the folded tool runs you opened; gen: the server's
 // generation of this chat (a new one numbers its messages afresh); loading: the session being fetched
-const chat = { id: null, version: null, gen: null, timer: 0, loading: null, units: new Map(), open: new Set(), lastN: -1, drawn: false };
+const chat = { id: null, version: null, gen: null, timer: 0, loading: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false };
 setChatSize(chatSize);
 
 // Docked or over the mine: remembered. Docked, the panel lives in the body of whichever document shows the
@@ -1540,7 +1564,7 @@ function openChat(id, fromCard, meta) {
     if (!schedulePanel.hidden) closeSchedule(false);
   }
   if (chat.id !== id) {
-    Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
+    Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
     $('.ch-list', chatPanel).replaceChildren();
     $('.ch-ask', chatPanel).replaceChildren();
     $('.ch-jump', chatPanel).hidden = true;
@@ -1976,7 +2000,8 @@ function askEl(p) {
   const head = make('div', 'ch-askhead');
   head.append('Claude wants to use ', make('b', '', p.tool), p.detail ? ': ' : '', p.detail ? make('span', 'ch-detail', p.detail) : '');
   card.append(head);
-  if (p.input) { const pre = make('pre'); pre.append(make('code', '', p.input)); card.append(pre); }
+  if (p.change) card.append(changeEl(p.change));
+  else if (p.input) { const pre = make('pre'); pre.append(make('code', '', p.input)); card.append(pre); }
   const row = make('div', 'ch-askrow');
   const answer = async (decision, btn) => {
     for (const b of row.querySelectorAll('button')) b.disabled = true;
@@ -2000,6 +2025,30 @@ function askEl(p) {
   row.append(deny);
   card.append(row);
   return card;
+}
+
+// What an Edit or Write asks to change, as a diff: the file, the lines added and removed, and each edit's
+// hunks, numbered from where the edit sits in the file now (unnumbered when it isn't found there).
+function changeEl(change) {
+  const box = make('div', 'ch-change');
+  const parts = change.edits.map((e) => (change.created ? hunksOf('', e.after, 1) : hunksOf(e.before, e.after, e.line)));
+  const stats = patchStats(parts.flat());
+  const head = make('div', 'ch-dfile');
+  head.append(make('b', '', change.file), statEl(stats));
+  if (change.created) head.append(make('span', '', 'new file'));
+  box.append(head);
+  change.edits.forEach((e, k) => {
+    if (e.all) box.append(make('div', 'ch-dnote', 'Every occurrence in the file:'));
+    if (parts[k].length) renderPatch(box, parts[k]);
+    else box.append(make('div', 'ch-dnote', 'No change'));
+  });
+  return box;
+}
+function statEl({ added, removed }) {
+  const el = make('span', 'ch-dstat');
+  el.append(make('span', 'add', '+' + added), make('span', 'del', '−' + removed));
+  el.title = `${added} line${added === 1 ? '' : 's'} added, ${removed} removed`;
+  return el;
 }
 
 // --- New session: start one in a folder, or continue a recent one ---------------------
@@ -2152,12 +2201,12 @@ async function loadRecent(box, folders) {
 
 function clearChat() {
   $('.ch-list', chatPanel).replaceChildren();
-  Object.assign(chat, { version: null, gen: null, units: new Map(), open: new Set(), lastN: -1, drawn: false });
+  Object.assign(chat, { version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false });
 }
 function chatNote(text) {
-  const open = chat.open; // the same chat comes back after a hiccup: keep what you unfolded
+  const open = chat.open, patches = chat.patches; // the same chat comes back after a hiccup: keep what you unfolded
   clearChat();
-  chat.open = open;
+  Object.assign(chat, { open, patches });
   $('.ch-list', chatPanel).append(noteEl(text));
 }
 
@@ -2242,7 +2291,45 @@ function toolEl(t) {
   row.dataset.state = t.state;
   row.append(make('b', '', t.tool), make('span', 'ch-detail', t.detail));
   row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
-  return row;
+  return t.change ? editEl(t, row) : row;
+}
+
+// A finished Edit or Write: its line shows the lines added and removed, and opens into the diff (fetched
+// once, then kept for as long as the chat is the same; open ones stay open when the chat is redrawn).
+function editEl(t, row) {
+  const box = make('div', 'ch-edit'), key = 'p' + t.n;
+  row.append(statEl(t.change), make('span', 'ch-fold'));
+  row.title += '\nClick to see the change';
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  box.append(row);
+  const paint = async () => {
+    const open = chat.open.has(key);
+    box.dataset.open = String(open);
+    row.setAttribute('aria-expanded', String(open));
+    for (const el of [...box.children].slice(1)) el.remove();
+    if (!open) return;
+    const at = chat.gen + ':' + t.n;
+    let patch = chat.patches.get(at);
+    if (!patch) {
+      try {
+        const res = await fetch(`/api/chat/patch?id=${encodeURIComponent(chat.id)}&g=${chat.gen}&n=${t.n}`, { cache: 'no-store' });
+        patch = res.ok ? await res.json() : { error: true };
+      } catch { patch = { error: true }; }
+      if (!patch.error) chat.patches.set(at, patch);
+      if (!chat.open.has(key) || !box.isConnected) return;
+    }
+    for (const el of [...box.children].slice(1)) el.remove();
+    if (patch.error) { box.append(make('div', 'ch-dnote', 'Could not load the change.')); return; }
+    if (patch.file) { const f = make('div', 'ch-dfile'); f.append(make('b', '', patch.file)); if (patch.created) f.append(make('span', '', 'new file')); box.append(f); }
+    renderPatch(box, patch.hunks);
+    if (patch.cut) box.append(make('div', 'ch-dnote', 'The rest of this change is too long to show here.'));
+  };
+  const toggle = () => { if (chat.open.has(key)) chat.open.delete(key); else chat.open.add(key); paint(); };
+  row.addEventListener('click', toggle);
+  row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  paint();
+  return box;
 }
 // One tool call is a line; several in a row fold into one line (open it to see each call).
 function toolsEl(run, key) {

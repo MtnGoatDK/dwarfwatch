@@ -247,10 +247,296 @@
     if (last < text.length) el.append(doc.createTextNode(text.slice(last)));
   }
 
+  // --- diffs ---------------------------------------------------------------------------
+  // An edit as a unified diff: the changed lines with a few unchanged ones around them, the words that
+  // changed marked. The line diff (Myers, with a patience fallback for very different texts) is MRAkdown's
+  // (web/diff.js), by the same author and under the same licence; the hunks, word spans and the renderer
+  // are made for the chat panel, which is narrow, and build elements rather than HTML.
+
+  const DIFF_CONTEXT = 3;            // unchanged lines kept around each change
+  const MAX_EDITS = 2000;            // past this many differences the exact search gives way to patience
+  const MAX_WORD_DIFF_LENGTH = 5000; // longer line pairs aren't compared word by word
+  const DIFF_SHOW_MAX = 1500;        // lines drawn before the rest is left out
+
+  /**
+   * Shortest edit script between two sequences of numbers (Myers' algorithm): a list of
+   * ['=', i, j] (a[i] equals b[j]), ['-', i] (a[i] removed) and ['+', j] (b[j] added), in order.
+   */
+  function diff(a, b) {
+    // Common start and end take no work.
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start++;
+    let endA = a.length;
+    let endB = b.length;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+
+    const ops = [];
+    for (let i = 0; i < start; i++) ops.push(['=', i, i]);
+    const midA = a.slice(start, endA);
+    const midB = b.slice(start, endB);
+    const middle = myers(midA, midB) ?? patience(midA, midB);
+    if (middle) {
+      for (const [op, i, j] of middle) ops.push(op === '=' ? ['=', start + i, start + j] : [op, start + i]);
+    } else {
+      // Too different to match up: everything in between is a change.
+      for (let i = start; i < endA; i++) ops.push(['-', i]);
+      for (let j = start; j < endB; j++) ops.push(['+', j]);
+    }
+    for (let k = 0; endA + k < a.length; k++) ops.push(['=', endA + k, endB + k]);
+    return ops;
+  }
+
+  /** Myers' greedy algorithm with a backtrace; null when there are more than MAX_EDITS differences. */
+  function myers(a, b) {
+    const n = a.length;
+    const m = b.length;
+    if (n === 0) return Array.from({ length: m }, (_, j) => ['+', j]);
+    if (m === 0) return Array.from({ length: n }, (_, i) => ['-', i]);
+    const max = Math.min(n + m, MAX_EDITS);
+    const offset = max + 1;
+    // v[offset + k]: the furthest x reached on diagonal k (x - y = k); -1 where none has been yet.
+    const v = new Int32Array(2 * max + 3).fill(-1);
+    v[offset + 1] = 0;
+    // trace[d]: v for diagonals -d-1..d+1 before step d, for the backtrace.
+    const trace = [];
+    for (let d = 0; d <= max; d++) {
+      trace.push(v.slice(offset - d - 1, offset + d + 2));
+      for (let k = -d; k <= d; k += 2) {
+        let x = step(v[offset + k + 1], v[offset + k - 1], k, n, m);
+        if (x < 0) {
+          v[offset + k] = -1;
+          continue;
+        }
+        let y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+        v[offset + k] = x;
+        if (x === n && y === m) return backtrack(trace, n, m);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Where diagonal k starts in the next step: from diagonal k + 1 by adding a line of b (x stays), or from k - 1 by
+   * removing a line of a (x + 1), whichever gets further while staying inside both texts; -1 if neither can.
+   */
+  function step(fromAbove, fromLeft, k, n, m) {
+    const canAdd = fromAbove >= 0 && fromAbove - (k + 1) + 1 <= m;
+    const canRemove = fromLeft >= 0 && fromLeft + 1 <= n;
+    if (canAdd && (!canRemove || fromAbove > fromLeft)) return fromAbove;
+    return canRemove ? fromLeft + 1 : -1;
+  }
+
+  function backtrack(trace, n, m) {
+    const ops = [];
+    let x = n;
+    let y = m;
+    for (let d = trace.length - 1; d >= 0; d--) {
+      const v = trace[d];
+      const at = (k) => v[k + d + 1];
+      const k = x - y;
+      // The same choice as the forward pass made for this diagonal.
+      const start = step(at(k + 1), at(k - 1), k, n, m);
+      const added = d > 0 && start === at(k + 1) && !(at(k - 1) >= 0 && at(k - 1) + 1 === start && at(k - 1) >= at(k + 1));
+      const prevK = d === 0 ? 0 : added ? k + 1 : k - 1;
+      const prevX = d === 0 ? 0 : at(prevK);
+      const prevY = prevX - prevK;
+      // The diagonal run (equal lines) back to where this step started.
+      const startX = d === 0 ? 0 : added ? prevX : prevX + 1;
+      while (x > startX) ops.push(['=', --x, --y]);
+      if (d > 0) {
+        if (added) ops.push(['+', --y]);
+        else ops.push(['-', --x]);
+        x = prevX;
+        y = prevY;
+      }
+    }
+    return ops.reverse();
+  }
+
+  /**
+   * For texts too different for the exact search: lines that occur exactly once in each text and in the same order
+   * (the longest such run) are matched first, and the stretches between them are compared on their own, like git's
+   * "patience" diff. null if the texts have no such lines in common.
+   */
+  function patience(a, b) {
+    const countA = new Map();
+    const countB = new Map();
+    for (const x of a) countA.set(x, (countA.get(x) ?? 0) + 1);
+    b.forEach((x, j) => countB.set(x, countB.has(x) ? -1 : j)); // index of a line unique in b, or -1
+    // Lines unique in both, in a's order, with their index in b.
+    const pairs = [];
+    a.forEach((x, i) => { if (countA.get(x) === 1 && countB.get(x) >= 0) pairs.push([i, countB.get(x)]); });
+    if (!pairs.length) return null;
+
+    // Longest run of those pairs that is in order in b too (patience sorting).
+    const tails = [];      // tails[len]: index in pairs of the smallest b index ending a run of length len + 1
+    const previous = [];   // previous[p]: the pair before p in its run
+    pairs.forEach(([, j], p) => {
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pairs[tails[mid]][1] < j) lo = mid + 1; else hi = mid;
+      }
+      previous[p] = lo > 0 ? tails[lo - 1] : -1;
+      tails[lo] = p;
+    });
+    const anchors = [];
+    for (let p = tails[tails.length - 1]; p >= 0; p = previous[p]) anchors.push(pairs[p]);
+    anchors.reverse();
+
+    const ops = [];
+    let i0 = 0;
+    let j0 = 0;
+    for (const [i, j] of [...anchors, [a.length, b.length]]) {
+      for (const [op, x, y] of diff(a.slice(i0, i), b.slice(j0, j))) {
+        ops.push(op === '=' ? ['=', i0 + x, j0 + y] : op === '-' ? ['-', i0 + x] : ['+', j0 + x]);
+      }
+      if (i < a.length) ops.push(['=', i, j]);
+      i0 = i + 1;
+      j0 = j + 1;
+    }
+    return ops;
+  }
+
+  /** Maps strings to numbers (equal strings, equal numbers), so the diff compares numbers. */
+  function numbering() {
+    const ids = new Map();
+    return (s) => {
+      let id = ids.get(s);
+      if (id === undefined) ids.set(s, id = ids.size);
+      return id;
+    };
+  }
+
+  // A text as lines: Windows line ends count as plain ones, and a final line end makes no extra line.
+  function linesOf(text) {
+    if (text === '') return [];
+    const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    return lines;
+  }
+
+  /**
+   * The hunks between two texts, like a unified diff's: [{ oldStart, newStart, lines }], each line ' ', '-'
+   * or '+' and then the text, with DIFF_CONTEXT unchanged lines around each change. oldStart and newStart
+   * count from the given line numbers (1 for whole files); null when the edit's place in its file is unknown.
+   */
+  function hunksOf(before, after, oldStart = 1, newStart = oldStart) {
+    const a = linesOf(before), b = linesOf(after);
+    const id = numbering();
+    const ops = diff(a.map(id), b.map(id));
+    const near = new Uint8Array(ops.length);
+    ops.forEach((op, k) => {
+      if (op[0] === '=') return;
+      for (let j = Math.max(0, k - DIFF_CONTEXT); j <= Math.min(ops.length - 1, k + DIFF_CONTEXT); j++) near[j] = 1;
+    });
+    const hunks = [];
+    let cur = null, oi = 0, ni = 0;
+    ops.forEach((op, k) => {
+      if (!near[k]) { cur = null; oi++; ni++; return; } // an unchanged line far from any change
+      if (!cur) {
+        cur = { oldStart: oldStart == null ? null : oldStart + oi, newStart: newStart == null ? null : newStart + ni, lines: [] };
+        hunks.push(cur);
+      }
+      if (op[0] === '=') { cur.lines.push(' ' + a[oi]); oi++; ni++; }
+      else if (op[0] === '-') { cur.lines.push('-' + a[oi]); oi++; }
+      else { cur.lines.push('+' + b[ni]); ni++; }
+    });
+    return hunks;
+  }
+
+  // Lines added and removed, for "+12 −3".
+  function patchStats(hunks) {
+    let added = 0, removed = 0;
+    for (const h of hunks) for (const l of h.lines) { if (l[0] === '+') added++; else if (l[0] === '-') removed++; }
+    return { added, removed };
+  }
+
+  /**
+   * A changed line pair, word by word: [before, after], each a list of { text, changed } (neighbours of the
+   * same kind joined). Lines too long to compare come back whole and unmarked.
+   */
+  function wordSpans(before, after) {
+    if (before.length + after.length > MAX_WORD_DIFF_LENGTH) return [[{ text: before, changed: false }], [{ text: after, changed: false }]];
+    const split = (s) => s.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) ?? [];
+    const a = split(before), b = split(after);
+    const id = numbering();
+    const left = [], right = [];
+    const add = (list, text, changed) => {
+      const last = list[list.length - 1];
+      if (last && last.changed === changed) last.text += text; else list.push({ text, changed });
+    };
+    for (const [op, i, j] of diff(a.map(id), b.map(id))) {
+      if (op === '=') { add(left, a[i], false); add(right, b[j], false); }
+      else if (op === '-') add(left, a[i], true);
+      else add(right, b[i], true);
+    }
+    return [left, right];
+  }
+
+  /**
+   * Draws hunks into el (in el's document) as a unified diff: a row per line with its number in the new
+   * file (in the old one for a removed line), a mark between hunks, and the changed words of a replaced line
+   * highlighted. At most DIFF_SHOW_MAX lines; the rest is said, not drawn.
+   */
+  function renderPatch(el, hunks) {
+    const doc = el.ownerDocument, make = (tag, cls, t) => elIn(doc, tag, cls, t);
+    const box = make('div', 'ch-diff');
+    let shown = 0, total = 0;
+    for (const h of hunks) total += h.lines.length;
+    hunks.forEach((h, hi) => {
+      if (shown >= DIFF_SHOW_MAX) return;
+      if (hi > 0 || (h.oldStart != null && h.oldStart > 1)) {
+        box.append(make('div', 'ch-dhunk', h.newStart != null ? `⋯ line ${h.newStart}` : '⋯'));
+      }
+      let o = h.oldStart, n = h.newStart;
+      const lines = h.lines;
+      for (let i = 0; i < lines.length && shown < DIFF_SHOW_MAX;) {
+        // a run of removed lines, then the added lines that replace them: compared word by word, in pairs
+        if (lines[i][0] === '-') {
+          let r = i;
+          while (r < lines.length && lines[r][0] === '-') r++;
+          let e = r;
+          while (e < lines.length && lines[e][0] === '+') e++;
+          const removed = lines.slice(i, r).map((l) => l.slice(1)), added = lines.slice(r, e).map((l) => l.slice(1));
+          const spans = removed.map((t, k) => (k < added.length ? wordSpans(t, added[k]) : null));
+          removed.forEach((t, k) => { if (shown++ < DIFF_SHOW_MAX) box.append(row('-', o, spans[k] ? spans[k][0] : t)); if (o != null) o++; });
+          added.forEach((t, k) => { if (shown++ < DIFF_SHOW_MAX) box.append(row('+', n, spans[k] ? spans[k][1] : t)); if (n != null) n++; });
+          i = e;
+          continue;
+        }
+        const kind = lines[i][0] === '+' ? '+' : ' ';
+        box.append(row(kind, n, lines[i].slice(1)));
+        shown++;
+        if (n != null) n++;
+        if (kind === ' ' && o != null) o++;
+        i++;
+      }
+    });
+    if (total > shown) box.append(make('div', 'ch-dhunk', `⋯ ${total - shown} more lines not shown`));
+    el.append(box);
+    return box;
+
+    function row(kind, num, text) {
+      const r = make('div', 'ch-dl');
+      r.dataset.k = kind === ' ' ? 'same' : kind === '-' ? 'del' : 'ins';
+      r.append(make('span', 'ch-dn', num == null ? '' : String(num)), make('span', 'ch-ds', kind === ' ' ? '' : kind === '-' ? '−' : '+'));
+      const code = make('span', 'ch-dc');
+      if (typeof text === 'string') code.append(doc.createTextNode(text || ' '));
+      else for (const s of text) code.append(s.changed ? make('span', 'ch-dw', s.text) : doc.createTextNode(s.text));
+      r.append(code);
+      return r;
+    }
+  }
+
   return {
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
     MODEL_CHOICES, modelLabel, modelAlias, suggestionText,
     CHAT_GAP_MS, chatUnits, renderMarkdown,
+    diffLines: (a, b) => { const id = numbering(); return diff(a.map(id), b.map(id)); },
+    linesOf, hunksOf, patchStats, wordSpans, renderPatch, DIFF_SHOW_MAX,
   };
 });

@@ -2,7 +2,7 @@
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
 // Each message asks to use the Write tool (one starting with "ask" asks two questions with
-// AskUserQuestion instead); an answer ends the turn; an interrupt stops it; /effort is
+// AskUserQuestion instead, one starting with "edit" asks to Edit a.txt); an answer ends the turn; an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed. Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
@@ -54,6 +54,14 @@ process.stdin.on('data', (chunk) => {
             { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'S', description: '' }, { label: 'L', description: '' }] },
           ] },
           tool_use_id: 'toolu_' + next, requires_user_interaction: true,
+        } });
+        continue;
+      }
+      if (/^edit\b/.test(m.message.content)) { // an Edit of a.txt: "two" becomes "TWO, and more"
+        out({ type: 'control_request', request_id: 'r-' + ++next, request: {
+          subtype: 'can_use_tool', tool_name: 'Edit', display_name: 'Edit', description: 'a.txt',
+          input: { file_path: 'a.txt', old_string: 'two\nthree', new_string: 'TWO, and more\nthree' },
+          tool_use_id: 'toolu_' + next,
         } });
         continue;
       }

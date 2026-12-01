@@ -117,7 +117,9 @@ does the same within the page.
   seen on Windows; without it every session is simply its own gallery off the main shaft, with no PRs.
 
 The chat panel reads the same transcripts (`/api/chat`), only for running sessions and only while the
-panel is open, keeping the latest 400 messages.
+panel is open, keeping the latest 400 messages. A finished Edit or Write shows how many lines it added
+and removed; a click on it opens the change as a diff, from the patch Claude Code keeps with the result
+(`/api/chat/patch`, fetched only when you open it).
 
 ### Typing into sessions
 
@@ -135,7 +137,9 @@ type into them from the chat panel:
   sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered;
 - when Claude wants to run a command or edit a file you have not allowed, the question shows in the
   chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
-  the session) and **Deny**; the dwarf climbs up for it like for any question;
+  the session) and **Deny**; the dwarf climbs up for it like for any question. An Edit or Write shows as a
+  diff against the file as it is now: the lines around the change numbered as in the file, the changed
+  words marked, a new file as all added lines (the line diff is the one from MRAkdown);
 - when Claude asks you something with its question tool (`AskUserQuestion`), the questions show in the chat
   with their options: pick one (or several, where it says so) or type your own answer, then **Send**;
   **Skip** tells Claude you are not answering;

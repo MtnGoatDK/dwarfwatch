@@ -155,3 +155,62 @@ test('markdown: inline, and nothing runs', () => {
   ]);
   assert.deepEqual(md('<img src=x onerror=alert(1)>'), ['p("<img src=x onerror=alert(1)>")'], 'HTML stays text');
 });
+
+// --- diffs (the line diff is MRAkdown's) ---------------------------------------------------------
+
+test('diff: hunks with context, line numbers and the words that changed', () => {
+  const file = Array.from({ length: 20 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
+  const edited = file.replace('line 3\n', 'line three\n').replace('line 15\n', 'line 15\nnew A\nnew B\n');
+  assert.deepEqual(DW.hunksOf(file, edited), [
+    { oldStart: 1, newStart: 1, lines: [' line 1', ' line 2', '-line 3', '+line three', ' line 4', ' line 5', ' line 6'] },
+    { oldStart: 13, newStart: 13, lines: [' line 13', ' line 14', ' line 15', '+new A', '+new B', ' line 16', ' line 17', ' line 18'] },
+  ]);
+  assert.deepEqual(DW.patchStats(DW.hunksOf(file, edited)), { added: 3, removed: 1 });
+  // an edit's snippet, placed at line 40 of its file; or not placed at all
+  assert.deepEqual(DW.hunksOf('a\nb', 'a\nc', 40), [{ oldStart: 40, newStart: 40, lines: [' a', '-b', '+c'] }]);
+  assert.deepEqual(DW.hunksOf('a\nb', 'a\nc', null), [{ oldStart: null, newStart: null, lines: [' a', '-b', '+c'] }]);
+  assert.deepEqual(DW.hunksOf('', 'new\nfile\n'), [{ oldStart: 1, newStart: 1, lines: ['+new', '+file'] }], 'a new file');
+  assert.deepEqual(DW.hunksOf('x\r\ny\r\n', 'x\ny\n'), [], 'line ends alone are no change');
+  assert.deepEqual(DW.wordSpans('const a = foo(1);', 'const a = bar(1, 2);'), [
+    [{ text: 'const a = ', changed: false }, { text: 'foo', changed: true }, { text: '(1);', changed: false }],
+    [{ text: 'const a = ', changed: false }, { text: 'bar', changed: true }, { text: '(1', changed: false }, { text: ', 2', changed: true }, { text: ');', changed: false }],
+  ]);
+  const long = 'x'.repeat(3000);
+  assert.deepEqual(DW.wordSpans(long, long + 'y'), [[{ text: long, changed: false }], [{ text: long + 'y', changed: false }]], 'too long to compare');
+});
+
+test('diff: texts with nothing in common, and very different ones, still come out right', () => {
+  const ops = DW.diffLines(['a', 'b'], ['c', 'd', 'e']);
+  assert.deepEqual(ops.filter((o) => o[0] === '-').length, 2);
+  assert.deepEqual(ops.filter((o) => o[0] === '+').length, 3);
+  // past MAX_EDITS the exact search gives way to patience on the unique lines
+  const a = Array.from({ length: 3000 }, (_, i) => (i % 2 ? 'odd ' : 'even ') + i);
+  const b = a.map((l, i) => (i % 3 ? l : l + ' changed'));
+  const result = DW.diffLines(a, b);
+  // the kept and added lines, in order, give b back; the kept and removed ones give a back
+  assert.deepEqual(result.filter((o) => o[0] !== '-').map((o) => (o[0] === '=' ? a[o[1]] : b[o[1]])), b);
+  assert.deepEqual(result.filter((o) => o[0] !== '+').map((o) => a[o[1]]), a);
+});
+
+test('diff: drawn as rows, numbered, with changed words marked, and text stays text', () => {
+  const root = fakeDocument().createElement('div');
+  DW.renderPatch(root, [
+    { oldStart: 9, newStart: 9, lines: [' keep', '-old <b>x</b>', '+new <b>x</b>', '+added'] },
+    { oldStart: 30, newStart: 31, lines: ['-gone'] },
+  ]);
+  assert.deepEqual(root.children.map(show), [
+    'div.ch-diff(div.ch-dhunk("⋯ line 9") ' +
+    'div.ch-dl(span.ch-dn("9") span.ch-ds("") span.ch-dc("keep")) ' +
+    'div.ch-dl(span.ch-dn("10") span.ch-ds("−") span.ch-dc(span.ch-dw("old") " <b>x</b>")) ' +
+    'div.ch-dl(span.ch-dn("10") span.ch-ds("+") span.ch-dc(span.ch-dw("new") " <b>x</b>")) ' +
+    'div.ch-dl(span.ch-dn("11") span.ch-ds("+") span.ch-dc("added")) ' +
+    'div.ch-dhunk("⋯ line 31") ' +
+    'div.ch-dl(span.ch-dn("30") span.ch-ds("−") span.ch-dc("gone")))',
+  ]);
+  // only so many lines are drawn
+  const big = fakeDocument().createElement('div');
+  DW.renderPatch(big, [{ oldStart: 0, newStart: 1, lines: Array.from({ length: DW.DIFF_SHOW_MAX + 5 }, (_, i) => '+l' + i) }]);
+  const box = big.children[0];
+  assert.equal(box.children.length, DW.DIFF_SHOW_MAX + 1);
+  assert.equal(show(box.children[box.children.length - 1]), 'div.ch-dhunk("⋯ 5 more lines not shown")');
+});

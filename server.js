@@ -324,7 +324,7 @@ const chats = new Map(); // transcript file -> chat
 let chatGens = 0;
 // images: message number -> that message's images ({ type, data }, data base64 or '' when the transcript has
 // none), served one by one by /api/chat/image so the chat itself stays small.
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map() });
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map() });
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
 // A slash command you typed: the entry starts with its tags (the command's message may come before or after
 // its name; Dwarfwatch's own /model and /effort changes write it after). Only at the start, so a prompt that
@@ -355,6 +355,7 @@ function chatIngest(c, line) {
       for (const old of c.messages.splice(0, c.messages.length - CHAT_KEEP)) {
         if (old.kind === 'tool') c.tools.delete(old.id);
         c.images.delete(old.n);
+        c.patches.delete(old.n);
       }
     }
   };
@@ -384,6 +385,9 @@ function chatIngest(c, line) {
         results = true;
         const call = c.tools.get(b.tool_use_id);
         if (call) { call.state = b.is_error ? 'error' : 'ok'; c.changed = true; }
+        // an Edit or Write that went through: its patch, fetched when you open it (/api/chat/patch)
+        const patch = call && !b.is_error && patchOf(d.toolUseResult);
+        if (patch && c.messages.includes(call)) { call.change = patch.stats; c.patches.set(call.n, patch); }
       } else if (b.type === 'text' && typeof b.text === 'string') {
         texts.push(b.text);
       } else if (b.type === 'image') {
@@ -477,6 +481,75 @@ async function chatImage(sessionId, gen, n, i) {
   return { type: img.type, body: Buffer.from(img.data, 'base64') };
 }
 
+// The change a finished Edit or Write made, from what Claude Code writes with its result: the hunks of
+// toolUseResult.structuredPatch ({ oldStart, newStart, lines: ' x' | '-x' | '+x' }), or for a new file its
+// content as added lines. With the lines added and removed, and at most PATCH_LINES_MAX lines kept. null
+// for any other result.
+const PATCH_LINES_MAX = 2000;
+function patchOf(r) {
+  if (!r || typeof r !== 'object') return null;
+  let hunks = null;
+  if (Array.isArray(r.structuredPatch) && r.structuredPatch.length) {
+    hunks = r.structuredPatch.filter((h) => h && Array.isArray(h.lines)).map((h) => ({
+      oldStart: Number.isFinite(h.oldStart) ? h.oldStart : null,
+      newStart: Number.isFinite(h.newStart) ? h.newStart : null,
+      lines: h.lines.filter((l) => typeof l === 'string' && /^[ +-]/.test(l)), // not "\ No newline at end of file"
+    }));
+  } else if (r.type === 'create' && typeof r.content === 'string') {
+    const lines = r.content.replace(/\r\n/g, '\n').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    hunks = [{ oldStart: 0, newStart: 1, lines: lines.map((l) => '+' + l) }];
+  }
+  if (!hunks || !hunks.some((h) => h.lines.length)) return null;
+  let added = 0, removed = 0, left = PATCH_LINES_MAX, cut = false;
+  for (const h of hunks) for (const l of h.lines) { if (l[0] === '+') added++; else if (l[0] === '-') removed++; }
+  for (const h of hunks) {
+    if (h.lines.length > left) { h.lines = h.lines.slice(0, Math.max(0, left)); cut = true; }
+    left -= h.lines.length;
+  }
+  return { file: typeof r.filePath === 'string' ? r.filePath : '', created: r.type === 'create', hunks: hunks.filter((h) => h.lines.length), cut, stats: { added, removed } };
+}
+
+// One tool call's patch, as { file, created, hunks, cut }, or null; gen must be the chat's current one.
+async function chatPatch(sessionId, gen, n) {
+  const file = chatFileOf(sessionId);
+  const c = file && (chats.get(file) || await readChat(file));
+  const p = c && c.gen === gen && c.patches.get(n);
+  return p ? { file: p.file, created: p.created, hunks: p.hunks, cut: p.cut } : null;
+}
+
+// What an Edit, MultiEdit or Write asks to change, for the diff on its permission card: the file and each
+// edit's text before and after, with the line it starts on in the file as it is now (null when it isn't
+// found there, or the file can't be read). A Write's "before" is the file's current content ('' for a new
+// file). null for other tools, and when a text is too big to send with every poll.
+const CHANGE_TEXT_MAX = 100 * 1024, CHANGE_FILE_MAX = 2 * 1024 * 1024;
+function changeOf(tool, input, cwd) {
+  if (!input || typeof input !== 'object' || typeof input.file_path !== 'string' || !input.file_path) return null;
+  const file = path.resolve(cwd || '.', input.file_path);
+  let exists = false, current = null;
+  try {
+    const st = fs.statSync(file);
+    exists = st.isFile();
+    if (exists && st.size <= CHANGE_FILE_MAX) current = fs.readFileSync(file, 'utf8');
+  } catch { /* a new file, or one we can't read */ }
+  const lineOf = (text) => {
+    const at = current != null && text ? current.indexOf(text) : -1;
+    return at < 0 ? null : current.slice(0, at).split('\n').length;
+  };
+  const strings = (e) => e && typeof e.old_string === 'string' && typeof e.new_string === 'string';
+  let edits;
+  if (tool === 'Write' && typeof input.content === 'string') {
+    if (exists && current == null) return null; // there, but too big to compare
+    edits = [{ before: current || '', after: input.content, line: 1, all: false }];
+  } else if (tool === 'Edit' && strings(input)) {
+    edits = [{ before: input.old_string, after: input.new_string, line: lineOf(input.old_string), all: input.replace_all === true }];
+  } else if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
+    edits = input.edits.filter(strings).map((e) => ({ before: e.old_string, after: e.new_string, line: lineOf(e.old_string), all: e.replace_all === true }));
+  } else return null;
+  if (!edits.length || edits.some((e) => e.before.length > CHANGE_TEXT_MAX || e.after.length > CHANGE_TEXT_MAX)) return null;
+  return { file: input.file_path, created: tool === 'Write' && !exists, edits };
+}
+
 // --- running sessions from the chat panel --------------------------------------------
 // Dwarfwatch can start a session, or continue one that is not running anywhere else, by running the Claude
 // Code CLI in its stream-json mode: `claude -p --input-format stream-json --output-format stream-json`.
@@ -536,7 +609,7 @@ function controlOf(sessionId) {
     busy: d.busy,
     cwd: d.cwd,
     pending: [...d.pending.values()].map((p) => (p.kind === 'question' ? { id: p.id, kind: 'question', questions: p.questions, at: p.at }
-      : { id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
+      : { id: p.id, tool: p.tool, detail: p.detail, input: p.preview, change: p.change, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
     interrupted: d.interrupted && !d.busy && !d.ended,
@@ -642,6 +715,7 @@ function driverLine(d, line) {
       detail: clip(r.description || describe(r.input), 200),
       input: r.input,
       preview: inputPreview(r.input),
+      change: changeOf(String(r.tool_name || ''), r.input, d.cwd),
       suggestions: Array.isArray(r.permission_suggestions) ? r.permission_suggestions : [],
       at: Date.now(),
     });
@@ -1836,6 +1910,16 @@ const createServer = () => http.createServer((req, res) => {
     });
     return;
   }
+  if (url === '/api/chat/patch' && req.method === 'GET') {
+    // ?id=<session>&g=<chat gen>&n=<message>: a finished Edit or Write's patch, when you open it in the chat
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    chatPatch(String(q.get('id') || ''), Number(q.get('g')), Number(q.get('n'))).then((patch) => {
+      if (!patch) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(patch));
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat/image' && req.method === 'GET') {
     // ?id=<session>&g=<chat gen>&n=<message>&i=<image>, for the chat panel's <img>; not for other sites
     const site = req.headers['sec-fetch-site'];
@@ -1949,7 +2033,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

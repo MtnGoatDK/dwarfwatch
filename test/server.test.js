@@ -405,6 +405,54 @@ test('ledger: tokens and cost per session and project, today and over the last 7
   assert.ok(week.total.cost >= 30.1 && week.total.sessions >= 2);
 });
 
+test('diffs: what an Edit or Write asks to change, read against the file as it is now', () => {
+  const dir = path.join(tmp, 'change');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.js'), 'one\ntwo\nthree\nfour\n');
+  assert.deepEqual(dw.changeOf('Edit', { file_path: 'a.js', old_string: 'three', new_string: '3' }, dir),
+    { file: 'a.js', created: false, edits: [{ before: 'three', after: '3', line: 3, all: false }] }, 'relative to the session folder, placed at its line');
+  assert.equal(dw.changeOf('Edit', { file_path: path.join(dir, 'a.js'), old_string: 'nine', new_string: '9', replace_all: true }, '/').edits[0].line, null, 'not found: unplaced');
+  assert.deepEqual(dw.changeOf('Write', { file_path: 'a.js', content: 'new\n' }, dir).edits, [{ before: 'one\ntwo\nthree\nfour\n', after: 'new\n', line: 1, all: false }]);
+  assert.equal(dw.changeOf('Write', { file_path: 'b.js', content: 'x' }, dir).created, true);
+  assert.deepEqual(dw.changeOf('MultiEdit', { file_path: 'a.js', edits: [{ old_string: 'two', new_string: '2' }, { bad: 1 }] }, dir).edits,
+    [{ before: 'two', after: '2', line: 2, all: false }]);
+  assert.equal(dw.changeOf('Edit', { file_path: 'a.js', old_string: 'x'.repeat(200 * 1024), new_string: '' }, dir), null, 'too big to send');
+  assert.equal(dw.changeOf('Bash', { command: 'ls' }, dir), null);
+  assert.equal(dw.changeOf('Edit', { old_string: 'a', new_string: 'b' }, dir), null, 'no file');
+});
+
+test('diffs: a finished Edit or Write keeps its patch, and the chat line says how big it is', () => {
+  const patch = {
+    filePath: 'C:\\p\\a.js', oldString: 'b', newString: 'c', originalFile: 'big', structuredPatch: [
+      { oldStart: 4, oldLines: 2, newStart: 4, newLines: 3, lines: [' a', '-b', '+c', '+d', '\\ No newline at end of file'] }],
+  };
+  assert.deepEqual(dw.patchOf(patch), {
+    file: 'C:\\p\\a.js', created: false, cut: false, stats: { added: 2, removed: 1 },
+    hunks: [{ oldStart: 4, newStart: 4, lines: [' a', '-b', '+c', '+d'] }],
+  });
+  assert.deepEqual(dw.patchOf({ type: 'create', filePath: 'n.txt', content: 'x\r\ny\n', structuredPatch: [] }).hunks,
+    [{ oldStart: 0, newStart: 1, lines: ['+x', '+y'] }], 'a new file: its content, added');
+  const long = dw.patchOf({ type: 'create', filePath: 'n.txt', content: 'l\n'.repeat(2500) });
+  assert.deepEqual([long.cut, long.hunks[0].lines.length, long.stats.added], [true, 2000, 2500], 'kept short, counted in full');
+  assert.equal(dw.patchOf({ stdout: 'ok' }), null);
+  assert.equal(dw.patchOf(null), null);
+
+  const c = dw.freshChat();
+  for (const e of [
+    assistant([toolUse('e1', 'Edit', { file_path: 'a.js', old_string: 'b', new_string: 'c' })], { id: 'm1' }),
+    { type: 'user', timestamp: at(1), message: { role: 'user', content: [toolResult('e1')] }, toolUseResult: patch },
+    assistant([toolUse('e2', 'Edit', { file_path: 'a.js' })], { id: 'm2' }),
+    { type: 'user', timestamp: at(2), message: { role: 'user', content: [toolResult('e2', true)] }, toolUseResult: patch }, // failed: no patch
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  const [ok, failed] = c.messages;
+  assert.deepEqual(ok.change, { added: 2, removed: 1 });
+  assert.deepEqual(c.patches.get(ok.n).hunks, [{ oldStart: 4, newStart: 4, lines: [' a', '-b', '+c', '+d'] }]);
+  assert.equal(failed.change, undefined);
+  assert.equal(c.patches.has(failed.n), false);
+  const sent = JSON.stringify(c.messages);
+  assert.ok(!sent.includes('originalFile') && !sent.includes('+d'), 'the chat itself carries only the counts');
+});
+
 // --- the chat panel ---------------------------------------------------------------------------------
 
 test('chat: prompts, replies and tool calls, in order and each once', () => {
@@ -628,6 +676,8 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     assert.equal(c.pending[0].tool, 'Write');
     assert.match(c.pending[0].input, /a\.txt\nhi/);
     assert.deepEqual(c.pending[0].suggestions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]);
+    // with what it would change, for the diff: a new file in the session's folder
+    assert.deepEqual(c.pending[0].change, { file: 'a.txt', created: true, edits: [{ before: '', after: 'hi', line: 1, all: false }] });
 
     // allow, and don't ask again: the answer carries the suggested permission change
     assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'always' })).status, 200);
