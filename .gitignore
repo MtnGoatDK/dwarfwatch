@@ -19,6 +19,9 @@ demo-hires/
 node_modules/
 *.tmp
 
+# your own Claude Code settings (.claude/launch.json is shared)
+.claude/settings.local.json
+
 # demo recording output (tools/demo)
 tools/demo/frames/
 tools/demo/done.txt
