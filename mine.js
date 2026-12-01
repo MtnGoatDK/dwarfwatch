@@ -1450,13 +1450,15 @@
   // Over the shaft: a dwarven windlass. Two stone pillars and a beam under a little slate roof (like the
   // tavern's), a drum with a crank between the pillars, the rope down to a bucket over the shaft, and a
   // lantern hung from the beam. The drum and crank turn only while someone is on the ladder.
-  let wheelTurn = 0;
+  let wheelTurn = 0, wheelAt = 0;
   function drawHeadframe(c, lights) {
     if (!G.order.length) return;
+    const since = Math.min(0.25, Math.max(0, G.time - wheelAt)); // by time, not per drawing (see startLoop)
+    wheelAt = G.time;
     const sx = G.SX * TILE, b = GRASS * TILE;
     const R = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(sx + x, b + y, w, h); };
     const hauling = G.haul && (G.haul.phase === 'down' || G.haul.phase === 'up');
-    if ((hauling || [...G.dwarves.values()].some((d) => d.state === 'climb')) && !reduceMotion.matches) wheelTurn += 0.08;
+    if ((hauling || [...G.dwarves.values()].some((d) => d.state === 'climb')) && !reduceMotion.matches) wheelTurn += 4.8 * since;
     for (const px of [-6, 12]) { // stone pillars in courses
       R(px, -17, 4, 17, '#6f6a63');
       for (let y = -17; y < 0; y += 3) { R(px, y, 4, 1, '#837c73'); R(px + ((y / 3) % 2 ? 2 : 0), y + 1, 1, 2, '#4c4842'); }
@@ -2310,17 +2312,39 @@
     startLoop();
   }
 
+  // The scene used to be drawn at every screen refresh, which kept the overlay app at about a fifth of a
+  // core even with nothing happening: 2 ms of drawing a frame, and as much again for the browser making
+  // each frame. Now it is drawn at most DRAW_FPS times a second, and IDLE_FPS while only the scenery
+  // moves (clouds, chimney smoke, flickering lamps, twinkling stars, a waiting dwarf's "!"), and the loop
+  // sleeps until the next drawing is due instead of waking at every refresh. When it wakes, the world
+  // catches up in its fixed steps, so walking, digging and the ore count keep their pace.
+  const DRAW_FPS = 30, IDLE_FPS = 8;
+  function sceneMoving() {
+    if (G.mouse || G.gems.length || G.rockets.length || G.haul) return true; // pointing (the tooltip follows), ore, fireworks
+    if (G.particles.some((p) => p.color !== 'smoke')) return true;           // chips, sparks, dust
+    for (const d of G.dwarves.values()) {
+      if (d.state === 'walk' || d.state === 'climb' || WORK[d.state] || d.levelUpUntil > G.time) return true;
+    }
+    return false;
+  }
+
   function startLoop() {
     const gen = ++G.loopGen, win = G.win;
-    let last = win.performance.now(), acc = 0;
+    let last = win.performance.now(), acc = 0, drawn = -Infinity;
     const frame = (now) => {
       if (gen !== G.loopGen) return; // the scene moved to another window, which runs its own loop
       acc += Math.min(0.25, (now - last) / 1000);
       last = now;
       while (acc >= STEP) { update(STEP); acc -= STEP; }
-      // hidden (the overlay's mini mode): the dwarves keep digging, so ore is still counted, but nothing is drawn
-      if (G.root.clientWidth) render();
-      win.requestAnimationFrame(frame);
+      // hidden (the overlay's mini mode): the dwarves keep digging, so ore is still counted, but nothing is
+      // drawn. A couple of ms of slack, so 60 Hz draws every other frame rather than every third.
+      const shown = !!G.root.clientWidth;
+      const gap = 1000 / (shown && sceneMoving() ? DRAW_FPS : IDLE_FPS) - 2;
+      if (shown && now - drawn >= gap) { drawn = now; render(); }
+      // asleep until shortly before the next drawing, then woken in time for a refresh
+      const wait = (shown ? drawn : now) + gap - win.performance.now();
+      if (wait > 12) win.setTimeout(() => win.requestAnimationFrame(frame), wait - 8);
+      else win.requestAnimationFrame(frame);
     };
     win.requestAnimationFrame(frame);
   }

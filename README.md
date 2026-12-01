@@ -169,7 +169,7 @@ documented on its own, so a CLI update could change it. Starting and steering se
 only accepted from Dwarfwatch's own page (a custom header, our own origin and Host, and POST only).
 
 It serves the page and a small JSON API on `127.0.0.1` only. `mine.js` is the canvas engine that draws
-the mine; `index.html` is the page and the overlay's UI; `page-lib.js` holds the page's logic that needs
+the mine (at most 30 times a second, 8 while only the scenery moves, so an idle overlay costs little); `index.html` is the page and the overlay's UI; `page-lib.js` holds the page's logic that needs
 no page (formatting, the order of the jump, how the chat is grouped, the Markdown renderer), so the tests
 can run it too.
 
