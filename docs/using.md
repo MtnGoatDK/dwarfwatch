@@ -1,0 +1,174 @@
+# Using Dwarfwatch
+
+Everything Dwarfwatch shows and lets you do, in detail. For what it is and how to install it, see the
+[README](../README.md); for what goes on underneath, [How it works](how-it-works.md).
+
+- [The mine](#the-mine)
+- [The page and the pop-out](#the-page-and-the-pop-out)
+- [The overlay app](#the-overlay-app)
+- [Reading a session's conversation](#reading-a-sessions-conversation)
+- [Typing into sessions](#typing-into-sessions)
+- [The ledger](#the-ledger)
+- [Plan usage (an estimate)](#plan-usage-an-estimate)
+- [Settings](#settings)
+
+## The mine
+
+- **Sessions as dwarves.** The tunnel grows with the session's tool calls. The dwarf's animation follows
+  what it is doing: a lantern for reading, hammer and chisel for edits, an ore cart for shell commands, a
+  spyglass for web and browser tools, a wave when it calls in subagents, a pickaxe for everything else.
+  A session waiting for you has its dwarf climb up to the surface with a green "!".
+- **Subagents as gnomes,** dressed by type: explorers dig, general-purpose helpers carry a lantern,
+  planners carry a sack.
+- **Subsessions in side shafts.** A session started by another running session (a "New task" in the
+  desktop app) gets its gallery under its parent's, reached by its own ladder down from the parent's
+  gallery; its ore climbs that ladder to the windlass.
+- **The model by its pickaxe:** wood, copper, iron, gold or diamond, by the model's price.
+- **Context** per session on its tunnel sign: how full the context window is, with a coloured bar.
+- **Pull requests** on the tunnel sign, like the desktop app shows them: green while any is open,
+  purple once all are merged, with the count; a merge sends up a couple of rockets.
+- **Plan usage:** an estimate of your 5-hour and weekly limits (see [below](#plan-usage-an-estimate)).
+- **A crew that grows.** Dwarves are kept in a roster: free dwarves take new sessions (preferring ones
+  that know the project), earn XP per tool call, level up (with fireworks), and can be renamed and
+  restyled in the tavern.
+- **Ore.** Mined ore fills each tunnel's cart; full carts are hauled up by the windlass onto an ore store
+  that grows over time. No ore is lost to restarts or closed sessions.
+- **The ledger:** click the ore store (or **⚖ Ledger** on the full page) for tokens and cost per project
+  and per session (see [below](#the-ledger)).
+- **Day and night** follow your working hours (set them with the ☀ button), with sunrise, sunset and a
+  moon.
+
+The mine is drawn at most 30 times a second, and 8 while only the scenery moves, so an idle overlay costs
+little. With Windows' "reduce motion" setting on, the decorative motion stops: dwarves move to where they
+are going without walking, and clouds, smoke and swings stand still.
+
+## The page and the pop-out
+
+Run from source, the page is at <http://localhost:4777>. It lists the sessions as cards under the mine, in
+three lanes: needs your input, working, finished. Each card has a **Chat** button, and desktop-app sessions
+an **Open in Claude** button. **Pop out** puts the mine in a small always-on-top window (Chrome and Edge's
+Document Picture-in-Picture). On the page, **N** opens the session that has waited longest for your input,
+like the overlay's hotkey (see [below](#the-overlay-app)).
+
+## The overlay app
+
+A small borderless, always-on-top window (Windows) that shows just the mine. It snaps to screen edges and
+corners, remembers where you put it, and starts the server itself if nothing is running on the port.
+
+Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
+the bar switches to a mini view for small screens: no mine, just the sessions in a short list (needs you,
+working, finished), each opening its session on a click; **⛏** brings the mine back. The overlay
+remembers which you used last, and the pop-out window has the same button (`?overlay=1&mini=1` opens
+straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
+already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
+
+**❐** in the bar turns the overlay into a normal window: a title bar, a taskbar button, minimize and
+maximize, not always on top and no snapping of its own (Windows Snap works as usual). **❐** again turns it
+back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
+As a normal window, a docked chat takes its room from the mine instead of widening the window, and its
+taskbar button carries a green badge with how many sessions need your input (9+ above nine; none when
+nothing waits). The window title says it too, for example "(2) Dwarfwatch".
+
+**Win+Shift+D**, from any app, brings Dwarfwatch to the front and opens the session that has waited longest
+for your input: a session Dwarfwatch runs opens in the chat with **Allow** (or the question's first option)
+ready for the keyboard, a Claude desktop app session opens in Claude. Press it again within 10 seconds for
+the next one; a note under the bar says which one of how many it is, or that nothing needs you. Sessions
+that just finished ("Waiting for you") are left out. In the mini view the chat opens docked at the side for
+that one jump. To use another key, change `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json` (for
+example `"Ctrl+Alt+D"`, or `""` for none); it applies from the next start. If another app already has the
+key, the overlay says so.
+
+## Reading a session's conversation
+
+**Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
+replies and a line per tool call, kept up to date while it works. A finished Edit or Write shows how many
+lines it added and removed; a click on it opens the change as a diff. Sessions you start or continue from
+**＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
+desktop-app sessions get an **Open in Claude** button to reply there.
+
+The **◨** button docks the chat at the side instead (remembered): the overlay window then widens to make
+room and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
+Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
+edge for the default width. The width is remembered. In the overlay, resizing takes the room from the
+mine and keeps the window's size, until the mine is down to 200px; only then does the window grow.
+
+## Typing into sessions
+
+**＋ New session** (in the page header and the overlay bar) starts Claude in a folder you pick, with a
+model and a first message, or continues a session that is not running anywhere else: the latest 30, or
+**All** of them, newest first or grouped **By project** (the project with the newest session first). Dwarfwatch
+runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:
+
+- your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
+  a turn, **End** stops the session (continue it later from the same panel or from New session);
+- like the bar under the Claude app's message box, three pickers above it choose the **model** (Opus,
+  Sonnet, Haiku, Fable), the **effort** (low to max) and the **permission mode** (Ask, Accept edits, Auto,
+  Plan, Don't ask), also when starting; they can be changed while the session runs (an effort change is
+  sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered;
+- when Claude wants to run a command or edit a file you have not allowed, the question shows in the
+  chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
+  the session) and **Deny**; the dwarf climbs up for it like for any question. An Edit or Write shows as a
+  diff against the file as it is now: the lines around the change numbered as in the file, the changed
+  words marked, a new file as all added lines;
+- when Claude asks you something with its question tool (`AskUserQuestion`), the questions show in the chat
+  with their options: pick one (or several, where it says so) or type your own answer, then **Send**;
+  **Skip** tells Claude you are not answering;
+- they write their transcripts like any session, so they are dwarves in the mine and can be opened in
+  the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it;
+- they get a name: Dwarfwatch names them from the first message at once, then asks Haiku for a short
+  title (see [How it works](how-it-works.md#sessions-dwarfwatch-runs)). A continued session keeps the
+  title the Claude app gave it.
+
+Sessions open in the desktop app or a terminal belong to that process and stay read-only here; they have
+**Open in Claude** instead.
+
+The sessions Dwarfwatch runs end when it stops (closing or updating the overlay app, a crash), but they
+come back on its next start, with the model, effort and permission mode they had. One that was in the
+middle of a turn says so in the chat, with a **Continue** button; it is not continued by itself, since the
+turn may have been cut off halfway through a command (Claude runs that command again when you continue,
+asking first as usual). Sessions you **End**, ones that stopped by themselves, and ones you have since
+opened in the Claude app are not resumed.
+
+This needs the Claude Code CLI installed and logged in once (`claude auth login`, the same account as the
+desktop app); Dwarfwatch never sees your credentials.
+
+## The ledger
+
+Click the ore store in the mine, or **⚖ Ledger** on the full page, for tokens and cost today or over the
+last 7 days: the total, a bar per day, the projects (by working folder) and the ten most expensive
+sessions, each with its subagents' share. A click on a running session opens it; one that has finished is
+found under **New session**. Days start at local midnight.
+
+The ledger adds up the same replies the usage meters read: every reply in this computer's transcripts
+over the last 7 days, a subagent's counting for the session that started it. The cost is at Anthropic API
+list prices, the table the pickaxes come from: it shows how heavy the work was, not what a Pro or Max plan
+bills. Replies from a model that isn't in the table count their tokens but no cost, and claude.ai in a
+browser or other devices aren't in the local logs. Unlike the meters, it needs no calibration.
+
+## Plan usage (an estimate)
+
+The usage meters are worked out from the token use in your local transcripts, scaled to match numbers
+you read off the Claude app once. Copy [`usage-calibration.example.json`](../usage-calibration.example.json)
+to `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` (`~/.local/share/Dwarfwatch/` elsewhere) and fill in
+the 5-hour and weekly percentages and reset times the app shows you at a given moment, and when you read
+them (`measuredAt`). Without that file the meters are hidden. Usage from other devices or claude.ai in a
+browser is not included, so the estimate drifts over time; type new numbers and a new `measuredAt` into
+the file now and then (the `capacity` the server adds to it is worked out again for each new reading).
+
+The file used to go next to `server.js`; one found there is copied to the data folder on start.
+
+## Settings
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PORT` | `4777` | the server's port |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | where Claude Code keeps its sessions and transcripts |
+| `DWARFWATCH_ROSTER` | `%LOCALAPPDATA%\Dwarfwatch\roster.json` | the dwarf roster and ore file |
+| `DWARFWATCH_CALIBRATION` | `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` | the plan usage calibration |
+| `CONTEXT_WINDOW` | `1000000` | the context window size the tunnel signs measure against |
+| `DWARFWATCH_PORT` | `4777` | the port the overlay app connects to |
+| `DWARFWATCH_SERVER` | found next to the app | the `server.js` the overlay app starts when none is running |
+| `DWARFWATCH_CLAUDE` | `claude` | the command that runs the Claude Code CLI for sessions started from the chat (quote a path with spaces) |
+
+The overlay's own settings (its position, its mode and the hotkey) are in
+`%LOCALAPPDATA%\Dwarfwatch\overlay.json`. The old `AGENT_WATCH_*` names of these variables still work.

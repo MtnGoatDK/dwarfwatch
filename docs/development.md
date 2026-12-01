@@ -1,0 +1,70 @@
+# Developing Dwarfwatch
+
+Building, testing and releasing. Back to the [README](../README.md); see also
+[How it works](how-it-works.md).
+
+## Running from source
+
+Requirements: [Node.js](https://nodejs.org) 18 or later, and Claude Code on the same machine.
+
+```
+node server.js
+```
+
+Then open <http://localhost:4777>.
+
+## The desktop overlay
+
+`overlay/` is the small borderless, always-on-top window (WinForms + WebView2) that shows just the mine.
+It needs the .NET 10 SDK and the WebView2 runtime (part of current Windows).
+
+```
+cd overlay
+dotnet publish -c Release -o app
+app\Dwarfwatch.exe
+```
+
+## Tests
+
+```
+node --test
+```
+
+The tests (`test/`) cover what the server reads from Claude Code's files: tool calls, tokens, whether a
+turn asked you something, subagents, the roster, ore, schedules, the ledger, the chat, the diffs and the
+HTTP guards. They run on made-up transcripts in a temporary folder, never on yours. `test/page.test.js`
+covers `page-lib.js`, the Markdown renderer and the diffs included, against a small stand-in for the DOM.
+Starting and steering sessions is tested against `tools/fake-claude.js`, a stand-in that speaks the CLI's
+protocol without calling any model. CI runs them on every push, along with a build of the overlay.
+
+The page's parts that build elements or hold page state (the panels, the cards, the question and
+permission cards) aren't covered; check those in a browser.
+
+## Trying out overlay changes
+
+```
+dotnet publish overlay -c Release -o overlay\app-next
+```
+
+An overlay running from `overlay\app` notices the new build a few seconds after the publish, closes, and
+`scripts\refresh-overlay.ps1` copies the build over and starts it (log: `%LOCALAPPDATA%\Dwarfwatch\refresh.log`).
+That restarts the server, which ends the sessions Dwarfwatch runs; the new one resumes them (see
+[Typing into sessions](using.md#typing-into-sessions)).
+
+## Building a release
+
+```
+.\scripts\release.ps1
+```
+
+This runs the tests, publishes the overlay as a single self-contained exe, and zips it with the server,
+page files and docs into `release\Dwarfwatch-v<version>-win-x64.zip`, taking the version from
+`package.json` (or `-Version 1.2.3`). Tagging and uploading to GitHub are left to you; the script prints
+the commands.
+
+## Re-recording the demo
+
+`tools/demo/` plays a scripted story (fake sessions, nothing of yours) on a virtual clock and records
+every frame: `python tools/demo/serve.py`, open <http://127.0.0.1:4790/?overlay=1#rec> at about
+480 × 680, wait for `tools/demo/done.txt` (around 30 seconds), then `python tools/demo/make_gif.py` to
+write `demo.gif` (needs Pillow).

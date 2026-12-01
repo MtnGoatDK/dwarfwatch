@@ -1,0 +1,74 @@
+# How Dwarfwatch works
+
+What Dwarfwatch reads, what it runs and what it keeps. For what you can do with it, see
+[Using Dwarfwatch](using.md); back to the [README](../README.md).
+
+## What it reads
+
+`server.js` (no dependencies) reads Claude Code's own local files:
+
+- `~/.claude/sessions/*.json`, the running sessions and whether each is busy or idle;
+- each session's transcript (`~/.claude/projects/...jsonl`), read incrementally, for the model, tool
+  calls, tokens, the last prompt and whether the last reply asked you something;
+- the subagent transcripts next to it, for the gnomes;
+- the Claude desktop app's own metadata for each session
+  (`%LOCALAPPDATA%\Claude-Data\…\claude-code-sessions\…\local_….json`), only for which session started
+  which (`spawnedFrom`) and its pull requests (`prs`). That file is not documented and has only been
+  seen on Windows; without it every session is simply its own gallery off the main shaft, with no PRs.
+
+The usage meters and the ledger read every reply in the transcripts of the last 7 days (subagents
+included), every 30 seconds, picking up where they left off in each file.
+
+## The chat
+
+The chat panel reads the same transcripts (`/api/chat`), only for running sessions and only while the
+panel is open, keeping the latest 400 messages. A finished Edit or Write shows how many lines it added
+and removed; its diff comes from the patch Claude Code keeps with the result (`structuredPatch`), served
+by `/api/chat/patch` only when you open it.
+
+## Sessions Dwarfwatch runs
+
+Sessions started or continued from **＋ New session** run through the Claude Code CLI in its stream-json
+mode (`claude -p --input-format stream-json --output-format stream-json`). Your messages go to its stdin;
+it writes its transcript and session file like any session, so it shows up as a dwarf and the chat panel
+reads it as usual.
+
+With `--permission-prompt-tool stdio` the CLI asks Dwarfwatch, over the same pipes, before it uses a tool
+you have not allowed, and hands over Claude's questions (`AskUserQuestion`) the same way. That is what the
+Agent SDK uses, but it is not documented on its own, so a CLI update could change it. For an Edit or Write,
+the server reads the file as it is now to show the change as a diff (the line diff is the one from
+[MRAkdown](https://github.com/MtnGoatDK/MRAkdown)).
+
+Starting and steering sessions runs code on your machine, so those requests are only accepted from
+Dwarfwatch's own page: a custom header, our own origin and Host, and POST only.
+
+Dwarfwatch keeps a list of the sessions it runs (`drivers.json`, next to the roster), written as they start,
+change and finish turns, and resumes each one on its next start. The CLI only names headless sessions
+after their folder ("dwarfwatch-3"), so Dwarfwatch names them from the first message at once, then asks
+Haiku for a 3 to 6 word title in a one-off `claude -p` call (no tools, nothing saved, a few hundred tokens).
+The names are kept in `session-names.json` next to the roster and also show in the list of sessions to
+continue.
+
+## The page and the server
+
+The server serves the page and a small JSON API on `127.0.0.1` only:
+
+- `index.html` is the page and the overlay's UI;
+- `mine.js` is the canvas engine that draws the mine;
+- `page-lib.js` holds the page's logic that needs no page (formatting, the order of the jump, how the chat
+  is grouped, the Markdown renderer, the diffs), so the tests can run it too.
+
+The overlay app (`overlay/`, WinForms + WebView2) shows the page with `?overlay=1`, starts the server in a
+job object that ends it with the app, and talks to the page with web messages (the hotkey, the taskbar
+badge, the docked chat's width).
+
+Opening a session in the Claude desktop app uses the app's `claude://code/continue?session=...` link.
+That link is not documented, so an app update could change it.
+
+## Your data
+
+Dwarfwatch itself sends nothing anywhere; sessions you start from it talk to Anthropic through the Claude
+CLI, like any Claude Code session. The overlay keeps its window position and settings, and the server keeps
+the dwarf roster, the ore, your day-and-night hours, the usage calibration, the session names and the list
+of sessions it runs, in `%LOCALAPPDATA%\Dwarfwatch\` (`~/.local/share/Dwarfwatch` elsewhere). It used to
+be called Agent Watch; data in an old `AgentWatch` folder is copied over on first start.
