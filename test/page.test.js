@@ -214,3 +214,34 @@ test('diff: drawn as rows, numbered, with changed words marked, and text stays t
   assert.equal(box.children.length, DW.DIFF_SHOW_MAX + 1);
   assert.equal(show(box.children[box.children.length - 1]), 'div.ch-dhunk("⋯ 5 more lines not shown")');
 });
+
+// --- settings -----------------------------------------------------------------------------------
+
+test('settings: reset times typed in from the Claude app, and back again', () => {
+  const now = new Date(2026, 11, 4, 10, 0).getTime(); // a Friday, 10:00 local
+  assert.equal(DW.resetIn(now, 2, 15), new Date(now + 135 * 60000).toISOString());
+  assert.equal(DW.resetIn(now, '', '40'), new Date(now + 40 * 60000).toISOString(), 'blank hours are none');
+  assert.equal(DW.nextWeekday(now, 5, '14:00'), new Date(2026, 11, 4, 14, 0).toISOString(), 'later today');
+  assert.equal(DW.nextWeekday(now, 5, '09:00'), new Date(2026, 11, 11, 9, 0).toISOString(), 'earlier today: next week');
+  assert.equal(DW.nextWeekday(now, 1, '08:00'), new Date(2026, 11, 7, 8, 0).toISOString(), 'Monday');
+  assert.equal(DW.nextWeekday(now, 4, '23:30'), new Date(2026, 11, 10, 23, 30).toISOString(), 'Thursday, round the week');
+  assert.deepEqual(DW.untilParts(now, new Date(now + 135 * 60000 + 20000).toISOString()), { h: 2, m: 15 });
+  assert.deepEqual(DW.untilParts(now, new Date(now - 60000).toISOString()), { h: 0, m: 0 }, 'passed');
+  assert.deepEqual(DW.weekdayTime(new Date(2026, 11, 7, 8, 5).toISOString()), { day: 1, time: '08:05' });
+});
+
+test('settings: a key press as the overlay app names hotkeys', () => {
+  const k = (code, mods = {}) => DW.hotkeyOf({ code, ...mods });
+  assert.equal(k('KeyD', { metaKey: true, shiftKey: true }), 'Win+Shift+D');
+  assert.equal(k('KeyK', { ctrlKey: true, altKey: true }), 'Ctrl+Alt+K');
+  assert.equal(k('Digit1', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+1');
+  assert.equal(k('F9', { altKey: true }), 'Alt+F9');
+  assert.equal(k('Space', { ctrlKey: true }), 'Ctrl+Space');
+  assert.equal(k('KeyD'), '', 'a modifier is needed');
+  assert.equal(k('ShiftLeft', { shiftKey: true }), '', 'a modifier alone is not a hotkey');
+  assert.equal(k('Semicolon', { ctrlKey: true }), '', 'not a key the app knows by name');
+  // the virtual key wins (keys sent without a scan code have no code at all)
+  assert.equal(k('', { ctrlKey: true, altKey: true, keyCode: 75 }), 'Ctrl+Alt+K');
+  assert.equal(k('', { metaKey: true, keyCode: 120 }), 'Win+F9');
+  assert.equal(k('', { altKey: true, keyCode: 186 }), '', 'a VK the app has no name for');
+});

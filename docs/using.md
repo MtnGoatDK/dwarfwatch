@@ -36,7 +36,7 @@ Everything Dwarfwatch shows and lets you do, in detail. For what it is and how t
   that grows over time. No ore is lost to restarts or closed sessions.
 - **The ledger:** click the ore store (or **⚖ Ledger** on the full page) for tokens and cost per project
   and per session (see [below](#the-ledger)).
-- **Day and night** follow your working hours (set them with the ☀ button), with sunrise, sunset and a
+- **Day and night** follow your working hours (set them in ⚙ Settings), with sunrise, sunset and a
   moon.
 
 The mine is drawn at most 30 times a second, and 8 while only the scenery moves, so an idle overlay costs
@@ -75,9 +75,9 @@ for your input: a session Dwarfwatch runs opens in the chat with **Allow** (or t
 ready for the keyboard, a Claude desktop app session opens in Claude. Press it again within 10 seconds for
 the next one; a note under the bar says which one of how many it is, or that nothing needs you. Sessions
 that just finished ("Waiting for you") are left out. In the mini view the chat opens docked at the side for
-that one jump. To use another key, change `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json` (for
-example `"Ctrl+Alt+D"`, or `""` for none); it applies from the next start. If another app already has the
-key, the overlay says so.
+that one jump. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
+`"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json`, which can also be edited while Dwarfwatch is
+closed.) If another app already has the key when Dwarfwatch starts, the overlay says so.
 
 ## Reading a session's conversation
 
@@ -149,16 +149,35 @@ browser or other devices aren't in the local logs. Unlike the meters, it needs n
 ## Plan usage (an estimate)
 
 The usage meters are worked out from the token use in your local transcripts, scaled to match numbers
-you read off the Claude app once. Copy [`usage-calibration.example.json`](../usage-calibration.example.json)
-to `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` (`~/.local/share/Dwarfwatch/` elsewhere) and fill in
-the 5-hour and weekly percentages and reset times the app shows you at a given moment, and when you read
-them (`measuredAt`). Without that file the meters are hidden. Usage from other devices or claude.ai in a
-browser is not included, so the estimate drifts over time; type new numbers and a new `measuredAt` into
-the file now and then (the `capacity` the server adds to it is worked out again for each new reading).
+you read off the Claude app. In **⚙ Settings**, under **Usage meters**, type in what the app shows for your
+limits right now: the 5-hour limit's percentage and how long until it resets, and the weekly limit's
+percentage and when it resets; **Save reading**. Until there is a reading the meters are hidden. Usage
+from other devices or claude.ai in a browser is not included, so the estimate drifts over time: after 3
+days the meters' labels turn amber, and the full page says how old the reading is. **Turn off the meters**
+removes the reading.
 
-The file used to go next to `server.js`; one found there is copied to the data folder on start.
+The reading is kept in `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` (`~/.local/share/Dwarfwatch/`
+elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibration.example.json); the
+`capacity` the server adds is worked out again for each new reading. The file used to go next to
+`server.js`; one found there is copied to the data folder on start.
 
 ## Settings
+
+**⚙** in the overlay's bar, or **⚙ Settings** on the full page, opens them over the mine:
+
+- **Alerts:** a chime when a session finishes or needs you, and in a browser tab a desktop notification
+  while the tab is in the background. Each window (the overlay, a browser tab) keeps its own.
+- **Usage meters:** the reading described [above](#plan-usage-an-estimate).
+- **Jump hotkey** (the overlay app): **Change** and press the new keys; it works at once and is kept. A
+  combination another app (or Windows) already has never reaches Dwarfwatch, so if nothing happens when
+  you press one, try another. **Turn off** leaves only **N** within the page.
+- **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
+  them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
+- **Chat:** docked at the side or over the mine, and the text size.
+- **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
+  keeps its data.
+
+These environment variables are read when the server or the overlay app starts:
 
 | Variable | Default | |
 | --- | --- | --- |

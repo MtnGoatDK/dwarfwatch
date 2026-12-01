@@ -224,6 +224,9 @@ sealed class OverlayForm : Form
                 case "close":
                     Close();
                     break;
+                case "set-hotkey": // the settings panel: another jump hotkey, or "" for none
+                    SetHotkey(root.GetProperty("key").GetString() ?? "");
+                    break;
                 case "get-node": // the "Node.js is missing" page: its download page, in your browser
                     Process.Start(new ProcessStartInfo("https://nodejs.org/") { UseShellExecute = true });
                     break;
@@ -666,10 +669,31 @@ sealed class OverlayForm : Form
         _hotkeyOn = hk is { } k && RegisterHotKey(Handle, HotkeyId, k.Mods | MOD_NOREPEAT, (uint)k.Key);
     }
 
-    void TellPageHotkey()
+    void TellPageHotkey(string tried = "", string triedState = "")
     {
         var state = Hotkey.Length == 0 ? "off" : _hotkeyOn ? "on" : ParseHotkey(Hotkey) is null ? "invalid" : "taken";
-        _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hotkey", key = Hotkey, state }));
+        _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hotkey", key = Hotkey, state, tried, triedState }));
+    }
+
+    /// <summary>From the settings panel: takes the new key at once and saves it, or keeps the old one when
+    /// the new one is taken or not a hotkey; the page is told either way (tried, triedState).</summary>
+    void SetHotkey(string key)
+    {
+        key = key.Trim();
+        var parsed = key.Length == 0 ? null : ParseHotkey(key);
+        if (key.Length > 0 && parsed is null) { TellPageHotkey(key, "invalid"); return; }
+        var wasOn = _hotkeyOn;
+        if (_hotkeyOn) { UnregisterHotKey(Handle, HotkeyId); _hotkeyOn = false; }
+        if (parsed is { } k && !RegisterHotKey(Handle, HotkeyId, k.Mods | MOD_NOREPEAT, (uint)k.Key))
+        {
+            if (wasOn) RegisterJumpHotkey(); // taken: the old one stays
+            TellPageHotkey(key, "taken");
+            return;
+        }
+        _hotkeyOn = parsed is not null;
+        var saved = LoadSaved() ?? _saved ?? FromRect(DefaultBounds(), Edge.Right | Edge.Bottom);
+        WriteSaved(saved with { Hotkey = key });
+        TellPageHotkey(key, key.Length == 0 ? "off" : "on");
     }
 
     void OnJumpHotkey()

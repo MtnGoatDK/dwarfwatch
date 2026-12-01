@@ -1859,6 +1859,26 @@ function usageSummary(now, complete) {
   return { estimated: true, plan: cal.plan || '', calibratedAt: cal.measuredAt, fiveHour, weekly };
 }
 
+// A reading typed into the settings panel: the percentages and reset times the Claude app shows now. It
+// replaces the file's reading (its plan is kept) and is dated now; each window keeps the scale worked out
+// from the last reading, so a 0% window (one that just reset) still has one. null when it is not a
+// reading, as { error } when it can't be used.
+function cleanReading(body, now) {
+  const cal = readJson(CALIBRATION_FILE) || {};
+  const out = { plan: typeof cal.plan === 'string' ? cal.plan : '', measuredAt: new Date(now).toISOString() };
+  for (const [key, span, name] of [['fiveHour', FIVE_HOURS, '5-hour'], ['weekly', WEEK, 'weekly']]) {
+    const w = body && body[key];
+    const percent = w && Number(w.percent), resets = w && Date.parse(w.resetsAt);
+    if (!w || !Number.isFinite(percent) || percent < 0 || percent > 100) return { error: `Type the ${name} limit's percentage (0 to 100).` };
+    if (!Number.isFinite(resets) || resets <= now || resets > now + span + HOUR) return { error: `The ${name} limit's reset time isn't within its window.` };
+    const old = cal[key] || {};
+    if (percent === 0 && !old.capacity) return { error: `The ${name} limit is at 0%, which says nothing about its size yet; take a reading once it is above 0%.` };
+    out[key] = { percent: Math.round(percent * 10) / 10, resetsAt: new Date(resets).toISOString(),
+      ...(old.capacity ? { capacity: old.capacity, capacityFrom: old.capacityFrom } : {}) };
+  }
+  return out;
+}
+
 async function refreshUsage() {
   if (usageScan.busy) return;
   usageScan.busy = true;
@@ -2030,6 +2050,42 @@ const createServer = () => http.createServer((req, res) => {
     });
     return;
   }
+  if (url === '/api/calibration') {
+    // same guard as /api/settings; body { fiveHour: { percent, resetsAt }, weekly: { ... } }, or { off: true }
+    if (req.method !== 'POST' || req.headers['x-dwarfwatch'] !== '1') { res.writeHead(403).end(); return; }
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; if (body.length > 2000) req.destroy(); });
+    req.on('end', async () => {
+      let data;
+      try { data = JSON.parse(body); } catch { res.writeHead(400).end(); return; }
+      const reply = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+      try {
+        if (data && data.off === true) {
+          fs.rmSync(CALIBRATION_FILE, { force: true });
+          usageScan.summary = null;
+          reply(200, { usage: null });
+          return;
+        }
+        const reading = cleanReading(data, Date.now());
+        if (reading.error) { reply(409, reading); return; }
+        writeJson(CALIBRATION_FILE, reading, 2);
+        usageScan.summary = null; // worked out again from the new reading
+        for (let i = 0; i < 300 && usageScan.busy; i++) await new Promise((r) => setTimeout(r, 100)); // a scan under way would skip ours
+        await refreshUsage();
+        reply(200, { usage: usageScan.summary });
+      } catch (err) {
+        console.warn('could not save the usage reading:', err.message);
+        reply(500, { error: 'Could not save the reading.' });
+      }
+    });
+    return;
+  }
+  if (url === '/api/about' && req.method === 'GET') {
+    // the settings panel's About: Dwarfwatch's version (from package.json) and where it keeps its data
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ version: (readJson(path.join(__dirname, 'package.json')) || {}).version || '', dataDir: path.dirname(ROSTER_FILE) }));
+    return;
+  }
   if (url === '/api/settings') {
     // same guard as /api/open; body { schedule: { days, windows } } or { schedule: null } for the default
     if (req.method !== 'POST' || req.headers['x-dwarfwatch'] !== '1') { res.writeHead(403).end(); return; }
@@ -2099,7 +2155,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, checkCli, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

@@ -501,6 +501,70 @@ test('http: the Claude CLI is checked before a session starts, and its problems 
   assert.deepEqual(missing, { found: false, version: '', loggedIn: false });
 });
 
+test('http: a usage reading typed into the settings, saved, used and cleared', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const send = (data, headers = { 'X-Dwarfwatch': '1' }) => request(port, { method: 'POST', url: '/api/calibration', host,
+    headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const file = process.env.DWARFWATCH_CALIBRATION;
+  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  const now = Date.now(), min = 60 * 1000, iso = (t) => new Date(t).toISOString();
+  const reading = (five, week, fiveIn = 120 * min, weekIn = 3 * 24 * 60 * min) => ({
+    fiveHour: { percent: five, resetsAt: iso(now + fiveIn) }, weekly: { percent: week, resetsAt: iso(now + weekIn) } });
+  try {
+    fs.writeFileSync(file, JSON.stringify({ plan: 'Max', measuredAt: iso(now - 9 * 24 * 60 * min), fiveHour: { percent: 1, resetsAt: iso(now) }, weekly: { percent: 1, resetsAt: iso(now) } }));
+    assert.equal((await send(reading(30, 20), {})).status, 403, 'only from our own page');
+    assert.equal((await request(port, { url: '/api/calibration', host, headers: { 'X-Dwarfwatch': '1' } })).status, 403, 'POST only');
+
+    // nonsense is refused with a reason
+    const refused = async (data, re) => { const r = await send(data); assert.equal(r.status, 409); assert.match(JSON.parse(r.body).error, re); };
+    await refused(reading(130, 20), /5-hour limit's percentage/);
+    await refused(reading(30, 20, 7 * 60 * min), /5-hour limit's reset time/);
+    await refused(reading(30, 20, 120 * min, 9 * 24 * 60 * min), /weekly limit's reset time/);
+    await refused(reading(0, 20), /0%.*above 0%/, 'a 0% window with no earlier scale');
+
+    // saved as read now, the plan kept, and the meters worked out from it at once
+    const saved = await send(reading(30, 20));
+    assert.equal(saved.status, 200);
+    const cal = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(cal.plan, 'Max');
+    assert.ok(Math.abs(Date.parse(cal.measuredAt) - now) < 60 * 1000, 'dated now');
+    assert.deepEqual([cal.fiveHour.percent, cal.weekly.percent], [30, 20]);
+    const usage = JSON.parse(saved.body).usage;
+    if (usage) assert.equal(usage.calibratedAt, cal.measuredAt); // (null when there is nothing in the window to scale by)
+
+    // a window that just reset (0%) keeps the scale from the reading before
+    if (cal.fiveHour.capacity) {
+      assert.equal((await send(reading(0, 25))).status, 200);
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).fiveHour.capacity, cal.fiveHour.capacity);
+    }
+
+    // turned off: no file, no meters
+    const off = await send({ off: true });
+    assert.equal(off.status, 200);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(dw.usage(), null);
+  } finally {
+    if (before) fs.writeFileSync(file, before); else fs.rmSync(file, { force: true });
+    server.close();
+  }
+});
+
+test('http: about, for the settings panel', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  try {
+    const about = JSON.parse((await request(port, { url: '/api/about', host: 'localhost:' + port })).body);
+    assert.equal(about.version, require('../package.json').version);
+    assert.equal(about.dataDir, path.dirname(process.env.DWARFWATCH_ROSTER || path.join(tmp, 'data', 'roster.json')));
+  } finally {
+    server.close();
+  }
+});
+
 // --- the chat panel ---------------------------------------------------------------------------------
 
 test('chat: prompts, replies and tool calls, in order and each once', () => {

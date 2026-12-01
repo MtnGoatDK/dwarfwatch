@@ -158,7 +158,6 @@
   .mini-list { display: none; }
   body.overlay.mini .mine-wrap { display: none; }
   body.overlay.mini .ov-names { visibility: hidden; } /* the list shows them; the span keeps the bar's layout */
-  body.overlay.mini .ov-sched { display: none; }       /* its panel lives over the (hidden) mine */
   body.overlay.mini .mini-list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
   .mini-sec { margin: 0; }
   .mini-sec[hidden] { display: none; }
@@ -637,8 +636,30 @@
   .ch-foot[hidden] { display: none; }
   .ch-continue { margin-left: 6px; padding: 2px 10px; }
 
-  .sc-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: grid; gap: 14px; align-content: start; }
-  .sc-body h3 { margin: 0 0 6px; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  /* the settings panel: one scrolling column of sections, day and night among them */
+  .st-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; display: grid; gap: 18px; align-content: start; }
+  .st-sec { display: grid; gap: 8px; margin: 0; }
+  .st-sec .sc-help:empty { display: none; }
+  .st-sec + .st-sec { border-top: 1px solid #2c231d; padding-top: 14px; }
+  .st-sec h3, .sc-form h3 { margin: 0; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  .st-sec > h3 { font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .st-sec > h3 small { font-weight: 400; color: #b3a594; font-size: 12px; }
+  .st-row { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; }
+  .st-row > .st-what { color: #b3a594; min-width: 72px; }
+  .st-check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .st-check input { accent-color: #c8962c; width: 15px; height: 15px; margin: 0; }
+  .st-body input[type="number"], .st-body input[type="time"], .st-body select {
+    padding: 3px 6px; border-radius: 6px; border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc;
+    font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .st-body input[type="number"] { width: 4.2em; }
+  .st-body input:focus-visible, .st-body select:focus-visible { outline: none; border-color: #c8962c; }
+  .st-key { font: 600 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #f3e9dc; background: #241b14;
+    border: 1px solid #4a3a2c; border-radius: 5px; padding: 2px 7px; }
+  .st-ok { color: #3ddc97; } .st-warn { color: #e8c27a; }
+  .st-body code { color: #f3e9dc; overflow-wrap: anywhere; }
+  .sc-form { display: grid; gap: 12px; }
+  .sc-form h3 { margin-bottom: 6px; }
   .sc-days { display: flex; gap: 4px; flex-wrap: wrap; }
   .sc-day { position: relative; }
   .sc-day input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
@@ -686,6 +707,10 @@
   @container (max-width: 380px) { .lg-rows { grid-template-columns: minmax(0, 1fr) auto auto; } .lg-in { display: none; } }
   .sc-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .sc-error { color: #ff9b8a; }
+  /* usage meters whose reading is old: the labels say so (see renderUsage) */
+  .usage[data-stale="true"] .u-label, .ov-usage[data-stale="true"] .u-mini > span:first-child { color: #e8c27a; }
+  .u-stale { margin: 2px 0 0; color: #e8c27a; font-size: 12px; }
+  .u-stale[hidden] { display: none; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; }
@@ -700,7 +725,7 @@
     <button id="new-session" type="button" title="Start Claude in a folder, or continue a recent session">＋ New session</button>
     <button id="popout" type="button" hidden
             title="Open the mine in a small always-on-top window that you can drag to a corner of the screen">Pop out</button>
-    <button id="schedule-btn" type="button" title="When it is day and night in the mine">☀ Day &amp; night</button>
+    <button id="settings-btn" type="button" title="Alerts, usage meters, the jump hotkey, day and night, the chat">⚙ Settings</button>
     <button id="ledger-btn" type="button" title="Tokens and cost per project and session, today and over the last 7 days">⚖ Ledger</button>
     <button id="alerts" type="button" aria-pressed="false" title="Chime and desktop notification when a session becomes ready">Alerts off</button>
   </header>
@@ -788,6 +813,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
   MODEL_CHOICES, modelLabel, modelAlias, suggestionText, renderMarkdown, hunksOf, patchStats, renderPatch,
+  resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -1019,14 +1045,14 @@ function openFull(hash = '') {
 let miniOn = new URLSearchParams(location.search).has('mini') || store.get('dwarfwatch-mini') === '1';
 let miniList = null;     // the list, in whichever document shows the overlay
 const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
-const SCHED_BTN = ['☀', 'Day & night hours', () => openSchedule(), 'ov-sched'];
+const SETTINGS_BTN = ['⚙', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
 const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
 const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finished']];
 
 function setMini(on) {
   miniOn = on;
   store.set('dwarfwatch-mini', on ? '1' : '0');
-  if (on) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); if (!chatDock) closeChat(); }
+  if (on) { closeCrew(); closeLedger(); closeSettings(); if (!chatDock) closeChat(); }
   paintMini();
 }
 function paintMini() {
@@ -1042,9 +1068,9 @@ if (overlayMode) {
   document.body.className = 'overlay';
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
+    ? [NEW_BTN, MINI_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
        ...appWindowed ? [] : [['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]] // a window has its own ✕
-    : [NEW_BTN, MINI_BTN, SCHED_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
+    : [NEW_BTN, MINI_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
   miniList = makeMiniList(document);
@@ -1126,13 +1152,24 @@ const resetText = (iso, weekly) => {
   return 'Resets ' + (weekly ? d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time : 'at ' + time);
 };
 
+const STALE_READING_MS = 3 * 24 * 3600 * 1000; // older than this, the meters ask for a new reading
+let lastUsage = null; // the latest estimate, for the settings panel
 function renderUsage(u) {
+  lastUsage = u || null;
   const box = $('#usage');
   box.hidden = !u;
   if (overlayUsage) overlayUsage.hidden = !u;
+  let hint = $('.u-stale');
+  if (!hint) { hint = make('p', 'u-stale'); box.after(hint); }
+  hint.hidden = true;
   if (!u) return;
-  const note = `Estimated from this PC's Claude transcripts, calibrated against the Claude app at ${new Date(u.calibratedAt).toLocaleString()}. ` +
-    'Usage from other devices or claude.ai in a browser is not included; ask Claude to recalibrate if it drifts.';
+  const age = Date.now() - Date.parse(u.calibratedAt), stale = age > STALE_READING_MS;
+  box.dataset.stale = String(stale);
+  if (overlayUsage) overlayUsage.dataset.stale = String(stale);
+  hint.hidden = !stale;
+  if (stale) set(hint, `Last reading ${fmtAge(age).split(' ')[0]} ago: update it in ⚙ Settings to keep the meters right.`);
+  const note = `Estimated from this PC's Claude transcripts, from a reading of the Claude app ${fmtAge(age).split(' ')[0]} ago (${new Date(u.calibratedAt).toLocaleString()}). ` +
+    'Usage from other devices or claude.ai in a browser is not included, so it drifts: type in a new reading in ⚙ Settings now and then.';
   if (!box.children.length) {
     for (const [key, label] of USAGE_ROWS) {
       const row = document.createElement('div');
@@ -1307,6 +1344,7 @@ if (appHost) {
     if (m.type === 'next') nextWaiting();
     if (m.type === 'hotkey') {
       hostHotkey = m;
+      if (m.tried !== undefined && m.tried !== '' || m.triedState) { paintHotkey(m); return; } // an answer to the settings panel
       if (m.state === 'taken') jumpNote(`${m.key} is taken by another app, so the jump hotkey is off`, 8000);
       if (m.state === 'invalid') jumpNote(`"${m.key}" in overlay.json is not a hotkey Dwarfwatch understands`, 8000);
       if (overlayBar) $('.ov-count', overlayBar).title = m.state === 'on' ? `${m.key} jumps to the session that has waited longest for you` : '';
@@ -1503,7 +1541,7 @@ function setChatDock(on, remember = true) {
   chatDock = on;
   dockedForNow = !remember;
   if (remember) store.set('dwarfwatch-chat-dock', on ? '1' : '0');
-  if (!on && !chatPanel.hidden) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); } // they share the mine
+  if (!on && !chatPanel.hidden) { closeCrew(); closeLedger(); closeSettings(); } // they share the mine
   if (!on && miniOn && overlayBar) closeChat(); // over a mine that the mini view hides: nowhere to show it
   placeChat();
   const scroller = $('.ch-scroll', chatPanel);
@@ -1572,7 +1610,7 @@ function openChat(id, fromCard, meta) {
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
     closeLedger();
-    if (!schedulePanel.hidden) closeSchedule(false);
+    closeSettings();
   }
   if (chat.id !== id) {
     Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
@@ -2083,7 +2121,7 @@ function showNewView(on) {
 
 function openNewSession() {
   if (miniOn && overlayBar && !chatDock) setMini(false); // over the mine, the form needs the mine shown
-  if (!chatDock) { closeCrew(); closeLedger(); if (!schedulePanel.hidden) closeSchedule(false); }
+  if (!chatDock) { closeCrew(); closeLedger(); closeSettings(); }
   clearInterval(chat.timer);
   Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
   chatPanel.hidden = false;
@@ -2424,7 +2462,7 @@ const crewPanel = (() => {
 let crewTimer = 0, crewEditing = null, crewData = [];
 
 async function openCrew() {
-  if (!schedulePanel.hidden) closeSchedule(false);
+  closeSettings();
   closeLedger();
   if (!chatDock) closeChat();
   crewPanel.hidden = false;
@@ -2669,7 +2707,8 @@ function crewEditor(d, rowPic) {
 // --- day & night hours ------------------------------------------------------------
 // Which days are work days and the daylight hours (one or more windows; gaps between them, like a lunch
 // break, are night). Saved by the server and sent with every poll, so the overlay and the page agree.
-// While the panel is open, changes show in the mine straight away; Cancel puts the saved ones back.
+// While the settings are open, changes show in the mine straight away; closing them without saving puts the
+// saved ones back.
 let savedSchedule = null, scheduleKey = '', scheduleEditing = false;
 function applySchedule(sched) {
   savedSchedule = sched || null;
@@ -2679,27 +2718,256 @@ function applySchedule(sched) {
   scheduleKey = key;
   Mine.setSchedule(savedSchedule || Mine.DEFAULT_SCHEDULE);
 }
-$('#schedule-btn').addEventListener('click', () => openSchedule());
+function revertSchedule() { // the saved hours back in the mine, after a preview that was not saved
+  scheduleEditing = false;
+  scheduleKey = '';
+  applySchedule(savedSchedule);
+}
+// "Mon–Fri · 08:00–12:00, 12:30–16:15"
+function scheduleSummary(sch) {
+  const NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], order = [1, 2, 3, 4, 5, 6, 0];
+  const on = order.filter((d) => sch.days.includes(d));
+  const runs = [];
+  for (const d of on) {
+    const last = runs[runs.length - 1];
+    if (last && order.indexOf(d) === order.indexOf(last[1]) + 1) last[1] = d; else runs.push([d, d]);
+  }
+  const days = !on.length ? 'no work days' : on.length === 7 ? 'every day'
+    : runs.map(([a, b]) => (a === b ? NAMES[a] : NAMES[a] + '–' + NAMES[b])).join(', ');
+  return days + ' · ' + (sch.windows.length ? sch.windows.map(([a, b]) => a + '–' + b).join(', ') : 'always night');
+}
 
-const schedulePanel = (() => {
+// --- settings ---------------------------------------------------------------------
+// Alerts, the usage meters' reading, the overlay app's jump hotkey, day and night, the chat, and about,
+// over the mine like the crew. Alerts, the hotkey and the chat apply at once; the reading and the hours
+// have a Save, and hours not saved are put back when the panel closes.
+const settingsPanel = (() => {
   const el = document.createElement('section');
-  el.className = 'tavern';
+  el.className = 'tavern settings';
   el.hidden = true;
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-label', 'Day and night');
-  el.innerHTML = '<div class="tv-head"><h2>☀ Day &amp; night</h2><span class="tv-count"></span>' +
-    '<button type="button" class="tv-close" title="Close without saving (Esc)" aria-label="Close">✕</button></div>' +
-    '<form class="sc-body"></form>';
-  $('.tv-close', el).addEventListener('click', () => closeSchedule(false));
-  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSchedule(false); } });
+  el.setAttribute('aria-label', 'Settings');
+  el.innerHTML = '<div class="tv-head"><h2>⚙ Settings</h2><span class="tv-count"></span>' +
+    '<button type="button" class="tv-close" title="Close (Esc); hours not saved are put back" aria-label="Close">✕</button></div>' +
+    '<div class="st-body"></div>';
+  $('.tv-close', el).addEventListener('click', () => closeSettings());
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !hotkeyCapture) { e.stopPropagation(); closeSettings(); } });
   mineEl.append(el);
   return el;
 })();
+$('#settings-btn').addEventListener('click', () => {
+  openSettings();
+  if (!pip) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 
-function closeSchedule(keep) {
-  schedulePanel.hidden = true;
-  scheduleEditing = false;
-  if (!keep) { scheduleKey = ''; applySchedule(savedSchedule); } // put the saved hours back in the mine
+function closeSettings() {
+  if (settingsPanel.hidden) return;
+  settingsPanel.hidden = true;
+  stopHotkeyCapture();
+  revertSchedule();
+}
+
+function openSettings() {
+  closeCrew();
+  closeLedger();
+  if (!chatDock) closeChat();
+  if (miniOn && overlayBar) setMini(false); // the panel lives over the mine
+  const body = $('.st-body', settingsPanel);
+  body.replaceChildren(alertsSection(), usageSection(), hotkeySection(), daySection(), chatSection(), aboutSection());
+  settingsPanel.hidden = false;
+  $('.tv-close', settingsPanel).focus();
+}
+
+const stSection = (title, extra) => {
+  const sec = make('section', 'st-sec'), h = make('h3', '', title);
+  if (extra) h.append(extra);
+  sec.append(h);
+  return sec;
+};
+const stCheck = (label, checked, onChange) => {
+  const l = make('label', 'st-check'), box = make('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.addEventListener('change', () => onChange(box.checked));
+  l.append(box, make('span', '', label));
+  return l;
+};
+const stButton = (label, onClick, primary) => {
+  const b = make('button', 'tv-btn' + (primary ? ' primary' : ''), label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+};
+// the server's words, with `commands` as code
+const withCode = (el, text) => { text.split(/(`[^`]+`)/).forEach((part) => el.append(/^`.*`$/.test(part) ? make('code', '', part.slice(1, -1)) : part)); return el; };
+
+function alertsSection() {
+  const sec = stSection('Alerts');
+  sec.append(stCheck('Chime when a session finishes or needs you', alertsOn, (on) => setAlerts(on)),
+    make('p', 'sc-help', appHost
+      ? 'For this window. The chime plays here; the taskbar badge and the jump hotkey show who is waiting.'
+      : 'For this browser tab: a chime, and a desktop notification while the tab is in the background (the browser asks once). ' +
+        'Browsers only play sound after you have clicked the page once.'));
+  return sec;
+}
+
+// The reading: what the Claude app shows now for the 5-hour and weekly limits. The fields start from the
+// current estimate, so a small correction is a small edit.
+function usageSection() {
+  const now = Date.now(), u = lastUsage;
+  const status = make('small', '', u ? `last reading ${fmtAge(now - Date.parse(u.calibratedAt)).split(' ')[0]} ago` : 'off: no reading yet');
+  const sec = stSection('Usage meters', status);
+  const num = (v, max, label) => { const i = make('input'); i.type = 'number'; i.min = '0'; i.max = String(max); i.step = '1'; i.value = v === undefined || v === null ? '' : String(v); i.ariaLabel = label; return i; };
+  const fiveIn = u && u.fiveHour.resetsAt ? untilParts(now, u.fiveHour.resetsAt) : { h: '', m: '' };
+  const five = num(u ? u.fiveHour.percent : '', 100, '5-hour limit, percent used');
+  const fiveH = num(fiveIn.h, 5, 'resets in hours'), fiveM = num(fiveIn.m, 59, 'and minutes');
+  const weekAt = u && u.weekly.resetsAt ? weekdayTime(u.weekly.resetsAt) : { day: 1, time: '09:00' };
+  const week = num(u ? u.weekly.percent : '', 100, 'weekly limit, percent used');
+  const day = make('select');
+  day.ariaLabel = 'weekly limit resets on';
+  ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach((name, i) => { const o = make('option', '', name); o.value = String(i); day.append(o); });
+  day.value = String(weekAt.day);
+  const time = make('input');
+  time.type = 'time'; time.value = weekAt.time; time.ariaLabel = 'at';
+  const row1 = make('div', 'st-row'), row2 = make('div', 'st-row');
+  row1.append(make('span', 'st-what', '5-hour limit'), five, '% used · resets in', fiveH, 'h', fiveM, 'min');
+  row2.append(make('span', 'st-what', 'Weekly'), week, '% used · resets', day, 'at', time);
+  const note = make('p', 'sc-help');
+  const send = async (body) => {
+    note.className = 'sc-help';
+    set(note, 'Saving…');
+    try {
+      const res = await fetch('/api/calibration', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify(body) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) { note.className = 'sc-help sc-error'; set(note, out.error || 'Could not save (HTTP ' + res.status + ').'); return; }
+      renderUsage(out.usage);
+      sec.replaceWith(usageSection());
+    } catch { note.className = 'sc-help sc-error'; set(note, 'Could not reach the server.'); }
+  };
+  const save = stButton('Save reading', () => {
+    const t = Date.now();
+    send({ fiveHour: { percent: Number(five.value), resetsAt: resetIn(t, fiveH.value, fiveM.value) },
+      weekly: { percent: Number(week.value), resetsAt: nextWeekday(t, day.value, time.value) } });
+  }, true);
+  const bar = make('div', 'sc-bar');
+  bar.append(save);
+  if (u) bar.append(stButton('Turn off the meters', () => send({ off: true })));
+  sec.append(make('p', 'sc-help', 'Type in what the Claude app shows for your usage limits right now. The meters work out the rest from ' +
+    "this computer's transcripts; usage elsewhere (claude.ai in a browser, other devices) isn't in them, so take a new reading now and then."),
+    row1, row2, bar, note);
+  return sec;
+}
+
+// The overlay app's jump hotkey: shown, changed by pressing the new keys (the app tries it and keeps the old
+// one if another app has it), or turned off. A browser tab has only N.
+let hotkeyCapture = null; // the key listener while waiting for the new keys
+function stopHotkeyCapture() {
+  if (!hotkeyCapture) return;
+  window.removeEventListener('keydown', hotkeyCapture, true);
+  hotkeyCapture = null;
+}
+function hotkeySection() {
+  const sec = stSection('Jump hotkey');
+  sec.dataset.k = 'hotkey';
+  if (!appHost) {
+    sec.append(make('p', 'sc-help', 'In the overlay app, a hotkey (Win+Shift+D unless you change it) brings Dwarfwatch up from any app ' +
+      'and opens the session that has waited longest. Here, N does the same within the page.'));
+    return sec;
+  }
+  const line = make('div', 'st-row'), note = make('p', 'sc-help');
+  const change = stButton('Change', () => {
+    stopHotkeyCapture();
+    set(change, 'Press the new keys… (Esc to cancel)');
+    set(note, 'A modifier (Win, Ctrl, Alt or Shift) with a letter, digit or F-key. If nothing happens when you press one, ' +
+      'another app (or Windows) has it: Windows hands it to that app only. Try another, or Esc.');
+    hotkeyCapture = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') { stopHotkeyCapture(); set(note, ''); paintHotkey(); return; }
+      if (['Control', 'Alt', 'Shift', 'Meta', 'OS'].includes(e.key)) return; // still holding the modifiers
+      const key = hotkeyOf(e);
+      if (!key) { set(note, 'That needs a modifier (Win, Ctrl, Alt or Shift) with a letter, digit or F-key. Try again, or Esc.'); return; }
+      stopHotkeyCapture();
+      set(change, 'Trying ' + key + '…');
+      appHost.postMessage({ type: 'set-hotkey', key });
+    };
+    window.addEventListener('keydown', hotkeyCapture, true);
+  });
+  const off = stButton('Turn off', () => { stopHotkeyCapture(); appHost.postMessage({ type: 'set-hotkey', key: '' }); });
+  sec.append(line, make('p', 'sc-help', 'From any app, it brings Dwarfwatch to the front and opens the session that has waited longest; ' +
+    'pressed again within 10 seconds, the next one.'), (() => { const b = make('div', 'sc-bar'); b.append(change, off); return b; })(), note);
+  sec.paint = (m) => {
+    const h = hostHotkey;
+    line.replaceChildren();
+    if (!h) line.append(make('span', 'sc-help', 'Not known yet.'));
+    else if (h.state === 'off') line.append(make('span', '', 'Off'));
+    else {
+      line.append(make('span', 'st-key', h.key));
+      line.append(h.state === 'on' ? make('span', 'st-ok', 'works from any app') : make('span', 'st-warn', h.state === 'taken' ? 'taken by another app, so off' : 'not a hotkey Dwarfwatch understands'));
+    }
+    set(change, h && h.state !== 'off' ? 'Change' : 'Set a hotkey');
+    off.hidden = !h || h.state === 'off';
+    if (!m) return;
+    note.className = 'sc-help' + (m.triedState === 'taken' || m.triedState === 'invalid' ? ' sc-error' : '');
+    set(note, m.triedState === 'taken' ? `${m.tried} is taken by another app; ${h.state === 'on' ? h.key + ' still works.' : 'the hotkey stays off.'}`
+      : m.triedState === 'invalid' ? `${m.tried} can't be used as a hotkey.`
+      : m.triedState === 'off' ? 'Turned off. Saved for the next start too.'
+      : `Saved: ${m.tried} works from any app now, and after a restart.`);
+  };
+  sec.paint();
+  return sec;
+}
+function paintHotkey(m) {
+  const sec = $('.st-sec[data-k="hotkey"]', settingsPanel);
+  if (sec && sec.paint) sec.paint(m);
+}
+
+function daySection() {
+  const summary = make('small', '', scheduleSummary(savedSchedule || Mine.DEFAULT_SCHEDULE));
+  const sec = stSection('Day and night', summary);
+  const form = make('form', 'sc-form');
+  scheduleEditor(form, (sch) => set(summary, scheduleSummary(sch)));
+  sec.append(form);
+  return sec;
+}
+
+function chatSection() {
+  const sec = stSection('Chat');
+  const size = make('select');
+  size.ariaLabel = 'Text size';
+  CHAT_SIZES.forEach(([name], i) => { const o = make('option', '', name); o.value = String(i); size.append(o); });
+  size.value = String(chatSize);
+  size.addEventListener('change', () => setChatSize(Number(size.value)));
+  const row = make('div', 'st-row');
+  row.append(make('span', 'st-what', 'Text size'), size);
+  // undocked, an open chat would go over the mine, where these settings are: it closes instead
+  sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }), row);
+  return sec;
+}
+
+function aboutSection() {
+  const sec = stSection('About');
+  const version = make('p', 'sc-help', 'Dwarfwatch'), data = make('p', 'sc-help'), cli = make('p', 'sc-help', 'Claude CLI: checking…');
+  const again = stButton('Check again', () => checkCli(true));
+  const checkCli = async (fresh) => {
+    again.disabled = true;
+    try {
+      const c = await (await fetch('/api/cli' + (fresh ? '?fresh=1' : ''), { cache: 'no-store' })).json();
+      cli.replaceChildren();
+      if (c.problem) withCode(cli, 'Claude CLI: ' + c.problem);
+      else cli.append(`Claude CLI: Claude Code ${c.version}${c.loggedIn ? ', logged in' : ''}`);
+    } catch { set(cli, 'Claude CLI: could not ask the server.'); }
+    again.disabled = false;
+  };
+  fetch('/api/about', { cache: 'no-store' }).then((r) => r.json()).then((a) => {
+    set(version, 'Dwarfwatch' + (a.version ? ' ' + a.version : ''));
+    data.replaceChildren('Its data (the crew, the ore, these settings): ', make('code', '', a.dataDir));
+  }, () => {});
+  checkCli(false);
+  const row = make('div', 'st-row');
+  row.append(cli, again);
+  sec.append(version, row, data);
+  return sec;
 }
 
 // --- the ledger -------------------------------------------------------------------
@@ -2734,7 +3002,7 @@ $('#ledger-btn').addEventListener('click', () => {
 
 async function openLedger() {
   closeCrew();
-  if (!schedulePanel.hidden) closeSchedule(false);
+  closeSettings();
   if (!chatDock) closeChat();
   ledgerPanel.hidden = false;
   await loadLedger();
@@ -2847,14 +3115,11 @@ async function loadLedger() {
   body.scrollTop = keep;
 }
 
-function openSchedule() {
-  closeCrew();
-  closeLedger();
-  if (!chatDock) closeChat();
+// The day-and-night editor, built into form (a section of the settings). onChange(draft) after each change.
+function scheduleEditor(body, onChange) {
   const cur = savedSchedule || Mine.DEFAULT_SCHEDULE;
   const draft = { days: [...cur.days], windows: cur.windows.map((w) => [...w]) };
   scheduleEditing = true;
-  const body = $('.sc-body', schedulePanel);
   body.replaceChildren();
   const DAY_NAMES = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
   const mins = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
@@ -2877,7 +3142,8 @@ function openSchedule() {
     error.textContent = problem;
     save.disabled = !!problem;
     if (!problem) Mine.setSchedule(draft);
-    set($('.tv-count', schedulePanel), draft.windows.length ? '' : 'always night');
+    note.textContent = '';
+    onChange(draft);
   };
 
   const daysSec = document.createElement('div');
@@ -2971,11 +3237,13 @@ function openSchedule() {
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'tv-btn';
-  cancel.textContent = 'Cancel';
-  cancel.addEventListener('click', () => closeSchedule(false));
+  cancel.textContent = 'Undo changes';
+  cancel.title = 'Back to the saved hours';
+  cancel.addEventListener('click', () => { revertSchedule(); scheduleEditor(body, onChange); onChange(savedSchedule || Mine.DEFAULT_SCHEDULE); });
   const note = document.createElement('span');
   note.className = 'sc-help';
   actions.append(save, cancel, note);
+  save.textContent = 'Save hours';
   body.onsubmit = async (e) => {
     e.preventDefault();
     if (check()) return;
@@ -2991,16 +3259,16 @@ function openSchedule() {
       note.textContent = 'Could not save (' + err.message + ').';
       return;
     }
+    scheduleEditing = false; // saved: what the mine shows is what is kept
     scheduleKey = '';
-    closeSchedule(true);
     applySchedule(savedSchedule);
+    scheduleEditing = true;
+    note.textContent = 'Saved.';
     restartPolling();
   };
 
   body.append(daysSec, hoursSec, help, error, actions);
-  schedulePanel.hidden = false;
   preview();
-  $('.sc-day input', daysSec).focus();
 }
 
 // Links from an overlay: #s=<session id> shows that card once it exists, #done the Finished lane.
@@ -3036,16 +3304,18 @@ function unlockSound() {
 document.addEventListener('pointerdown', (e) => { if (e.target !== alertsBtn) unlockSound(); });
 document.addEventListener('keydown', (e) => { if (e.target !== alertsBtn) unlockSound(); });
 
-alertsBtn.addEventListener('click', () => {
-  alertsOn = !alertsOn;
+alertsBtn.addEventListener('click', () => setAlerts(!alertsOn));
+function setAlerts(on) {
+  alertsOn = on;
   store.set('dwarfwatch-alerts', alertsOn ? '1' : '0');
   if (alertsOn) {
     unlockSound();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    // a browser tab notifies while in the background; the overlay app has its badge and the hotkey instead
+    if (!appHost && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     if (audio) audio.resume().then(() => { chime(); paintAlerts(); }, () => {});
   }
   paintAlerts();
-});
+}
 paintAlerts();
 
 function chime() {

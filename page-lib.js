@@ -39,6 +39,54 @@
   // how full a usage meter is
   const levelOf = (p) => (p >= 90 ? 'max' : p >= 70 ? 'high' : 'ok');
 
+  // --- usage readings ---------------------------------------------------------------
+  // The settings panel takes a reading off the Claude app as "resets in 2 h 15 min" (the 5-hour limit)
+  // and "resets Friday at 14:00" (the weekly one), and fills its fields from the current estimate the
+  // other way round. Times are local; weekdays are 0 (Sunday) to 6, as Date has them.
+
+  // now + h hours + m minutes, as an ISO time
+  const resetIn = (now, h, m) => new Date(now + ((Number(h) || 0) * 60 + (Number(m) || 0)) * 60000).toISOString();
+
+  // the next time it is that weekday and time ("14:00"), after now: later today, or up to a week on
+  function nextWeekday(now, day, hhmm) {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    const d = new Date(now);
+    d.setHours(h || 0, m || 0, 0, 0);
+    d.setDate(d.getDate() + ((Number(day) - d.getDay() + 7) % 7));
+    if (d.getTime() <= now) d.setDate(d.getDate() + 7);
+    return d.toISOString();
+  }
+
+  // how long until a time, in whole hours and minutes (rounded to the minute; 0 0 when it has passed)
+  function untilParts(now, iso) {
+    const mins = Math.max(0, Math.round((Date.parse(iso) - now) / 60000));
+    return { h: Math.floor(mins / 60), m: mins % 60 };
+  }
+
+  // a time's weekday and "HH:MM", local
+  function weekdayTime(iso) {
+    const d = new Date(iso);
+    return { day: d.getDay(), time: String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') };
+  }
+
+  // --- the hotkey -------------------------------------------------------------------
+  // A key press as the overlay app names hotkeys ("Ctrl+Alt+K", "Win+Shift+F9"), or '' for one it can't
+  // use: it needs a modifier, and a letter, digit, function key or one of a few named keys.
+  function hotkeyOf(e) {
+    const mods = [e.metaKey && 'Win', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+    // the virtual key first (what Windows registers a hotkey by, whatever the keyboard layout), else the code
+    const kc = Number(e.keyCode) || 0, code = String(e.code || '');
+    const named = { Space: 'Space', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Pause: 'Pause' };
+    const byVk = { 32: 'Space', 36: 'Home', 35: 'End', 33: 'PageUp', 34: 'PageDown', 45: 'Insert', 19: 'Pause' };
+    const key = (kc >= 65 && kc <= 90) || (kc >= 48 && kc <= 57) ? String.fromCharCode(kc)
+      : kc >= 112 && kc <= 135 ? 'F' + (kc - 111)
+      : byVk[kc] ? byVk[kc]
+      : /^Key[A-Z]$/.test(code) ? code.slice(3) : /^Digit\d$/.test(code) ? code.slice(5)
+      : /^F([1-9]|1\d|2[0-4])$/.test(code) ? code
+      : named[code] || '';
+    return mods.length && key ? [...mods, key].join('+') : '';
+  }
+
   // --- sessions --------------------------------------------------------------------
 
   // What a busy session is doing, as [step, detail].
@@ -533,6 +581,7 @@
 
   return {
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
+    resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
     MODEL_CHOICES, modelLabel, modelAlias, suggestionText,
     CHAT_GAP_MS, chatUnits, renderMarkdown,
