@@ -2,10 +2,21 @@
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
 // Each message asks to use the Write tool (one starting with "ask" asks two questions with
-// AskUserQuestion instead, one starting with "edit" asks to Edit a.txt); an answer ends the turn; an interrupt stops it; /effort is
+// AskUserQuestion instead, one starting with "edit" asks to Edit a.txt, one starting with "logout" fails
+// like a logged-out CLI); an answer ends the turn; an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed. Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
+
+// `claude --version` and `claude auth status`, as Dwarfwatch checks the CLI before starting a session;
+// FAKE_CLAUDE_LOGGED_OUT=1 plays a CLI that isn't logged in.
+if (process.argv[2] === '--version') { process.stdout.write('2.1.0 (Claude Code)\n'); return; }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  const out = !process.env.FAKE_CLAUDE_LOGGED_OUT;
+  process.stdout.write(JSON.stringify({ loggedIn: out, authMethod: out ? 'claude.ai' : 'none', email: out ? 'someone@example.com' : undefined }, null, 2) + '\n');
+  process.exitCode = out ? 0 : 1;
+  return;
+}
 
 // A one-off `claude -p` call with plain text in and out (how Dwarfwatch asks for a session's title):
 // replies "Title for <the message's first words>". Not logged, so the log stays the session's own.
@@ -55,6 +66,11 @@ process.stdin.on('data', (chunk) => {
           ] },
           tool_use_id: 'toolu_' + next, requires_user_interaction: true,
         } });
+        continue;
+      }
+      if (/^logout\b/.test(m.message.content)) { // the turn a logged-out CLI ends with
+        out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
+        out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' });
         continue;
       }
       if (/^edit\b/.test(m.message.content)) { // an Edit of a.txt: "two" becomes "TWO, and more"

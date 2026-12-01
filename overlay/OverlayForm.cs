@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -141,8 +142,8 @@ sealed class OverlayForm : Form
             if (e.IsSuccess || !core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
             // The server is not answering (yet): say so, and try again in a few seconds; less often when
             // the server we started found the port taken by some other program.
-            core.NavigateToString(PortBusy ? PortBusyPage : WaitingPage);
-            _retry.Interval = PortBusy ? 15000 : 3000;
+            core.NavigateToString(_problem ?? (PortBusy ? PortBusyPage : WaitingPage));
+            _retry.Interval = _problem is not null || PortBusy ? 15000 : 3000;
             _retry.Start();
         };
     }
@@ -223,6 +224,9 @@ sealed class OverlayForm : Form
                 case "close":
                     Close();
                     break;
+                case "get-node": // the "Node.js is missing" page: its download page, in your browser
+                    Process.Start(new ProcessStartInfo("https://nodejs.org/") { UseShellExecute = true });
+                    break;
                 case "mode": // the ❐ button: reopen as a normal window, or back as the overlay
                     Switching = true; // closing saves the other mode as the one to start in
                     Close();
@@ -251,10 +255,55 @@ sealed class OverlayForm : Form
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
-    static string MessagePage(string text) =>
+    // A page of its own in the window, for when the mine can't be shown: what is wrong, and buttons (web
+    // messages, as the page's own bar sends them). The page can be dragged by any spot but its buttons.
+    // Close is always there, as the overlay has no title bar.
+    static string MessagePage(string text, params (string Type, string Label)[] buttons) =>
         "<html><body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#120e0b;" +
-        "color:#b3a594;font:13px system-ui;text-align:center;padding:0 16px;box-sizing:border-box;app-region:drag\">" +
-        text + "</body></html>";
+        "color:#b3a594;font:13px/1.5 system-ui;text-align:center;padding:0 16px;box-sizing:border-box;app-region:drag\">" +
+        "<div>" + text + "<p style=\"margin-top:16px\">" +
+        string.Concat(buttons.Append((Type: "close", Label: "Close")).Select(b =>
+            "<button style=\"app-region:no-drag;font:inherit;margin:0 4px;padding:5px 14px;border-radius:999px;cursor:pointer;" +
+            "border:1px solid #4a3a2c;background:#2a2018;color:#f3e9dc\" onclick=\"chrome.webview.postMessage({type:'" + b.Type + "'})\">" +
+            b.Label + "</button>")) +
+        "</p></div><style>code{color:#f3e9dc}</style></body></html>";
+
+    // Why the server can't be started, as a page; null when nothing stands in the way.
+    string? _problem;
+
+    static readonly string NoNodePage = MessagePage(
+        "Dwarfwatch needs <b>Node.js 18 or later</b> to run its server, and it isn't installed.<br><br>" +
+        "Install it, then start Dwarfwatch again (a program only sees what is installed after it starts).",
+        ("get-node", "Get Node.js"));
+
+    static string OldNodePage(string version) => MessagePage(
+        $"Dwarfwatch needs <b>Node.js 18 or later</b>; this computer has {version}.<br><br>" +
+        "Install a newer one, then start Dwarfwatch again.", ("get-node", "Get Node.js"));
+
+    static readonly string NoServerPage = MessagePage(
+        "<code>server.js</code> wasn't found next to Dwarfwatch.exe.<br><br>" +
+        "Unzip the whole release into one folder, or start the server yourself with <code>node server.js</code>.");
+
+    /// <summary>Node's version, from <c>node --version</c>: (false, 0, "") when there is no node to run.</summary>
+    static (bool Found, int Major, string Version) NodeVersion()
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("node", "--version")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            });
+            if (p is null) return (false, 0, "");
+            var text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(5000);
+            var m = Regex.Match(text, @"v(\d+)\.\d+\.\d+");
+            return m.Success ? (true, int.Parse(m.Groups[1].Value), m.Value) : (true, 0, text.Trim());
+        }
+        catch (Win32Exception)
+        {
+            return (false, 0, "");
+        }
+    }
 
     static readonly string WaitingPage = MessagePage($"Waiting for the Dwarfwatch server on localhost:{Port}…");
 
@@ -286,10 +335,14 @@ sealed class OverlayForm : Form
     /// <summary>Starts server.js (found next to or above this program) when nothing answers on the port.</summary>
     async Task EnsureServerAsync()
     {
+        _problem = null;
         if (await ServerUpAsync()) return;
         if (_server is { HasExited: false }) return; // ours is still starting up
         var script = FindServerScript();
-        if (script is null) return; // the waiting page explains; start the server by hand
+        if (script is null) { _problem = NoServerPage; return; } // one started by hand is still picked up
+        var node = await Task.Run(NodeVersion);
+        if (!node.Found) { _problem = NoNodePage; return; }
+        if (node.Major < 18) { _problem = OldNodePage(node.Version); return; }
         _server = Process.Start(new ProcessStartInfo("node", $"\"{script}\"")
         {
             UseShellExecute = false,

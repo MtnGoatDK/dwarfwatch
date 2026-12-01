@@ -591,7 +591,7 @@
   .ch-opt option { background: #1b1511; color: #f3e9dc; }
   .ch-fieldrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .ch-field select { color-scheme: dark; }
-  .ch-send:disabled, .ch-askrow .tv-btn:disabled { opacity: .6; cursor: default; }
+  .ch-send:disabled, .ch-askrow .tv-btn:disabled, .ch-newform .tv-btn:disabled { opacity: .6; cursor: default; }
   .ch-end { padding: 3px 8px; }
   /* New session */
   .ch-new { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px; font-size: 13px; }
@@ -607,6 +607,13 @@
   .ch-newform .tv-btn.primary { justify-self: start; padding: 6px 18px; }
   .ch-hint { margin: 0; color: #8a7d6e; font-size: 12px; }
   .ch-newerror { margin: 0; color: #ff9b8a; }
+  /* the New session form, when the Claude CLI is missing or not logged in */
+  .ch-clinote { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 8px 10px; border-radius: 8px;
+    background: #3a2418; border: 1px solid #8a4a2a; color: #ffd9c4; }
+  .ch-clinote[hidden] { display: none; }
+  .ch-clinote span { flex: 1; }
+  .ch-clinote code { color: #fff; }
+  .ch-clinote .tv-btn { flex: none; }
   .ch-newerror:empty { display: none; }
   .ch-recent { margin-top: 22px; max-width: 40em; display: grid; gap: 2px; }
   .ch-recent .ch-hint { margin-bottom: 6px; }
@@ -1160,7 +1167,7 @@ function renderOverlay(groups) {
   const tone = n.ready ? 'ready' : n.busy ? 'busy' : 'done';
   overlayBar.dataset.tone = tone;
   const count = $('.ov-count', overlayBar), names = $('.ov-names', overlayBar);
-  set(count, n.ready ? `${n.ready} need${n.ready === 1 ? 's' : ''} you` : n.busy ? `${n.busy} working` : 'All finished');
+  set(count, n.ready ? `${n.ready} need${n.ready === 1 ? 's' : ''} you` : n.busy ? `${n.busy} working` : n.done ? 'All finished' : 'No sessions');
   set(names, (tone === 'done' ? [] : groups[tone]).map((g) => g.s.name).join(' · '));
   renderMini(groups);
 }
@@ -1172,7 +1179,7 @@ function makeMiniList(doc) {
   el.rows = new Map(); // session id -> row button
   const empty = doc.createElement('p');
   empty.className = 'mini-empty';
-  empty.textContent = 'No Claude sessions are running.';
+  empty.textContent = 'No Claude sessions are running. Start Claude Code, or press ＋ to start one here.';
   el.append(empty);
   for (const [key, label] of MINI_SECS) {
     const sec = doc.createElement('section');
@@ -2128,7 +2135,29 @@ function openNewSession() {
   newAtt = attachments(tray, (msg) => set(error, msg));
   takePastes(text, newAtt);
   add.addEventListener('click', () => pickImages(newAtt));
-  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, row, modeHelp, field('First message', text), attach,
+  // the Claude CLI, checked first: missing or logged out, it says how to fix it and Start waits
+  const cliNote = make('p', 'ch-clinote');
+  cliNote.hidden = true;
+  const checkCli = async (fresh) => {
+    let cli = null;
+    try { cli = await (await fetch('/api/cli' + (fresh ? '?fresh=1' : ''), { cache: 'no-store' })).json(); } catch { /* the start says why */ }
+    if (!form.isConnected) return;
+    const problem = cli ? cli.problem : '';
+    cliNote.replaceChildren();
+    cliNote.hidden = !problem;
+    start.disabled = !!problem;
+    if (!problem) return;
+    if (error.textContent === problem) set(error, '');
+    const words = make('span');
+    // the server's words, with `commands` shown as code
+    problem.split(/(`[^`]+`)/).forEach((part) => words.append(/^`.*`$/.test(part) ? make('code', '', part.slice(1, -1)) : part));
+    const again = make('button', 'tv-btn', 'Check again');
+    again.type = 'button';
+    again.addEventListener('click', async () => { again.disabled = true; again.textContent = 'Checking…'; await checkCli(true); });
+    cliNote.append(words, again);
+  };
+  checkCli(false);
+  form.append(make('h3', '', 'Start a new session'), cliNote, field('Folder', folder), list, row, modeHelp, field('First message', text), attach,
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
     error, start);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -2141,7 +2170,7 @@ function openNewSession() {
     const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value, effort: effort.value, mode: mode.value, text: text.value,
       ...(images.length ? { images } : {}) });
     start.disabled = false;
-    if (out.error) { set(error, out.error); return; }
+    if (out.error) { set(error, out.error); checkCli(false); return; } // a CLI problem moves up to the note
     att.clear();
     store.set('dwarfwatch-new-folder', folder.value.trim());
     store.set('dwarfwatch-new-model', model.value);

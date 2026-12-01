@@ -453,6 +453,54 @@ test('diffs: a finished Edit or Write keeps its patch, and the chat line says ho
   assert.ok(!sent.includes('originalFile') && !sent.includes('+d'), 'the chat itself carries only the counts');
 });
 
+test('http: the Claude CLI is checked before a session starts, and its problems are said plainly', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const cli = async (fresh) => JSON.parse((await request(port, { url: '/api/cli' + (fresh ? '?fresh=1' : ''), host })).body);
+  const cwd = path.join(tmp, 'cli-check');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    // found and logged in: its version, and nothing about the account
+    const ok = await cli(true);
+    assert.deepEqual(ok, { found: true, version: '2.1.0', loggedIn: true, problem: '' });
+
+    // logged out: said before anything starts, and the start is refused with the same words
+    process.env.FAKE_CLAUDE_LOGGED_OUT = '1';
+    const out = await cli(true);
+    assert.equal(out.loggedIn, false);
+    assert.match(out.problem, /claude auth login/);
+    const refused = await post('start', { cwd, text: 'hi' });
+    assert.equal(refused.status, 409);
+    assert.equal(JSON.parse(refused.body).error, out.problem);
+    delete process.env.FAKE_CLAUDE_LOGGED_OUT;
+    assert.equal((await cli(true)).problem, '');
+
+    // logged out halfway: the turn's "Please run /login" (not possible here) becomes how to log in
+    const { id } = JSON.parse((await post('start', { cwd, text: 'logout now' })).body);
+    let c;
+    for (let i = 0; i < 100; i++) {
+      c = JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+      if (c.error) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.match(c.error, /isn't logged in.*claude auth login/);
+  } finally {
+    delete process.env.FAKE_CLAUDE_LOGGED_OUT;
+    dw.endAllDrivers();
+    server.close();
+  }
+
+  // no CLI at all (the command is read when the server loads, so this runs in a process of its own)
+  const missing = JSON.parse(require('child_process').execFileSync(process.execPath,
+    ['-e', "require('./server.js').checkCli().then((r) => process.stdout.write(JSON.stringify(r)))"],
+    { cwd: path.join(__dirname, '..'), env: { ...process.env, DWARFWATCH_CLAUDE: 'dwarfwatch-no-such-cli' }, encoding: 'utf8' }));
+  assert.deepEqual(missing, { found: false, version: '', loggedIn: false });
+});
+
 // --- the chat panel ---------------------------------------------------------------------------------
 
 test('chat: prompts, replies and tool calls, in order and each once', () => {
@@ -645,6 +693,7 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
   const logged = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const cwd = path.join(tmp, 'drive');
   fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(FAKE_LOG, ''); // this test reads the log from the start
   try {
     // guards: only Dwarfwatch's own page may start sessions
     assert.equal((await request(port, { method: 'POST', url: '/api/session/start', host, body: '{}' })).status, 403, 'no custom header');

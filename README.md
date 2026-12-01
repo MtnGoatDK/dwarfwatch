@@ -34,7 +34,8 @@ for you (their dwarf climbs up to the surface with a green "!").
 Use Claude Code on the same computer (the desktop app or the CLI) and your sessions appear as dwarves.
 The exe includes .NET, so nothing else needs installing. It isn't code-signed, so Windows SmartScreen
 may ask you to confirm the first time (More info → Run anyway). Set your working hours with the ☀
-button.
+button. If something is missing, Dwarfwatch says what; see
+[If something is missing](docs/using.md#if-something-is-missing).
 
 ## Running it from source
 

@@ -39,6 +39,10 @@ Agent SDK uses, but it is not documented on its own, so a CLI update could chang
 the server reads the file as it is now to show the change as a diff (the line diff is the one from
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown)).
 
+Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and
+`claude auth status`, both local, kept for a minute. Only whether it was found, its version and whether
+it is logged in are kept; the account that `auth status` also prints is never stored or sent on.
+
 Starting and steering sessions runs code on your machine, so those requests are only accepted from
 Dwarfwatch's own page: a custom header, our own origin and Host, and POST only.
 

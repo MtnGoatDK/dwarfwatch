@@ -2075,6 +2075,9 @@
       c.textAlign = 'center';
       c.fillStyle = '#f6ead8';
       c.fillText('No Claude sessions are running', G.tilesX * TILE * S / 2, (GRASS + 1.6) * TILE * S);
+      c.font = '12px system-ui, sans-serif';
+      c.fillStyle = '#b3a594';
+      c.fillText('Start Claude Code, or press ＋ to start a session here', G.tilesX * TILE * S / 2, (GRASS + 3.2) * TILE * S);
       c.textAlign = 'start';
     }
   }

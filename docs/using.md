@@ -11,6 +11,7 @@ Everything Dwarfwatch shows and lets you do, in detail. For what it is and how t
 - [The ledger](#the-ledger)
 - [Plan usage (an estimate)](#plan-usage-an-estimate)
 - [Settings](#settings)
+- [If something is missing](#if-something-is-missing)
 
 ## The mine
 
@@ -172,3 +173,21 @@ The file used to go next to `server.js`; one found there is copied to the data f
 
 The overlay's own settings (its position, its mode and the hotkey) are in
 `%LOCALAPPDATA%\Dwarfwatch\overlay.json`. The old `AGENT_WATCH_*` names of these variables still work.
+
+## If something is missing
+
+Dwarfwatch says what is wrong where you would run into it:
+
+- **No Node.js, or one older than 18:** the overlay app says so in its window, with a **Get Node.js**
+  button (nodejs.org). Install it, then start Dwarfwatch again: a program only sees what was installed
+  before it started.
+- **`server.js` not next to `Dwarfwatch.exe`:** unzip the whole release into one folder, or start the
+  server yourself with `node server.js`.
+- **No Claude CLI:** typing into sessions needs Claude Code's `claude` command. **New session** says so
+  and waits; install Claude Code, check that `claude` runs in a terminal, then **Check again**. Watching
+  sessions in the mine works without it.
+- **The CLI isn't logged in:** run `claude auth login` in a terminal (the same account as the Claude app),
+  then **Check again**. The check runs `claude --version` and `claude auth status` on your computer and
+  keeps only whether the CLI is there, its version and whether it is logged in.
+- **The port is taken:** another program uses port 4777, and the overlay says so; set `DWARFWATCH_PORT`
+  to a free port.

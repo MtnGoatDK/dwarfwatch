@@ -599,6 +599,58 @@ function driverEnv() {
   return env;
 }
 
+// --- is the Claude CLI there, and logged in? --------------------------------------------
+// Asked before a session is started here, so a missing or logged-out CLI is said plainly, not as a
+// shell's "not recognized" or the CLI's "Please run /login" (which can't be done from here). Runs
+// `<cli> --version` and `<cli> auth status` (both local, no API call) and keeps the answer for a minute.
+// Only whether it was found, its version and whether it is logged in are kept: auth status also prints
+// the account, which is never stored or sent on. loggedIn is null when the CLI can't say.
+const CLI_CHECK_MS = 60 * 1000, CLI_CALL_MS = 20 * 1000;
+const CLI_MISSING = "Starting sessions here needs Claude Code's `claude` command. Install Claude Code, then check that `claude` runs in a terminal.";
+const CLI_LOGGED_OUT = "The Claude CLI isn't logged in. Run `claude auth login` in a terminal (the same account as the Claude app), then try again.";
+const SHELL_NOT_FOUND = /is not recognized as an internal or external command|command not found|No such file or directory/i;
+const NOT_LOGGED_IN = /not logged in|please run \/login/i;
+let cliCheck = null; // { at, promise }
+
+function runCli(args) {
+  return new Promise((resolve) => {
+    let out = '', done = false;
+    const finish = (code) => { if (!done) { done = true; clearTimeout(timer); resolve({ code, out }); } };
+    let proc;
+    try {
+      proc = spawn(CLAUDE_CMD + ' ' + args, { env: driverEnv(), shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32' }); // its own group, so killTree ends the shell and the CLI
+    } catch { finish(-1); return; }
+    const timer = setTimeout(() => { killTree(proc.pid); finish(-1); }, CLI_CALL_MS);
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (c) => { if (out.length < 64 * 1024) out += c; });
+    proc.stderr.resume();
+    proc.on('error', () => finish(-1));
+    proc.on('close', (code) => finish(code));
+  });
+}
+
+function checkCli(fresh) {
+  if (!fresh && cliCheck && Date.now() - cliCheck.at < CLI_CHECK_MS) return cliCheck.promise;
+  const promise = (async () => {
+    const v = await runCli('--version');
+    const version = v.code === 0 ? (/\d+\.\d+\.\d+/.exec(v.out) || [''])[0] : '';
+    if (!version) return { found: false, version: '', loggedIn: false };
+    const a = await runCli('auth status');
+    let loggedIn = null;
+    try { const j = JSON.parse(a.out); if (typeof j.loggedIn === 'boolean') loggedIn = j.loggedIn; } catch { /* a CLI without it */ }
+    return { found: true, version, loggedIn };
+  })();
+  cliCheck = { at: Date.now(), promise };
+  return promise;
+}
+
+// What stops a session from starting here, in words for the page; '' when nothing does.
+async function cliProblem() {
+  const cli = await checkCli();
+  return !cli.found ? CLI_MISSING : cli.loggedIn === false ? CLI_LOGGED_OUT : '';
+}
+
 // What the chat panel needs to know: can you type into it, is it working, what is it asking.
 function controlOf(sessionId) {
   const d = drivers.get(sessionId);
@@ -686,6 +738,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
     d.busy = false;
     d.pending.clear();
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
+    if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
     // It stopped by itself (a crash, a logout): not resumed next time. Not at once, though: when Dwarfwatch
     // itself is being killed, the CLIs can die a moment before the server does, and those should come back.
@@ -739,6 +792,7 @@ function driverLine(d, line) {
     keepDriven(d);
     // a failed turn (not logged in, an API error) says why in its result; a stopped one needs no message
     d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
+    if (NOT_LOGGED_IN.test(d.error)) { d.error = CLI_LOGGED_OUT; cliCheck = null; }
   }
 }
 
@@ -1857,7 +1911,7 @@ const createServer = () => http.createServer((req, res) => {
     // (checked above, against DNS rebinding).
     const action = url.slice('/api/session/'.length);
     const actions = {
-      start: (b) => driveStart(b),
+      start: async (b) => { const problem = await cliProblem(); return problem ? { error: problem } : driveStart(b); },
       send: (b) => ({ error: driveSend(b) }),
       answer: (b) => ({ error: driveAnswer(b) }),
       stop: (b) => ({ error: driveStop(b) }),
@@ -1877,10 +1931,20 @@ const createServer = () => http.createServer((req, res) => {
       let data;
       try { data = JSON.parse(body); } catch { res.writeHead(400).end(); return; }
       if (!data || typeof data !== 'object' || (action !== 'start' && typeof data.id !== 'string')) { res.writeHead(400).end(); return; }
-      const out = actions[action](data);
-      res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(out.error ? { error: out.error } : out));
+      Promise.resolve(actions[action](data)).then((out) => {
+        res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(out.error ? { error: out.error } : out));
+      }, (err) => { console.error(action + ' failed:', err); res.writeHead(500).end(); });
     });
+    return;
+  }
+  if (url === '/api/cli' && req.method === 'GET') {
+    // ?fresh=1 asks again now (the page's "Check again"); { found, version, loggedIn, problem }
+    const fresh = new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1';
+    checkCli(fresh).then((cli) => {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ...cli, problem: !cli.found ? CLI_MISSING : cli.loggedIn === false ? CLI_LOGGED_OUT : '' }));
+    }, () => res.writeHead(500).end());
     return;
   }
   if (url === '/api/ledger' && req.method === 'GET') {
@@ -2035,7 +2099,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, checkCli, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
