@@ -499,6 +499,32 @@
   }
   .ch-compose textarea:focus { outline: none; border-color: #c8962c; }
   .ch-send { padding: 6px 14px; }
+  /* images waiting to go with the message: pasted, dropped, or picked with + */
+  .ch-compose { flex-wrap: wrap; }
+  .ch-tray { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  .ch-tray:empty { display: none; }
+  .ch-thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid #4a3a2c; background: #120e0b; }
+  .ch-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .ch-thumb[data-busy]::after { content: ""; position: absolute; inset: 0; background: rgba(18, 14, 11, .6); }
+  .ch-thumb button {
+    position: absolute; top: 2px; right: 2px; z-index: 1; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(0, 0, 0, .75); color: #fff3dc; font: 11px/18px system-ui, sans-serif; cursor: pointer;
+  }
+  .ch-thumb button:hover, .ch-thumb button:focus-visible { background: #c8962c; color: #120e0b; outline: none; }
+  .ch-attachbtn { padding: 6px 10px; font-weight: 700; }
+  .ch-newattach { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ch-newattach .ch-tray { flex-basis: 100%; }
+  .ch-drop {
+    position: absolute; inset: 6px; z-index: 10; display: flex; align-items: center; justify-content: center;
+    border: 2px dashed #c8962c; border-radius: 12px; background: rgba(18, 14, 11, .85);
+    color: #ffe9b8; font-size: 15px; pointer-events: none;
+  }
+  .ch-drop[hidden] { display: none; }
+  /* your images in the chat */
+  .ch-imgs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .ch-imgs a { display: block; line-height: 0; }
+  .ch-imgs img { max-width: min(240px, 100%); max-height: 200px; border-radius: 10px; border: 1px solid #4a3a2c; background: #120e0b; }
+  .ch-imgmissing { padding: 6px 10px; border: 1px dashed #4a3a2c; border-radius: 8px; color: #8a7d6e; font-size: .85em; }
   /* model · effort · mode, quiet like the app's bar; a picker shows its border only on hover or focus */
   .ch-opts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; padding: 4px 8px 0; border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-opts[hidden] { display: none; }
@@ -1219,6 +1245,7 @@ let chatSize = Number(store.get('dwarfwatch-chat-size') ?? 1);
 if (!CHAT_SIZES[chatSize]) chatSize = 1;
 const nearBottom = (sc) => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
 
+let chatAtt = null, newAtt = null; // the images waiting in the reply box and in the New session form (see attachments)
 const chatPanel = (() => {
   const el = document.createElement('section');
   el.className = 'tavern chat';
@@ -1244,12 +1271,15 @@ const chatPanel = (() => {
         '<select class="ch-opt" data-kind="effort" aria-label="Effort" title="Effort: how hard Claude thinks"></select>' +
         '<select class="ch-opt" data-kind="mode" aria-label="Permission mode" title="Permission mode: what Claude may do without asking"></select>' +
       '</div>' +
-      '<form class="ch-compose" hidden><textarea rows="1" aria-label="Message to Claude"' +
+      '<form class="ch-compose" hidden><div class="ch-tray" aria-label="Images to send"></div>' +
+        '<button type="button" class="tv-btn ch-attachbtn" title="Attach images (you can also paste or drop them here)" aria-label="Attach images">+</button>' +
+        '<textarea rows="1" aria-label="Message to Claude"' +
         ' placeholder="Reply to Claude… (Enter sends, Shift+Enter for a new line)"></textarea>' +
         '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
       '<div class="ch-foot"><span class="ch-foot-text"></span> ' +
         '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button></div>' +
-    '</div>';
+    '</div>' +
+    '<div class="ch-drop" hidden>Drop images to attach</div>';
   const scroller = $('.ch-scroll', el);
   const box = $('.ch-compose textarea', el);
   $('.ch-compose', el).addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
@@ -1257,6 +1287,10 @@ const chatPanel = (() => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
   });
   box.addEventListener('input', () => fitBox(box));
+  chatAtt = attachments($('.ch-tray', el), (msg) => chatError(msg));
+  takePastes(box, chatAtt);
+  $('.ch-attachbtn', el).addEventListener('click', () => pickImages(chatAtt));
+  takeDrops(el);
   $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
@@ -1484,17 +1518,157 @@ async function sessionAction(action, body) {
   }
 }
 
+// --- images in a message ---------------------------------------------------------------
+// Pasted (Ctrl+V of a screenshot or a copied file), dropped onto the chat, or picked with +. They go to
+// Claude as image blocks, like the Claude app sends them. The API takes PNG, JPEG, GIF and WebP up to 5 MB
+// (and 8000 px a side); anything else is drawn again as PNG, or JPEG when that is still too big, smaller
+// until it fits. The server checks the same limits.
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMG_BYTES = 5 * 1024 * 1024, IMGS_BYTES = 20 * 1024 * 1024, IMGS_MAX = 20, IMG_SIDE = 8000;
+
+async function fitImage(file) {
+  if (IMG_TYPES.includes(file.type) && file.size <= IMG_BYTES) {
+    if (file.type === 'image/gif') return file; // keep it moving; a GIF that big on a side is rare
+    const bmp = await createImageBitmap(file);
+    const ok = Math.max(bmp.width, bmp.height) <= IMG_SIDE;
+    bmp.close();
+    if (ok) return file;
+  }
+  const bmp = await createImageBitmap(file); // fails for what is not an image
+  try {
+    const canvas = chatDoc().createElement('canvas'), ctx = canvas.getContext('2d');
+    let scale = Math.min(1, IMG_SIDE / Math.max(bmp.width, bmp.height));
+    for (let tries = 0; tries < 10; tries++, scale *= 0.75) {
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      for (const [type, quality] of [['image/png'], ['image/jpeg', 0.9]]) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); } // no transparency
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((r) => canvas.toBlob(r, type, quality));
+        if (blob && blob.size <= IMG_BYTES) return blob;
+      }
+    }
+    throw new Error('too big');
+  } finally { bmp.close(); }
+}
+
+const base64Of = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1));
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+// The images waiting in one message box, drawn as thumbnails in tray. say(text) shows a problem.
+function attachments(tray, say) {
+  let items = []; // { el, url, job: promise of { type, data } or null }
+  const drop = (it) => { items = items.filter((x) => x !== it); it.el.remove(); if (it.url) URL.revokeObjectURL(it.url); };
+  return {
+    count: () => items.length,
+    add(files) {
+      const list = [...files];
+      if (!list.length) return;
+      if (list.some((f) => !f.type.startsWith('image/'))) say('Only images can be attached.');
+      for (const file of list.filter((f) => f.type.startsWith('image/'))) {
+        if (items.length >= IMGS_MAX) { say(`At most ${IMGS_MAX} images in one message.`); break; }
+        const el = make('div', 'ch-thumb'), img = make('img'), x = make('button', '', '✕');
+        el.dataset.busy = '';
+        img.alt = file.name || 'Pasted image';
+        el.title = file.name || 'Pasted image';
+        x.type = 'button';
+        x.title = x.ariaLabel = 'Remove this image';
+        const it = { el, url: '' };
+        x.addEventListener('click', () => drop(it));
+        el.append(img, x);
+        tray.append(el);
+        items.push(it);
+        it.job = fitImage(file).then(async (blob) => {
+          it.url = URL.createObjectURL(blob);
+          img.src = it.url;
+          delete el.dataset.busy;
+          return { type: blob.type, data: await base64Of(blob), bytes: blob.size };
+        }).catch(() => {
+          say(`Could not use ${file.name || 'that image'}: Claude takes PNG, JPEG, GIF and WebP images.`);
+          drop(it);
+          return null;
+        });
+      }
+    },
+    // The images ready to send, or null (and why, said) when they are too much together.
+    async ready() {
+      const done = (await Promise.all(items.map((it) => it.job))).filter(Boolean);
+      if (done.reduce((n, im) => n + im.bytes, 0) > IMGS_BYTES) { say('Those images are more than 20 MB together. Remove some.'); return null; }
+      return done.map(({ type, data }) => ({ type, data }));
+    },
+    clear() { for (const it of [...items]) drop(it); },
+  };
+}
+
+// Ctrl+V into a message box: images go to its tray; text still pastes as text.
+function takePastes(box, att) {
+  box.addEventListener('paste', (e) => {
+    const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+    if (!files.length) return;
+    if (!e.clipboardData.types.includes('text/plain')) e.preventDefault();
+    att.add(files);
+  });
+}
+
+function pickImages(att) {
+  const input = make('input');
+  input.type = 'file'; input.accept = IMG_TYPES.join(',') + ',image/*'; input.multiple = true;
+  input.addEventListener('change', () => att.add(input.files));
+  input.click();
+}
+
+// Where a drop on the chat goes: the New session form when it shows, else the reply box when you can type.
+const dropTarget = () => !$('.ch-new', chatPanel).hidden ? newAtt
+  : !$('.ch-compose', chatPanel).hidden && !$('.ch-bottom', chatPanel).hidden ? chatAtt : null;
+const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+function takeDrops(el) {
+  const hint = $('.ch-drop', el);
+  el.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const ok = !!dropTarget();
+    e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+    hint.hidden = !ok;
+  });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) hint.hidden = true; });
+  el.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    hint.hidden = true;
+    const att = dropTarget();
+    if (att) att.add(e.dataTransfer.files);
+  });
+}
+// A file dropped anywhere else would make the page (or the overlay app) open it instead of Dwarfwatch.
+for (const type of ['dragover', 'drop']) {
+  document.addEventListener(type, (e) => {
+    if (!hasFiles(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  });
+}
+
+const chatImageUrl = (n, i) => new URL('/api/chat/image?id=' + encodeURIComponent(chat.id) + '&g=' + chat.gen + '&n=' + n + '&i=' + i, location.href).href;
+
 const fitBox = (box) => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 180) + 'px'; };
 
 async function sendChat() {
   const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
-  if (!text || !chat.id) return;
   const send = $('.ch-send', chatPanel);
+  if ((!text && !chatAtt.count()) || !chat.id || send.disabled) return;
   send.disabled = true;
-  const out = await sessionAction('send', { id: chat.id, text });
+  const images = await chatAtt.ready();
+  if (!images) { send.disabled = false; return; } // it said why
+  const out = await sessionAction('send', { id: chat.id, text, ...(images.length ? { images } : {}) });
   send.disabled = false;
   if (out.error) { chatError(out.error); return; }
   box.value = '';
+  chatAtt.clear();
   fitBox(box);
   const scroller = $('.ch-scroll', chatPanel);
   scroller.scrollTop = scroller.scrollHeight; // you said something: follow the reply
@@ -1691,15 +1865,22 @@ function openNewSession() {
   mode.addEventListener('change', paintModeHelp);
   paintModeHelp();
   const text = make('textarea');
-  text.rows = 4; text.required = true;
-  text.placeholder = 'What should Claude do?';
+  text.rows = 4;
+  text.placeholder = 'What should Claude do? (paste or drop images too)';
   const error = make('p', 'ch-newerror');
   const start = make('button', 'tv-btn primary', 'Start');
   start.type = 'submit';
   const field = (label, input) => { const l = make('label', 'ch-field'); l.append(make('span', '', label), input); return l; };
   const row = make('div', 'ch-fieldrow');
   row.append(field('Model', model), field('Effort', effort), field('Mode', mode));
-  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, row, modeHelp, field('First message', text),
+  const attach = make('div', 'ch-newattach'), tray = make('div', 'ch-tray'), add = make('button', 'tv-btn', '+ Images');
+  add.type = 'button';
+  add.title = 'Attach images (you can also paste or drop them here)';
+  attach.append(add, tray);
+  newAtt = attachments(tray, (msg) => set(error, msg));
+  takePastes(text, newAtt);
+  add.addEventListener('click', () => pickImages(newAtt));
+  form.append(make('h3', '', 'Start a new session'), field('Folder', folder), list, row, modeHelp, field('First message', text), attach,
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
     error, start);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -1707,9 +1888,13 @@ function openNewSession() {
     e.preventDefault();
     start.disabled = true;
     set(error, '');
-    const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value, effort: effort.value, mode: mode.value, text: text.value });
+    const att = newAtt, images = await att.ready();
+    if (!images) { start.disabled = false; return; }
+    const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value, effort: effort.value, mode: mode.value, text: text.value,
+      ...(images.length ? { images } : {}) });
     start.disabled = false;
     if (out.error) { set(error, out.error); return; }
+    att.clear();
     store.set('dwarfwatch-new-folder', folder.value.trim());
     store.set('dwarfwatch-new-model', model.value);
     store.set('dwarfwatch-new-effort', effort.value);
@@ -1856,7 +2041,24 @@ const sepEl = (at) => make('div', 'ch-sep', fmtWhen(at));
 function messageEl(m, label) {
   if (m.kind === 'user') {
     const wrap = make('div', 'ch-user');
-    wrap.append(make('div', 'ch-bubble', m.text));
+    if (m.images) {
+      const row = make('div', 'ch-imgs');
+      for (let i = 0; i < m.images; i++) {
+        const src = chatImageUrl(m.n, i), a = make('a'), img = make('img');
+        a.href = src; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open the image';
+        img.alt = `Image ${i + 1}`;
+        img.addEventListener('load', () => { // it grew the chat: keep following the newest if you were
+          const sc = $('.ch-scroll', chatPanel);
+          if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < img.offsetHeight + 60) sc.scrollTop = sc.scrollHeight;
+        }, { once: true });
+        img.addEventListener('error', () => a.replaceWith(make('span', 'ch-imgmissing', 'Image')), { once: true });
+        img.src = src;
+        a.append(img);
+        row.append(a);
+      }
+      wrap.append(row);
+    }
+    if (m.text) wrap.append(make('div', 'ch-bubble', m.text));
     if (m.at) wrap.append(make('div', 'ch-time', fmtWhen(m.at)));
     return wrap;
   }

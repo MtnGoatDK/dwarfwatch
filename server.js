@@ -322,7 +322,9 @@ const chats = new Map(); // transcript file -> chat
 // read again from the start (its transcript shrank or was replaced) numbers from 0 again, so it gets a new
 // generation (gen): the page then draws everything anew instead of keeping messages by number.
 let chatGens = 0;
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0 });
+// images: message number -> that message's images ({ type, data }, data base64 or '' when the transcript has
+// none), served one by one by /api/chat/image so the chat itself stays small.
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map() });
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
 // A slash command you typed: the entry starts with its tags (the command's message may come before or after
 // its name; Dwarfwatch's own /model and /effort changes write it after). Only at the start, so a prompt that
@@ -350,7 +352,10 @@ function chatIngest(c, line) {
     c.messages.push(msg);
     c.changed = true;
     if (c.messages.length > CHAT_KEEP) {
-      for (const old of c.messages.splice(0, c.messages.length - CHAT_KEEP)) if (old.kind === 'tool') c.tools.delete(old.id);
+      for (const old of c.messages.splice(0, c.messages.length - CHAT_KEEP)) {
+        if (old.kind === 'tool') c.tools.delete(old.id);
+        c.images.delete(old.n);
+      }
     }
   };
 
@@ -372,17 +377,28 @@ function chatIngest(c, line) {
     if (d.isMeta) return;
     const human = !d.origin || d.origin.kind === 'human';
     const texts = typeof m.content === 'string' ? [m.content] : [];
+    const images = [];
+    let results = false;
     for (const b of blocks) {
       if (b.type === 'tool_result') {
+        results = true;
         const call = c.tools.get(b.tool_use_id);
         if (call) { call.state = b.is_error ? 'error' : 'ok'; c.changed = true; }
       } else if (b.type === 'text' && typeof b.text === 'string') {
         texts.push(b.text);
       } else if (b.type === 'image') {
-        texts.push('[image]');
+        const src = b.source && typeof b.source === 'object' ? b.source : {};
+        images.push({ type: String(src.media_type || ''), data: src.type === 'base64' && typeof src.data === 'string' ? src.data : '' });
       }
     }
     const text = texts.join('\n\n').trim();
+    if (images.length && human && !results) { // your prompt with pictures (pasted, dropped, or from the Claude app)
+      for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped';
+      const msg = { kind: 'user', text: cut(text), images: images.length, at };
+      push(msg);
+      if (c.messages.includes(msg)) c.images.set(msg.n, images);
+      return;
+    }
     if (!text) return;
     if (INTERRUPTED.test(text)) {
       for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped';
@@ -432,16 +448,33 @@ async function readChatNow(file) {
 // { version, gen, control, same: true } when the page already has that version. control says whether you
 // can type into it (see controlOf). null when there is no such session; a session Dwarfwatch has just
 // started has no transcript yet and gets an empty chat.
-async function chatOf(sessionId, haveVersion) {
+// The transcript the chat panel may read: only of a running session or one Dwarfwatch runs. undefined when
+// there is no such session; null while one just started has none yet.
+function chatFileOf(sessionId) {
   const d = drivers.get(sessionId);
-  if (!liveSessions.has(sessionId) && !d) return null;
+  if (!liveSessions.has(sessionId) && !d) return undefined;
   const known = transcriptPaths.get(sessionId);
-  const file = d ? transcriptPath(sessionId, d.cwd) : (known && known.file) || transcriptPath(sessionId, '');
+  return (d ? transcriptPath(sessionId, d.cwd) : (known && known.file) || transcriptPath(sessionId, '')) || null;
+}
+
+async function chatOf(sessionId, haveVersion) {
+  const file = chatFileOf(sessionId);
+  if (file === undefined) return null;
   const c = file && await readChat(file);
   const control = controlOf(sessionId);
   if (!c) return { version: -1, gen: 0, control, messages: [] };
   return haveVersion === c.version ? { version: c.version, gen: c.gen, control, same: true }
     : { version: c.version, gen: c.gen, control, messages: c.messages };
+}
+
+// One image of a message in the chat, as { type, body }, or null. gen must be the chat's current one, since
+// message numbers start again when a chat is read anew.
+async function chatImage(sessionId, gen, n, i) {
+  const file = chatFileOf(sessionId);
+  const c = file && (chats.get(file) || await readChat(file));
+  const img = c && c.gen === gen && (c.images.get(n) || [])[i];
+  if (!img || !img.data || !DRIVE_IMAGE_TYPES.includes(img.type)) return null;
+  return { type: img.type, body: Buffer.from(img.data, 'base64') };
 }
 
 // --- running sessions from the chat panel --------------------------------------------
@@ -467,6 +500,13 @@ const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
 const modeName = (m) => (m === 'default' ? 'manual' : String(m || ''));
 const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
 const DRIVE_TEXT_MAX = 100000;     // characters in one message
+// Images you paste or drop into a message: the types and size the Claude API takes, and a total that keeps
+// a message well under its request limit. The page shrinks bigger ones before it sends them.
+const DRIVE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const DRIVE_IMAGES_MAX = 20;
+const DRIVE_IMAGE_BYTES = 5 * 1024 * 1024;
+const DRIVE_IMAGES_BYTES = 20 * 1024 * 1024;
+const DRIVE_BODY_MAX = 4 * DRIVE_TEXT_MAX + Math.ceil(DRIVE_IMAGES_BYTES / 3) * 4 + 20000; // a request's JSON
 const DRIVE_GONE_MS = 2 * 60 * 1000; // a session that ended stays listed this long, so its error can be read
 // The CLI, as a command line (quote a path with spaces). Run through the shell, which finds claude.cmd on
 // Windows; everything appended to it is a fixed flag, a UUID, or a value from DRIVE_MODELS, DRIVE_EFFORTS
@@ -511,7 +551,7 @@ function inputPreview(input) {
   return String(pick).slice(0, 4000);
 }
 
-function startDriver({ id, cwd, model, effort, mode, resume, text }) {
+function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio',
     '--disallowedTools', 'AskUserQuestion', // its questions need the app's UI; here Claude asks in its reply
@@ -546,7 +586,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text }) {
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
   });
-  if (text) sendToDriver(d, text);
+  if (text || (images && images.length)) sendToDriver(d, text, images);
   return d;
 }
 
@@ -587,18 +627,42 @@ function driverLine(d, line) {
 
 const writeDriver = (d, obj) => { if (!d.ended) d.proc.stdin.write(JSON.stringify(obj) + '\n'); };
 
-function sendToDriver(d, text) {
-  writeDriver(d, { type: 'user', message: { role: 'user', content: text } });
+// With images, the content is blocks as the Claude app writes them: the images, then the text.
+function sendToDriver(d, text, images) {
+  const content = images && images.length
+    ? [...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })), ...(text ? [{ type: 'text', text }] : [])]
+    : text;
+  writeDriver(d, { type: 'user', message: { role: 'user', content } });
   d.busy = true;
   d.error = '';
 }
 
+// The images of a message, from the page as [{ type, data }] (data base64); null when one is not right.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+function cleanImages(list) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list) || list.length > DRIVE_IMAGES_MAX) return null;
+  let total = 0;
+  const out = [];
+  for (const im of list) {
+    if (!im || !DRIVE_IMAGE_TYPES.includes(im.type) || typeof im.data !== 'string' || !im.data || !BASE64.test(im.data)) return null;
+    const bytes = Math.floor(im.data.length * 3 / 4);
+    if (bytes > DRIVE_IMAGE_BYTES) return null;
+    total += bytes;
+    out.push({ type: im.type, data: im.data });
+  }
+  return total > DRIVE_IMAGES_BYTES ? null : out;
+}
+const BAD_IMAGES = `Images must be PNG, JPEG, GIF or WebP: at most ${DRIVE_IMAGES_MAX}, 5 MB each and 20 MB together.`;
+
 // What the panel can ask for. Each returns an error message, or '' when done.
 function driveSend(body) {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
-  if (!text || text.length > DRIVE_TEXT_MAX) return 'Type a message.';
+  const images = cleanImages(body.images);
+  if (!images) return BAD_IMAGES;
+  if ((!text && !images.length) || text.length > DRIVE_TEXT_MAX) return 'Type a message.';
   const d = drivers.get(body.id);
-  if (d && !d.ended) { sendToDriver(d, text); return ''; }
+  if (d && !d.ended) { sendToDriver(d, text, images); return ''; }
   if (liveSessions.has(body.id)) return 'This session is open in the Claude app or a terminal. Reply there.';
   return 'This session is not running. Continue it from New session.';
 }
@@ -639,6 +703,8 @@ function driveStart(body) {
   if (mode === null) return { error: 'Unknown permission mode.' };
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (text.length > DRIVE_TEXT_MAX) return { error: 'That message is too long.' };
+  const images = cleanImages(body.images);
+  if (!images) return { error: BAD_IMAGES };
   if (body.resume !== undefined) {
     const id = String(body.resume);
     if (!UUID.test(id)) return { error: 'Not a session id.' };
@@ -646,14 +712,14 @@ function driveStart(body) {
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
-    startDriver({ id, cwd, model, effort, mode, resume: true, text });
+    startDriver({ id, cwd, model, effort, mode, resume: true, text, images });
     return { id, cwd };
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
   if (!cwd || !path.isAbsolute(cwd) || !isDir(cwd)) return { error: 'Pick an existing folder (a full path).' };
-  if (!text) return { error: 'Type the first message.' };
+  if (!text && !images.length) return { error: 'Type the first message.' };
   const id = require('crypto').randomUUID();
-  startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text });
+  startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text, images });
   return { id, cwd: path.resolve(cwd) };
 }
 
@@ -1448,7 +1514,7 @@ const createServer = () => http.createServer((req, res) => {
     }
     let body = '';
     req.setEncoding('utf8');
-    req.on('data', (chunk) => { body += chunk; if (body.length > 4 * DRIVE_TEXT_MAX + 1000) req.destroy(); });
+    req.on('data', (chunk) => { body += chunk; if (body.length > DRIVE_BODY_MAX) req.destroy(); });
     req.on('end', () => {
       let data;
       try { data = JSON.parse(body); } catch { res.writeHead(400).end(); return; }
@@ -1480,6 +1546,19 @@ const createServer = () => http.createServer((req, res) => {
       console.error('chat failed:', err);
       res.writeHead(500).end();
     });
+    return;
+  }
+  if (url === '/api/chat/image' && req.method === 'GET') {
+    // ?id=<session>&g=<chat gen>&n=<message>&i=<image>, for the chat panel's <img>; not for other sites
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none') { res.writeHead(403).end(); return; }
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    chatImage(String(q.get('id') || ''), Number(q.get('g')), Number(q.get('n')), Number(q.get('i'))).then((img) => {
+      if (!img) { res.writeHead(404).end(); return; }
+      // the same gen, message and index always mean the same image
+      res.writeHead(200, { 'Content-Type': img.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+      res.end(img.body);
+    }, () => res.writeHead(500).end());
     return;
   }
   if (url === '/api/roster' && req.method === 'GET') {

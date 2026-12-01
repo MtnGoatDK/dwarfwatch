@@ -660,3 +660,62 @@ test('recent sessions: newest first, limited unless all are asked for, changes r
   fs.utimesSync(file, new Date(2030, 0, 2), new Date(2030, 0, 2));
   assert.equal(mine(await dw.recentSessions(Infinity))[0].prompt, 'later');
 });
+
+test('images: sent as image blocks, refused when wrong, shown in the chat and served one by one', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const cwd = path.join(tmp, 'drive-images');
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(FAKE_LOG, '');
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+  try {
+    // only the image types and sizes the API takes
+    assert.equal((await post('start', { cwd, text: 'hi', images: [{ type: 'image/svg+xml', data: png }] })).status, 409, 'no SVG');
+    assert.equal((await post('start', { cwd, text: 'hi', images: [{ type: 'image/png', data: 'not base64!' }] })).status, 409);
+    assert.equal((await post('start', { cwd, text: 'hi', images: 'x' })).status, 409);
+    const big = 'A'.repeat(Math.ceil(5 * 1024 * 1024 / 3) * 4 + 4);
+    assert.equal((await post('start', { cwd, text: 'hi', images: [{ type: 'image/png', data: big }] })).status, 409, 'over 5 MB');
+    assert.equal((await post('start', { cwd, images: [] })).status, 409, 'no text and no images');
+
+    // a first message of only an image is fine; it goes to the CLI as an image block
+    const started = await post('start', { cwd, images: [{ type: 'image/png', data: png }] });
+    assert.equal(started.status, 200);
+    const { id } = JSON.parse(started.body);
+    // and with text, the images come first, like the Claude app sends them
+    for (let i = 0; i < 50 && !fs.readFileSync(FAKE_LOG, 'utf8').includes('"type":"user"'); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await post('send', { id, text: 'what is this?', images: [{ type: 'image/png', data: png }, { type: 'image/jpeg', data: png }] })).status, 200);
+    let sent = [];
+    for (let i = 0; i < 50 && sent.length < 2; i++) {
+      sent = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.type === 'user');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.deepEqual(sent[0].message.content, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }]);
+    assert.deepEqual(sent[1].message.content.map((b) => b.type === 'image' ? b.source.media_type : b.text), ['image/png', 'image/jpeg', 'what is this?']);
+
+    // the transcript has them: the chat says how many, and serves each
+    const folder = path.join(CLAUDE, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, id + '.jsonl'), jsonl([
+      user([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }]),
+      user([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }, text('what is this?')], { sec: 1 }),
+      user([toolResult('t1'), { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }], { sec: 2 }),
+    ]));
+    const c = JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body);
+    assert.deepEqual(c.messages.map((m) => [m.kind, m.text, m.images]), [['user', '', 1], ['user', 'what is this?', 1]], 'a screenshot in a tool result is not yours');
+    const img = (q, headers) => request(port, { url: `/api/chat/image?id=${id}&g=${c.gen}&${q}`, host, headers });
+    const got = await img('n=' + c.messages[1].n + '&i=0');
+    assert.equal(got.status, 200);
+    assert.equal(Buffer.from(got.body, 'latin1').length > 0, true);
+    assert.equal((await img('n=' + c.messages[1].n + '&i=1')).status, 404);
+    assert.equal((await request(port, { url: `/api/chat/image?id=${id}&g=${c.gen + 1}&n=0&i=0`, host })).status, 404, 'another generation');
+    assert.equal((await img('n=0&i=0', { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'not for other sites');
+    assert.equal((await request(port, { url: `/api/chat/image?id=nobody&g=${c.gen}&n=0&i=0`, host })).status, 404);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
