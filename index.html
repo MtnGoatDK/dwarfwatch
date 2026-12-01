@@ -1678,7 +1678,7 @@ async function continueSession(id) {
   const out = await sessionAction('start', { resume: id });
   if (out.error) { chatError(out.error); return; }
   const parts = String(out.cwd || '').split(/[\\/]/).filter(Boolean);
-  openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
+  openChat(out.id, false, { name: out.name || parts.pop() || 'Session', cwd: out.cwd });
 }
 
 // An error from something you just did, under the status line, until the next thing works.
@@ -1900,7 +1900,7 @@ function openNewSession() {
     store.set('dwarfwatch-new-effort', effort.value);
     store.set('dwarfwatch-new-mode', mode.value);
     const parts = folder.value.trim().split(/[\\/]/).filter(Boolean);
-    openChat(out.id, false, { name: parts.pop() || 'Session', cwd: out.cwd });
+    openChat(out.id, false, { name: out.name || parts.pop() || 'Session', cwd: out.cwd });
   });
   const recent = make('div', 'ch-recent');
   view.append(form, recent);
@@ -1952,13 +1952,13 @@ async function loadRecent(box, folders) {
       b.type = 'button';
       b.disabled = s.missing;
       if (!byProject) b.append(make('b', '', s.project));
-      b.append(make('span', 'ch-detail', s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
-      b.title = `${s.cwd}\n${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
+      b.append(make('span', 'ch-detail', s.name || s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
+      b.title = `${s.cwd}\n${s.name ? s.name + '\nLast asked: ' : ''}${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
       b.addEventListener('click', async () => {
         b.disabled = true;
         const out = await sessionAction('start', { resume: s.id });
         if (out.error) { b.disabled = false; set(hint, out.error); return; }
-        openChat(out.id, false, { name: s.project, cwd: s.cwd });
+        openChat(out.id, false, { name: out.name || s.name || s.project, cwd: s.cwd });
       });
       box.append(b);
     }

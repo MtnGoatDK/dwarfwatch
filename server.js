@@ -590,6 +590,11 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
   return d;
 }
 
+function sendToDriver(d, text, images) {
+  if (text) nameSession(d.id, text); // the first message names it; one sent with images only waits for the next
+  writeMessage(d, text, images);
+}
+
 function driverLine(d, line) {
   let m;
   try { m = JSON.parse(line); } catch { return; }
@@ -628,7 +633,7 @@ function driverLine(d, line) {
 const writeDriver = (d, obj) => { if (!d.ended) d.proc.stdin.write(JSON.stringify(obj) + '\n'); };
 
 // With images, the content is blocks as the Claude app writes them: the images, then the text.
-function sendToDriver(d, text, images) {
+function writeMessage(d, text, images) {
   const content = images && images.length
     ? [...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })), ...(text ? [{ type: 'text', text }] : [])]
     : text;
@@ -712,15 +717,16 @@ function driveStart(body) {
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
+    if (!nameOf(id)) { const title = transcriptTitle(file); if (title) setSessionName(id, title, 'app'); }
     startDriver({ id, cwd, model, effort, mode, resume: true, text, images });
-    return { id, cwd };
+    return { id, cwd, name: nameOf(id) };
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
   if (!cwd || !path.isAbsolute(cwd) || !isDir(cwd)) return { error: 'Pick an existing folder (a full path).' };
   if (!text && !images.length) return { error: 'Type the first message.' };
   const id = require('crypto').randomUUID();
   startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text, images });
-  return { id, cwd: path.resolve(cwd) };
+  return { id, cwd: path.resolve(cwd), name: nameOf(id) };
 }
 
 function driveAnswer(body) {
@@ -787,8 +793,8 @@ function tailLines(file, bytes) {
 }
 
 // Recent sessions that are not running, for "continue a session": newest first, with their folder and
-// the last thing you asked. limit Infinity lists them all.
-const recentCache = new Map(); // transcript -> { at, cwd, prompt }, read again only when it changed
+// the last thing you asked, and its name if it has one. limit Infinity lists them all.
+const recentCache = new Map(); // transcript -> { at, cwd, prompt, title }, read again only when it changed
 async function recentSessions(limit = 30) {
   const projects = path.join(CLAUDE_DIR, 'projects');
   const files = [];
@@ -808,23 +814,24 @@ async function recentSessions(limit = 30) {
   for (const f of files) {
     if (out.length >= limit) break;
     const cached = recentCache.get(f.file);
-    let cwd = null, prompt = '';
-    if (cached && cached.at === f.at) ({ cwd, prompt } = cached);
+    let cwd = null, prompt = '', title = '';
+    if (cached && cached.at === f.at) ({ cwd, prompt, title } = cached);
     const lines = cached && cached.at === f.at ? [] : tailLines(f.file, 256 * 1024);
-    for (let i = lines.length - 1; i >= 0 && (!cwd || !prompt); i--) {
+    for (let i = lines.length - 1; i >= 0 && (!cwd || !prompt || !title); i--) {
       let d;
       try { d = JSON.parse(lines[i]); } catch { continue; }
       if (!d) continue;
       if (!cwd && typeof d.cwd === 'string') cwd = d.cwd;
+      if (!title && d.type === 'custom-title' && typeof d.customTitle === 'string') title = shortName(d.customTitle);
       if (!prompt && d.type === 'last-prompt' && d.lastPrompt) prompt = clip(d.lastPrompt, 160);
       const m = d.type === 'user' && !d.isMeta && (!d.origin || d.origin.kind === 'human') && d.message;
       const text = m && (typeof m.content === 'string' ? m.content
         : Array.isArray(m.content) && !m.content.some((b) => b && b.type === 'tool_result') ? m.content.filter((b) => b && b.type === 'text').map((b) => b.text).join(' ') : '');
       if (!prompt && text && !NOT_A_PROMPT.test(text) && !INTERRUPTED.test(text)) prompt = clip(text, 160);
     }
-    recentCache.set(f.file, { at: f.at, cwd, prompt });
+    recentCache.set(f.file, { at: f.at, cwd, prompt, title });
     if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
-    out.push({ id: f.id, cwd, project: path.basename(cwd) || cwd, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
+    out.push({ id: f.id, cwd, project: path.basename(cwd) || cwd, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
   }
   return out;
 }
@@ -961,6 +968,97 @@ function saveRoster(force) {
   } catch (err) {
     console.warn('could not save the dwarf roster:', err.message);
   }
+}
+
+// --- session names -------------------------------------------------------------
+// The sessions Dwarfwatch runs are headless (`claude -p`), and the CLI names a session nobody named after
+// its folder ("dwarfwatch-3"). So Dwarfwatch names them itself: at once from the first message, then with a
+// short title Haiku writes in a one-off call (no tools, nothing saved by the CLI). A continued session that
+// the Claude app already titled keeps that title. Kept next to the roster, so they survive restarts.
+const NAMES_FILE = path.join(path.dirname(ROSTER_FILE), 'session-names.json');
+const NAMES_KEEP = 500;
+const NAME_MAX = 60;
+const TITLE_TIMEOUT_MS = 60 * 1000;
+const sessionNames = (() => { const n = readJson(NAMES_FILE); return n && typeof n === 'object' && !Array.isArray(n) ? n : {}; })(); // id -> { name, by, at }
+const titleCalls = new Set(); // ids of the title calls: their CLI shows up in ~/.claude/sessions while it runs
+
+const nameOf = (id) => { const n = sessionNames[id]; return n && typeof n.name === 'string' ? n.name : ''; };
+
+function setSessionName(id, name, by) {
+  sessionNames[id] = { name, by, at: Date.now() };
+  const all = Object.entries(sessionNames);
+  if (all.length > NAMES_KEEP) for (const [old] of all.sort((a, b) => a[1].at - b[1].at).slice(0, all.length - NAMES_KEEP)) delete sessionNames[old];
+  try { writeJson(NAMES_FILE, sessionNames); } catch (err) { console.warn('could not save the session names:', err.message); }
+}
+
+// One line of at most NAME_MAX characters, cut between words where it can be.
+function shortName(text) {
+  const line = String(text || '').replace(/\s+/g, ' ').trim();
+  if (line.length <= NAME_MAX) return line;
+  const cut = line.slice(0, NAME_MAX - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > NAME_MAX / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:-]+$/, '') + '…';
+}
+
+// The title in what the model replied: its first line, without quotes, markdown or a full stop.
+function cleanTitle(out) {
+  const line = String(out || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  const t = line.replace(/^[#*_\s]*title:[*_\s]*/i, '').replace(/^[#*_"'`“‘\s]+|[*_"'`”’\s.]+$/g, '');
+  return t.length <= 2 * NAME_MAX ? shortName(t) : '';
+}
+
+// Names a session Dwarfwatch runs from a message it is sent, unless it has a name already.
+function nameSession(id, text) {
+  if (nameOf(id) || !text || text.startsWith('/') || NOT_A_PROMPT.test(text)) return;
+  setSessionName(id, shortName(text), 'prompt');
+  askForTitle(id, text);
+}
+
+// The message goes in on stdin, never on the command line, which a shell would read.
+function askForTitle(id, text) {
+  const callId = require('crypto').randomUUID();
+  const args = ['-p', '--model', 'haiku', '--no-session-persistence', '--tools', '""', '--session-id', callId,
+    '--system-prompt', '"You name coding sessions. Reply with the title only."'];
+  const ask = 'Write a title of 3 to 6 words for a coding session that starts with the message below. ' +
+    'Sentence case, no quotes, no full stop.\n\n<message>\n' + text.slice(0, 2000) + '\n</message>\n';
+  let proc;
+  try {
+    proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd: os.tmpdir(), env: driverEnv(), shell: true, windowsHide: true,
+      detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] });
+  } catch { return; } // the name from the message stays
+  titleCalls.add(callId);
+  let out = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => { out = (out + chunk).slice(0, 2000); });
+  proc.stdin.on('error', () => { /* it exited */ });
+  proc.on('error', () => { /* the name from the message stays */ });
+  const timer = setTimeout(() => killTree(proc.pid), TITLE_TIMEOUT_MS);
+  timer.unref();
+  proc.on('close', (code) => {
+    clearTimeout(timer);
+    setTimeout(() => titleCalls.delete(callId), 10000).unref(); // its session file may outlive it briefly
+    const title = code === 0 ? cleanTitle(out) : '';
+    const n = sessionNames[id];
+    if (title && n && n.by === 'prompt') setSessionName(id, title, 'haiku');
+  });
+  proc.stdin.end(ask);
+}
+
+// The title the Claude app gave a session, from its transcript ('' when it has none).
+function transcriptTitle(file) {
+  const lines = tailLines(file, 256 * 1024);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { const d = JSON.parse(lines[i]); if (d && d.type === 'custom-title' && typeof d.customTitle === 'string' && d.customTitle.trim()) return shortName(d.customTitle); } catch { /* partial line */ }
+  }
+  return '';
+}
+
+// The name to show: one you or the Claude app gave it, else Dwarfwatch's, else the CLI's own ("folder-3"),
+// else the folder.
+function sessionName(s, cwd) {
+  const own = typeof s.name === 'string' && s.name;
+  if (own && s.nameSource !== 'derived') return own;
+  return nameOf(s.sessionId) || own || path.basename(cwd) || 'Session';
 }
 
 function hireDwarf(now) {
@@ -1282,14 +1380,14 @@ function busyOutsideChat(s, t, now) {
 
 function sessionEntry(file, now) {
   const s = readJson(file);
-  if (!s || typeof s.sessionId !== 'string' || !running(s)) return null;
+  if (!s || typeof s.sessionId !== 'string' || titleCalls.has(s.sessionId) || !running(s)) return null;
   const cwd = typeof s.cwd === 'string' ? s.cwd : '';
   const transcript = transcriptPath(s.sessionId, cwd);
   const t = transcript ? readTranscript(transcript) : null;
   return {
       id: s.sessionId,
       pid: s.pid,
-      name: (typeof s.name === 'string' && s.name) || path.basename(cwd) || 'Session',
+      name: sessionName(s, cwd),
       cwd,
       openable: HOST_ID.test(String(s.hostSessionId)), // a desktop-app session that "Open in Claude" can reach
       hostId: HOST_ID.test(String(s.hostSessionId)) ? s.hostSessionId : null, // replaced by parent and prs in addAppMeta
@@ -1661,5 +1759,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster, recentSessions, endAllDrivers,
+  nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

@@ -124,7 +124,12 @@ type into them from the chat panel:
   chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
   the session) and **Deny**; the dwarf climbs up for it like for any question;
 - they write their transcripts like any session, so they are dwarves in the mine and can be opened in
-  the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it.
+  the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it;
+- they get a name: the CLI only names headless sessions after their folder ("dwarfwatch-3"), so
+  Dwarfwatch names them from the first message at once, then asks Haiku for a 3 to 6 word title in a
+  one-off `claude -p` call (no tools, nothing saved, a few hundred tokens). A continued session keeps the
+  title the Claude app gave it. The names are kept in `session-names.json` next to the roster and also
+  show in the list of sessions to continue.
 
 Sessions open in the desktop app or a terminal belong to that process and stay read-only here; they have
 **Open in Claude** instead.

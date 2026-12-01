@@ -6,6 +6,19 @@
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
 
+// A one-off `claude -p` call with plain text in and out (how Dwarfwatch asks for a session's title):
+// replies "Title for <the message's first words>". Not logged, so the log stays the session's own.
+if (!process.argv.includes('--input-format')) {
+  let all = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (c) => { all += c; });
+  process.stdin.on('end', () => {
+    const m = /<message>\n([^\n]*)/.exec(all);
+    process.stdout.write('"Title for ' + (m ? m[1].split(' ').slice(0, 3).join(' ') : '?') + '."\n');
+  });
+  return;
+}
+
 const log = (o) => { if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(o) + '\n'); };
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 log({ args: process.argv.slice(2) });

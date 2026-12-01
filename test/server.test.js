@@ -453,9 +453,10 @@ test('http: guards, the page and the state of a live session', async () => {
   // a running session: this test process, with a transcript in its project folder
   const cwd = path.join(tmp, 'proj');
   fs.mkdirSync(path.join(CLAUDE, 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(CLAUDE, 'sessions', process.pid + '.json'), JSON.stringify({
-    pid: process.pid, sessionId: 'live-1', cwd, status: 'busy', startedAt: 1, hostSessionId: 'local_abc-123',
-  }));
+  // named by the CLI after its folder, as it names any session nobody named
+  const sessionFile = path.join(CLAUDE, 'sessions', process.pid + '.json');
+  const live = { pid: process.pid, sessionId: 'live-1', cwd, status: 'busy', startedAt: 1, hostSessionId: 'local_abc-123', name: 'proj-2', nameSource: 'derived' };
+  fs.writeFileSync(sessionFile, JSON.stringify(live));
   // the desktop app's metadata for it, with its pull requests
   const meta = path.join(process.env.LOCALAPPDATA, 'Claude-Data', 'install', 'claude-code-sessions', 'a', 'b');
   fs.mkdirSync(meta, { recursive: true });
@@ -489,7 +490,7 @@ test('http: guards, the page and the state of a live session', async () => {
     assert.equal(state.sessions.length, 1);
     const s = state.sessions[0];
     assert.equal(s.id, 'live-1');
-    assert.equal(s.name, 'proj');
+    assert.equal(s.name, 'proj-2', "the CLI's name when Dwarfwatch has none");
     assert.equal(s.openable, true);
     assert.equal(s.parent, null);
     assert.deepEqual(s.prs, { count: 3, open: 2, merged: 1 });
@@ -499,7 +500,16 @@ test('http: guards, the page and the state of a live session', async () => {
     assert.equal(s.pricing.tier, 'gold');
     assert.equal(typeof s.dwarf.id, 'string');
 
-    const chat = await request(port, { url: '/api/chat?id=live-1' });
+    // Dwarfwatch's name beats the CLI's derived one, but not one you or the Claude app gave it
+    const nameNow = async () => JSON.parse((await request(port, { url: '/api/state', host: 'localhost:' + port })).body).sessions[0].name;
+    dw.setSessionName('live-1', 'Make it so', 'prompt');
+    assert.equal(await nameNow(), 'Make it so');
+    fs.writeFileSync(sessionFile, JSON.stringify({ ...live, name: 'Chosen', nameSource: 'user' }));
+    assert.equal(await nameNow(), 'Chosen');
+    fs.writeFileSync(sessionFile, JSON.stringify({ ...live, name: undefined, nameSource: undefined }));
+    assert.equal(await nameNow(), 'Make it so');
+
+    const chat =await request(port, { url: '/api/chat?id=live-1' });
     assert.equal(chat.status, 200);
     const c = JSON.parse(chat.body);
     assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool']);
@@ -552,8 +562,13 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
 
     const started = await post('start', { cwd, text: 'make a file', model: 'haiku' }, { Origin: 'http://' + host });
     assert.equal(started.status, 200);
-    const { id } = JSON.parse(started.body);
+    const { id, name } = JSON.parse(started.body);
     assert.match(id, /^[0-9a-f-]{36}$/);
+    // named from the first message at once, then by the title call (no tools, nothing saved, message on stdin)
+    assert.equal(name, 'make a file');
+    for (let i = 0; i < 100 && dw.nameOf(id) === 'make a file'; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(dw.nameOf(id), 'Title for make a file');
+    assert.equal(JSON.parse(fs.readFileSync(dw.NAMES_FILE, 'utf8'))[id].name, 'Title for make a file', 'kept on disk');
 
     // it asks before writing; the chat shows the question
     let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
@@ -659,6 +674,29 @@ test('recent sessions: newest first, limited unless all are asked for, changes r
   fs.appendFileSync(file, JSON.stringify(user('later')) + '\n');
   fs.utimesSync(file, new Date(2030, 0, 2), new Date(2030, 0, 2));
   assert.equal(mine(await dw.recentSessions(Infinity))[0].prompt, 'later');
+
+  // named by the Claude app's title in the transcript, or by Dwarfwatch, which wins
+  const named = path.join(dir, `${ids[1]}.jsonl`);
+  fs.appendFileSync(named, JSON.stringify({ type: 'custom-title', customTitle: 'Stuck jobs on a store', sessionId: ids[1] }) + '\n');
+  fs.utimesSync(named, new Date(2030, 0, 3), new Date(2030, 0, 3));
+  const byId = async () => new Map(mine(await dw.recentSessions(Infinity)).map((s) => [s.id, s.name]));
+  assert.equal((await byId()).get(ids[1]), 'Stuck jobs on a store');
+  assert.equal((await byId()).get(ids[2]), '', 'no name: the page shows the prompt');
+  dw.setSessionName(ids[2], 'Named here', 'haiku');
+  assert.equal((await byId()).get(ids[2]), 'Named here');
+});
+
+test('session names: short, one line, and the title cleaned of what models add', () => {
+  assert.equal(dw.shortName('  fix\n the   build '), 'fix the build');
+  const long = dw.shortName('Right now Dwarfwatch is only in overlay mode. Could we have a toggle where it becomes a normal app?');
+  assert.ok(long.length <= 60 && long.endsWith('…'), long);
+  assert.ok(!/\s…$/.test(long), 'cut between words');
+  assert.equal(dw.shortName('x'.repeat(100)).length, 60, 'one long word is cut anyway');
+  assert.equal(dw.cleanTitle('"Dwarfwatch to normal window toggle."\n'), 'Dwarfwatch to normal window toggle');
+  assert.equal(dw.cleanTitle('\n**Title:** Fix the build\nmore text'), 'Fix the build');
+  assert.equal(dw.cleanTitle('Title: Fix the build'), 'Fix the build');
+  assert.equal(dw.cleanTitle(''), '');
+  assert.equal(dw.cleanTitle('word '.repeat(40)), '', 'a rambling reply is not a title');
 });
 
 test('images: sent as image blocks, refused when wrong, shown in the chat and served one by one', async () => {
