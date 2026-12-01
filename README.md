@@ -134,6 +134,14 @@ type into them from the chat panel:
 Sessions open in the desktop app or a terminal belong to that process and stay read-only here; they have
 **Open in Claude** instead.
 
+The sessions Dwarfwatch runs end when it stops (closing or updating the overlay app, a crash), but they come
+back: Dwarfwatch keeps a list of them (`drivers.json`, next to the roster), written as they start, change
+and finish turns, and resumes each one on its next start with the model, effort and permission mode it
+had. One that was in the middle of a turn says so in the chat, with a **Continue** button; it is not
+continued by itself, since the turn may have been cut off halfway through a command (Claude runs that
+command again when you continue, asking first as usual). Sessions you **End**, ones that stopped by
+themselves, and ones you have since opened in the Claude app are not resumed.
+
 This needs the CLI installed and logged in once (`claude auth login`, the same account as the desktop
 app); Dwarfwatch never sees your credentials. Claude's `AskUserQuestion` tool is turned off in these
 sessions, so it asks in its reply instead. The way the CLI asks for permission over its pipes
@@ -163,7 +171,7 @@ The file used to go next to `server.js`; one found there is copied to the data f
 
 Dwarfwatch itself sends nothing anywhere; sessions you start from it talk to Anthropic through the Claude
 CLI, like any Claude Code session. The overlay keeps its window position, and the server keeps the dwarf
-roster, the ore, your day-and-night hours and the usage calibration, in `%LOCALAPPDATA%\Dwarfwatch\` (`~/.local/share/Dwarfwatch`
+roster, the ore, your day-and-night hours, the usage calibration and the list of sessions it runs, in `%LOCALAPPDATA%\Dwarfwatch\` (`~/.local/share/Dwarfwatch`
 elsewhere). It used to be called Agent Watch; data in an old `AgentWatch` folder is copied over on first
 start, and the old `AGENT_WATCH_*` settings below still work.
 
@@ -187,7 +195,8 @@ dotnet publish overlay -c Release -o overlay\app-next
 
 An overlay running from `overlay\app` notices the new build a few seconds after the publish, closes, and
 `scripts\refresh-overlay.ps1` copies the build over and starts it (log: `%LOCALAPPDATA%\Dwarfwatch\refresh.log`).
-That ends the sessions Dwarfwatch started, as it restarts the server; continue them from **＋ New session**.
+That restarts the server, which ends the sessions Dwarfwatch runs; the new one resumes them (see
+[Typing into sessions](#typing-into-sessions)).
 
 ### Building a release
 

@@ -757,3 +757,82 @@ test('images: sent as image blocks, refused when wrong, shown in the chat and se
     server.close();
   }
 });
+
+test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const saved = (id) => JSON.parse(fs.readFileSync(dw.drivenFile(), 'utf8')).find((e) => e.id === id);
+  const logged = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const cwd = path.join(tmp, 'drive-resume');
+  fs.mkdirSync(cwd, { recursive: true });
+  const liveFile = path.join(CLAUDE, 'sessions', '4242424242.json');
+  try {
+    // started: saved with what was picked, busy while its turn runs, idle once it is done
+    const { id } = JSON.parse((await post('start', { cwd, text: 'make a file', model: 'haiku', effort: 'high', mode: 'plan' })).body);
+    assert.deepEqual({ ...saved(id), startedAt: 0 }, { id, cwd, model: 'haiku', effort: 'high', mode: 'plan', busy: true, startedAt: 0 });
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
+    await post('answer', { id, request: c.pending[0].id, decision: 'allow' });
+    await until(id, (x) => !x.busy, 'the turn to end');
+    assert.equal(saved(id).busy, false);
+    // a model change is kept as its alias
+    await post('settings', { id, model: 'sonnet' });
+    for (let i = 0; i < 100 && saved(id).model !== 'sonnet'; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(saved(id).model, 'sonnet');
+    // ended on purpose: not resumed
+    await post('end', { id });
+    assert.equal(saved(id), undefined);
+
+    // after a restart: the saved sessions come back, unless their folder is gone or they are open elsewhere
+    const crypto = require('crypto');
+    const [cut, gone, elsewhere] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const transcript = (sid, dir) => {
+      const folder = path.join(CLAUDE, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, sid + '.jsonl'), jsonl([user('do the thing', { cwd: dir })]));
+    };
+    transcript(cut, cwd);
+    transcript(gone, path.join(tmp, 'no-such-folder'));
+    transcript(elsewhere, cwd);
+    fs.writeFileSync(liveFile, JSON.stringify({ pid: process.pid, sessionId: elsewhere, cwd, status: 'idle', startedAt: 1 }));
+    fs.writeFileSync(dw.drivenFile(), JSON.stringify([
+      { id: cut, cwd, model: 'sonnet', effort: 'low', mode: 'acceptEdits', busy: true },
+      { id: gone, cwd, model: '', effort: '', mode: '', busy: false },
+      { id: elsewhere, cwd, model: '', effort: '', mode: '', busy: false },
+      { id: 'not-a-session', cwd },
+    ]));
+    dw.resumeDriven();
+    const startedWith = () => logged().filter((m) => m.args && m.args.includes(cut)).pop();
+    for (let i = 0; i < 100 && !startedWith(); i++) await new Promise((r) => setTimeout(r, 50));
+    const { args } = startedWith();
+    for (const flag of ['--resume', cut, '--model', 'sonnet', '--effort', 'low', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(flag), 'passes ' + flag);
+    assert.ok(!logged().some((m) => m.args && (m.args.includes(gone) || m.args.includes(elsewhere))), 'skipped');
+    assert.equal(saved(gone), undefined);
+    assert.equal(saved(elsewhere), undefined);
+    assert.equal(saved(cut).busy, true, 'still cut off');
+
+    // its last turn was cut off: the chat says so until you send something
+    c = await control(cut);
+    assert.equal(c.driven, true);
+    assert.equal(c.canSend, true);
+    assert.equal(c.interrupted, true);
+    assert.equal((await post('send', { id: cut, text: 'Continue where you left off.' })).status, 200);
+    c = await until(cut, (x) => x.pending && x.pending.length === 1, 'the continued turn');
+    assert.equal(c.interrupted, false);
+    await post('answer', { id: cut, request: c.pending[0].id, decision: 'allow' });
+    await until(cut, (x) => !x.busy, 'the turn to end');
+    assert.equal(saved(cut).busy, false);
+  } finally {
+    fs.rmSync(liveFile, { force: true });
+    dw.endAllDrivers();
+    server.close();
+  }
+});

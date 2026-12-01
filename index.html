@@ -478,7 +478,8 @@
     background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite;
   }
   .ch-status[data-k="error"] { color: #ff9b8a; }
-  .ch-stop { padding: 2px 10px; }
+  .ch-status[data-k="cut"] { color: #e8c27a; }
+  .ch-stop, .ch-resume { padding: 2px 10px; }
   .ch-ask { max-height: 55%; overflow: auto; }
   .ch-ask:empty { display: none; }
   .ch-askcard { margin: 8px 12px; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
@@ -1264,7 +1265,8 @@ const chatPanel = (() => {
     '<div class="ch-bottom">' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
-        '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button></div>' +
+        '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
+        '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
       '<div class="ch-ask"></div>' +
       '<div class="ch-opts" hidden>' +
         '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
@@ -1292,6 +1294,13 @@ const chatPanel = (() => {
   $('.ch-attachbtn', el).addEventListener('click', () => pickImages(chatAtt));
   takeDrops(el);
   $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
+  $('.ch-resume', el).addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const out = await sessionAction('send', { id: chat.id, text: 'Continue where you left off.' });
+    btn.disabled = false;
+    if (out.error) chatError(out.error);
+  });
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
   for (const sel of el.querySelectorAll('.ch-opt')) sel.addEventListener('change', () => changeSetting(sel));
@@ -1693,10 +1702,12 @@ function renderControl(c) {
   const status = $('.ch-status', chatPanel), statusText = $('.ch-status-text', status);
   const err = chat.localError || (c && c.error) || '';
   const working = driven && c.busy && !(c.pending && c.pending.length);
-  status.hidden = !working && !err;
-  status.dataset.k = err ? 'error' : 'busy';
-  set(statusText, err || 'Claude is working…');
+  const cutOff = driven && c.interrupted && !working;
+  status.hidden = !working && !err && !cutOff;
+  status.dataset.k = err ? 'error' : working ? 'busy' : 'cut';
+  set(statusText, err || (working ? 'Claude is working…' : 'Dwarfwatch restarted in the middle of this turn, so it stopped.'));
   $('.ch-stop', chatPanel).hidden = !working;
+  $('.ch-resume', chatPanel).hidden = !cutOff;
 
   $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);
   renderOpts(driven && c.canSend ? c : null);

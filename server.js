@@ -508,6 +508,7 @@ const DRIVE_IMAGE_BYTES = 5 * 1024 * 1024;
 const DRIVE_IMAGES_BYTES = 20 * 1024 * 1024;
 const DRIVE_BODY_MAX = 4 * DRIVE_TEXT_MAX + Math.ceil(DRIVE_IMAGES_BYTES / 3) * 4 + 20000; // a request's JSON
 const DRIVE_GONE_MS = 2 * 60 * 1000; // a session that ended stays listed this long, so its error can be read
+const DRIVE_CRASH_MS = 5000;         // a CLI that stopped by itself is forgotten for resuming after this long
 // The CLI, as a command line (quote a path with spaces). Run through the shell, which finds claude.cmd on
 // Windows; everything appended to it is a fixed flag, a UUID, or a value from DRIVE_MODELS, DRIVE_EFFORTS
 // or DRIVE_MODES.
@@ -536,6 +537,7 @@ function controlOf(sessionId) {
     pending: [...d.pending.values()].map((p) => ({ id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
+    interrupted: d.interrupted && !d.busy && !d.ended,
     model: d.model, // the model's full name as the CLI reports it, '' until it has said
     effort: d.effort, // what was asked for, '' for your default
     mode: d.mode,
@@ -563,8 +565,12 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
   const d = { id, cwd, proc, buf: '', busy: false, pending: new Map(), error: '', stderr: '', ended: null, startedAt: Date.now(), next: 0,
-    model: '', effort: effort || '', mode: mode || '', calls: new Map() }; // calls: our control requests awaiting an answer
+    model: '', effort: effort || '', mode: mode || '', calls: new Map(), // calls: our control requests awaiting an answer
+    asked: model || '', // the model as picked (an alias), for resuming it; model is what the CLI reports
+    interrupted: false, // a restart of Dwarfwatch cut its last turn off; cleared by the next message
+    userEnded: false };
   drivers.set(id, d);
+  keepDriven(d);
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', (chunk) => {
     d.buf += chunk;
@@ -585,6 +591,9 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
     d.pending.clear();
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
+    // It stopped by itself (a crash, a logout): not resumed next time. Not at once, though: when Dwarfwatch
+    // itself is being killed, the CLIs can die a moment before the server does, and those should come back.
+    if (!d.userEnded) setTimeout(() => { const now = drivers.get(id); if (!now || now === d) forgetDriven(id); }, DRIVE_CRASH_MS).unref();
   });
   if (text || (images && images.length)) sendToDriver(d, text, images);
   return d;
@@ -625,6 +634,7 @@ function driverLine(d, line) {
   } else if (m.type === 'result') {
     d.busy = false;
     d.pending.clear();
+    keepDriven(d);
     // a failed turn (not logged in, an API error) says why in its result; a stopped one needs no message
     d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
   }
@@ -640,6 +650,8 @@ function writeMessage(d, text, images) {
   writeDriver(d, { type: 'user', message: { role: 'user', content } });
   d.busy = true;
   d.error = '';
+  d.interrupted = false;
+  keepDriven(d);
 }
 
 // The images of a message, from the page as [{ type, data }] (data base64); null when one is not right.
@@ -691,11 +703,11 @@ function driveSettings(body) {
     d.calls.set(rid, done);
     writeDriver(d, { type: 'control_request', request_id: rid, request });
   };
-  if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; });
-  if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); });
+  if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; d.asked = model; keepDriven(d); });
+  if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); keepDriven(d); });
   if (effort) {
-    sendToDriver(d, '/effort ' + effort); // a short turn of its own; queued behind one that is running
     d.effort = effort;
+    sendToDriver(d, '/effort ' + effort); // a short turn of its own; queued behind one that is running
   }
   return '';
 }
@@ -752,6 +764,8 @@ function driveStop(body) {
 function driveEnd(body) {
   const d = drivers.get(body.id);
   if (!d || d.ended) return 'This session is not running here.';
+  d.userEnded = true;
+  forgetDriven(d.id); // ended on purpose: not resumed after a restart
   d.proc.stdin.end(); // the CLI exits when its input ends
   setTimeout(() => { if (!d.ended) killTree(d.proc.pid); }, 5000).unref();
   return '';
@@ -854,6 +868,48 @@ function addDriven(sessions) {
 
 function endAllDrivers() {
   for (const d of drivers.values()) if (!d.ended) killTree(d.proc.pid);
+}
+
+// --- sessions kept across restarts ---------------------------------------------
+// The sessions Dwarfwatch runs end with it: the overlay app kills the server and everything it started
+// (a job object), so nothing can be saved on the way out. Instead drivers.json, next to the roster, is
+// written whenever one starts, ends, changes its settings or starts or finishes a turn, and on the next
+// start each one in it is resumed (`--resume`) with the model, effort and mode it had. One that was in
+// the middle of a turn says so in the chat, with a Continue button; it is not continued by itself, as the
+// turn may have been cut off halfway through a command.
+const drivenFile = () => path.join(path.dirname(ROSTER_FILE), 'drivers.json');
+const driven = new Map(); // id -> what drivers.json holds for it
+
+function saveDriven() {
+  try { writeJson(drivenFile(), [...driven.values()]); } catch (err) { console.warn('could not save the running sessions:', err.message); }
+}
+
+function keepDriven(d) {
+  if (d.ended) return;
+  driven.set(d.id, { id: d.id, cwd: d.cwd, model: d.asked, effort: d.effort, mode: d.mode, busy: d.busy || d.interrupted, startedAt: d.startedAt });
+  saveDriven();
+}
+
+function forgetDriven(id) {
+  if (driven.delete(id)) saveDriven();
+}
+
+// Called once the port is ours: when it is not, another Dwarfwatch runs these sessions.
+function resumeDriven() {
+  const saved = readJson(drivenFile());
+  state('', 0); // which sessions are open elsewhere now (in the Claude app, a terminal)
+  for (const e of Array.isArray(saved) ? saved : []) {
+    const id = e && typeof e.id === 'string' ? e.id : '';
+    if (!UUID.test(id) || liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) continue;
+    if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) break;
+    const file = transcriptPath(id, '');
+    const cwd = file && cwdOf(file);
+    if (!cwd || !isDir(cwd)) continue; // its transcript or its folder is gone
+    const d = startDriver({ id, cwd, model: pickFrom(DRIVE_MODELS, e.model) || '', effort: pickFrom(DRIVE_EFFORTS, e.effort) || '',
+      mode: pickFrom(DRIVE_MODES, e.mode) || '', resume: true });
+    if (e.busy) { d.interrupted = true; keepDriven(d); }
+  }
+  saveDriven(); // without the ones skipped
 }
 
 const activityOf = (s) => (s ? { at: s.at, ...s.step } : null);
@@ -1750,6 +1806,7 @@ function start() {
     process.exit(2);
   }).listen(PORT, '127.0.0.1', () => {
     console.log(`Dwarfwatch running at http://localhost:${PORT}`);
+    resumeDriven();
   });
 }
 
@@ -1758,7 +1815,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster, recentSessions, endAllDrivers,
+  replyCost, refreshUsage, usage: () => usageScan.summary, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
