@@ -144,6 +144,16 @@
   }
   body.overlay .mine-wrap canvas { flex: none; margin: 0; }
 
+  /* the note the jump (the overlay app's hotkey, or N) shows: which session, and how many are waiting */
+  .jump-note {
+    position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 20; pointer-events: none;
+    max-width: calc(100% - 24px); box-sizing: border-box; padding: 6px 12px; border-radius: 8px;
+    border: 1px solid #c8962c; background: #2a2018; color: #f3e9dc; box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+    font: 12.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .jump-note[hidden] { display: none; }
+  body.overlay .jump-note { top: 40px; } /* under the bar */
   /* mini mode: the overlay without the mine, just a short clickable list of the sessions */
   .mini-list { display: none; }
   body.overlay.mini .mine-wrap { display: none; }
@@ -894,6 +904,7 @@ function render(state) {
   }
   document.title = (nReady ? `(${nReady}) Needs input · ` : '') + 'Dwarfwatch';
   renderOverlay(groups);
+  lastGroups = groups;
   renderUsage(state.usage);
   followHash();
   set($('#live'), nReady ? 'Needs your input: ' + groups.ready.map((g) => g.s.name).join(', ') : 'Nothing needs your input');
@@ -1200,6 +1211,73 @@ function renderMini(groups) {
   }
   for (const [id, row] of miniList.rows) if (!seen.has(id)) { row.remove(); miniList.rows.delete(id); }
 }
+
+// --- jumping to whoever needs you ------------------------------------------------
+// The overlay app's global hotkey ({ type: 'next' } from the app) and N on the page open the session in
+// "Needs your input" that has waited longest; pressing again within JUMP_ROUND_MS moves on to the next,
+// and after the last it starts from the top. "Waiting for you" sessions (finished, nothing asked) are
+// left out. A session Dwarfwatch runs opens in the chat (its Allow/Deny or question at the bottom), a
+// desktop-app session in Claude, anything else at its card.
+const JUMP_ROUND_MS = 10000;
+const jump = { seen: new Set(), at: 0 };
+let lastGroups = null; // the lanes as last drawn
+let hostHotkey = null; // from the overlay app: { key, state: 'on' | 'off' | 'taken' | 'invalid' }
+
+function nextWaiting() {
+  const now = Date.now();
+  if (now - jump.at > JUMP_ROUND_MS) jump.seen.clear();
+  jump.at = now;
+  const queue = (lastGroups ? lastGroups.ready : []).map((g) => g.s).sort((a, b) => sinceOf(a) - sinceOf(b));
+  if (!queue.length) { jump.seen.clear(); jumpNote('Nothing needs you'); return; }
+  let i = queue.findIndex((s) => !jump.seen.has(s.id));
+  if (i < 0) { jump.seen.clear(); i = 0; } // been through them all: from the top
+  const s = queue[i];
+  jump.seen.add(s.id);
+  jumpNote(`${i + 1} of ${queue.length} waiting · ${s.name} · ${fmtAge(now - sinceOf(s))}`);
+  if (s.driven) {
+    if (miniOn && overlayBar && !chatDock) setChatDock(true); // the mini view hides the mine the chat would cover
+    openChat(s.id);
+  } else if (s.openable) {
+    openInClaude(s.id);
+    if (!overlayMode) showCard(s.id);
+  } else jumpToSession(s.id);
+}
+
+let jumpNoteEl = null;
+function jumpNote(text, ms = 3500) {
+  if (!jumpNoteEl) {
+    jumpNoteEl = document.createElement('div');
+    jumpNoteEl.className = 'jump-note';
+    jumpNoteEl.setAttribute('role', 'status');
+    document.body.append(jumpNoteEl);
+  }
+  jumpNoteEl.textContent = text;
+  jumpNoteEl.hidden = false;
+  clearTimeout(jumpNoteEl.timer);
+  jumpNoteEl.timer = setTimeout(() => { jumpNoteEl.hidden = true; }, ms);
+}
+
+if (appHost) {
+  appHost.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'next') nextWaiting();
+    if (m.type === 'hotkey') {
+      hostHotkey = m;
+      if (m.state === 'taken') jumpNote(`${m.key} is taken by another app, so the jump hotkey is off`, 8000);
+      if (m.state === 'invalid') jumpNote(`"${m.key}" in overlay.json is not a hotkey Dwarfwatch understands`, 8000);
+      if (overlayBar) $('.ov-count', overlayBar).title = m.state === 'on' ? `${m.key} jumps to the session that has waited longest for you` : '';
+    }
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'n' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.repeat) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  e.preventDefault();
+  nextWaiting();
+});
 
 function showCard(id) {
   const card = cards.get(id);

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -16,6 +17,8 @@ namespace Dwarfwatch.Overlay;
 /// again when it closes.
 /// Its ❐ button switches to a normal window (title bar, taskbar button, minimize and maximize, not on top,
 /// no snapping) and back; each mode keeps its own spot, and the mode is remembered.
+/// A global hotkey (Win+Shift+D unless overlay.json says otherwise) brings it to the front and tells the
+/// page to open the session that has waited longest for you; pressing it again moves to the next one.
 /// </summary>
 sealed class OverlayForm : Form
 {
@@ -129,6 +132,11 @@ sealed class OverlayForm : Form
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
         core.NavigationCompleted += (_, e) =>
         {
+            if (e.IsSuccess && core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase))
+            {
+                TellPageHotkey(); // the page names the key in its hints, and says so when it is taken
+                return;
+            }
             if (e.IsSuccess || !core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
             // The server is not answering (yet): say so, and try again in a few seconds; less often when
             // the server we started found the port taken by some other program.
@@ -464,19 +472,97 @@ sealed class OverlayForm : Form
         }
     }
 
+    /* ---------- the jump hotkey ---------- */
+    // Registered for this window's handle (so again after a switch of mode, which makes a new window).
+    // Windows lets a program that receives its hotkey take the foreground, so this works from any app.
+
+    const string DefaultHotkey = "Win+Shift+D";
+    const int WM_HOTKEY = 0x0312, HotkeyId = 1;
+    const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
+    string Hotkey => _saved?.Hotkey ?? DefaultHotkey; // "" turns it off
+    bool _hotkeyOn;
+
+    /// <summary>"Win+Shift+D", "Ctrl+Alt+F9" and the like: modifiers, then one key named as in
+    /// System.Windows.Forms.Keys. Null when it is not one.</summary>
+    static (uint Mods, Keys Key)? ParseHotkey(string text)
+    {
+        uint mods = 0;
+        var parts = text.Split('+', StringSplitOptions.TrimEntries);
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            switch (parts[i].ToLowerInvariant())
+            {
+                case "ctrl": case "control": mods |= MOD_CONTROL; break;
+                case "alt": mods |= MOD_ALT; break;
+                case "shift": mods |= MOD_SHIFT; break;
+                case "win": case "windows": mods |= MOD_WIN; break;
+                default: return null;
+            }
+        }
+        var last = parts[^1];
+        if (last.Length == 1 && char.IsDigit(last[0])) last = "D" + last; // "Ctrl+Alt+1": the D1 key
+        if (mods == 0 || !Enum.TryParse<Keys>(last, true, out var key) || (key & Keys.Modifiers) != 0 || key == Keys.None) return null;
+        return (mods, key);
+    }
+
+    void RegisterJumpHotkey()
+    {
+        if (Hotkey.Length == 0) return;
+        var hk = ParseHotkey(Hotkey);
+        _hotkeyOn = hk is { } k && RegisterHotKey(Handle, HotkeyId, k.Mods | MOD_NOREPEAT, (uint)k.Key);
+    }
+
+    void TellPageHotkey()
+    {
+        var state = Hotkey.Length == 0 ? "off" : _hotkeyOn ? "on" : ParseHotkey(Hotkey) is null ? "invalid" : "taken";
+        _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hotkey", key = Hotkey, state }));
+    }
+
+    void OnJumpHotkey()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        Activate();
+        SetForegroundWindow(Handle);
+        _web.Focus();
+        _web.CoreWebView2?.PostWebMessageAsJson("{\"type\":\"next\"}");
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        if (_hotkeyOn) UnregisterHotKey(Handle, HotkeyId);
+        _hotkeyOn = false;
+        base.OnHandleDestroyed(e);
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+
+    [DllImport("user32.dll")]
+    static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
     void SaveBounds()
     {
         var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         var startWindowed = _windowed != Switching; // the mode to start in next: the other one when switching
+        // written out even when it is the default, so the file shows where to change it; one edited into the
+        // file while the app runs is kept (it applies from the next start)
+        var hotkey = LoadSaved()?.Hotkey ?? Hotkey;
         if (_windowed)
         {
             var b = _saved ?? FromRect(DefaultBounds(), Edge.Right | Edge.Bottom); // no overlay spot yet: its default
-            WriteSaved(b with { Windowed = startWindowed, Window = new SavedWindow(r.X, r.Y, r.Width, r.Height, WindowState == FormWindowState.Maximized) });
+            WriteSaved(b with { Windowed = startWindowed, Window = new SavedWindow(r.X, r.Y, r.Width, r.Height, WindowState == FormWindowState.Maximized), Hotkey = hotkey });
         }
-        else WriteSaved(FromRect(WithoutChat(r), _anchor) with { Windowed = startWindowed, Window = _saved?.Window });
+        else WriteSaved(FromRect(WithoutChat(r), _anchor) with { Windowed = startWindowed, Window = _saved?.Window, Hotkey = hotkey });
     }
 
     static SavedBounds FromRect(Rectangle r, Edge anchor) => new(r.X, r.Y, r.Width, r.Height, (int)anchor);
+
+    // plain "+" in the hotkey (the default encoder writes +), as people edit this file by hand
+    static readonly JsonSerializerOptions SaveJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     void WriteSaved(SavedBounds b)
     {
@@ -484,7 +570,7 @@ sealed class OverlayForm : Form
         try
         {
             Directory.CreateDirectory(DataDir);
-            File.WriteAllText(BoundsFile, JsonSerializer.Serialize(b));
+            File.WriteAllText(BoundsFile, JsonSerializer.Serialize(b, SaveJson));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -494,7 +580,8 @@ sealed class OverlayForm : Form
 
     // X to Anchor: the overlay's spot; Anchor: the screen edges it was snapped to (Edge flags), none in files
     // from before snapping. Windowed: start as a normal window, at Window (none until it has been one).
-    sealed record SavedBounds(int X, int Y, int Width, int Height, int Anchor = 0, bool Windowed = false, SavedWindow? Window = null);
+    // Hotkey: the jump hotkey ("Win+Shift+D" when missing, "" for none).
+    sealed record SavedBounds(int X, int Y, int Width, int Height, int Anchor = 0, bool Windowed = false, SavedWindow? Window = null, string? Hotkey = null);
     sealed record SavedWindow(int X, int Y, int Width, int Height, bool Maximized);
 
     /* ---------- snapping to the screen's edges and corners ---------- */
@@ -611,6 +698,7 @@ sealed class OverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        RegisterJumpHotkey();
         if (_windowed) return; // a normal window keeps its title bar
         // Recalculate the frame now, so the caption is gone from the first paint.
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020);
@@ -618,6 +706,7 @@ sealed class OverlayForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_HOTKEY && (int)m.WParam == HotkeyId) { OnJumpHotkey(); return; }
         if (_windowed) { base.WndProc(ref m); return; } // a normal window: no caption tricks, Windows snaps it
         switch (m.Msg)
         {

@@ -90,6 +90,15 @@ maximize, not always on top and no snapping of its own (Windows Snap works as us
 back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
 As a normal window, a docked chat takes its room from the mine instead of widening the window.
 
+**Win+Shift+D**, from any app, brings Dwarfwatch to the front and opens the session that has waited longest
+for your input: a session Dwarfwatch runs opens in the chat with its question or Allow/Deny in view, a
+Claude desktop app session opens in Claude. Press it again within 10 seconds for the next one; a note
+under the bar says which one of how many it is, or that nothing needs you. Sessions that just finished
+("Waiting for you") are left out. To use another key, change `"Hotkey"` in
+`%LOCALAPPDATA%\Dwarfwatch\overlay.json` (for example `"Ctrl+Alt+D"`, or `""` for none); it applies from
+the next start. If another app already has the key, the overlay says so. On the page in a browser, **N**
+does the same within the page.
+
 ## How it works
 
 `server.js` (no dependencies) reads Claude Code's own local files:
