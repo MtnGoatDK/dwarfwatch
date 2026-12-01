@@ -661,7 +661,14 @@
     const placed = layOut(gals);
     const levels = placed.reduce((n, g) => Math.max(n, g.level + 1), 0);
     G.shaftLevels = placed.reduce((n, g) => (g.up ? n : Math.max(n, g.level + 1)), 0);
-    const needRows = LEVEL_TOP + levels * LEVEL_STRIDE;
+    // The next session's spot, as layOut would give it: the side with fewer levels (the right on a tie),
+    // under that side's last gallery. A sign there starts a session (see renderText). The page grows to
+    // show it; the overlay only shows it when it fits, so the mine never shrinks for it.
+    const perSide = { 1: 0, '-1': 0 };
+    for (const g of placed) perSide[g.dir]++;
+    const nextDir = perSide[1] <= perSide[-1] ? 1 : -1;
+    G.next = { dir: nextDir, r0: LEVEL_TOP + perSide[nextDir] * LEVEL_STRIDE };
+    const needRows = LEVEL_TOP + (fit ? levels : Math.max(levels, perSide[nextDir] + 1)) * LEVEL_STRIDE;
     if (fit) {
       // overlay: the biggest pixel scale at which every tunnel fits the window...
       G.scale = [3, 2, 1].find((s) => Math.floor(cw / (TILE * s)) >= 16 && needRows * TILE * s <= ch) || 1;
@@ -2009,6 +2016,25 @@
       }
       G.signs.push({ x, y, w, h, id });
     }
+    G.newSign = null;
+    if (G.next && G.hooks.onNew && (G.next.r0 + 3) <= G.rows) {
+      const hot = !!(G.hover && G.hover.newSession);
+      c.font = tiny ? '600 9px system-ui, sans-serif' : '600 11px system-ui, sans-serif';
+      const label = '＋ New session', w = c.measureText(label).width + 16, h = tiny ? 13 : 18;
+      const x = G.next.dir > 0 ? (G.SX + 1.6) * TILE * S : (G.SX - 0.6) * TILE * S - w;
+      const y = G.next.r0 * TILE * S + (tiny ? 1 : 4);
+      c.fillStyle = hot ? 'rgba(90, 61, 39, .95)' : 'rgba(58, 42, 30, .55)';
+      roundRect(c, x, y, w, h, 3); c.fill();
+      c.save();
+      c.setLineDash([3, 3]);
+      c.strokeStyle = hot ? '#e0aa38' : 'rgba(200, 150, 44, .6)';
+      c.lineWidth = 1;
+      roundRect(c, x + 0.5, y + 0.5, w - 1, h - 1, 3); c.stroke();
+      c.restore();
+      c.fillStyle = hot ? '#ffe9b8' : 'rgba(246, 234, 216, .75)';
+      c.fillText(label, x + 8, y + h / 2 - 0.5);
+      G.newSign = { x, y, w, h };
+    }
     for (const d of G.dwarves.values()) {
       if (!visible(d)) continue;
       const fx = d.x * S, fy = d.y * S;
@@ -2077,7 +2103,12 @@
       c.fillText('No Claude sessions are running', G.tilesX * TILE * S / 2, (GRASS + 1.6) * TILE * S);
       c.font = '12px system-ui, sans-serif';
       c.fillStyle = '#b3a594';
-      c.fillText('Start Claude Code, or press ＋ to start a session here', G.tilesX * TILE * S / 2, (GRASS + 3.2) * TILE * S);
+      // under the title, and above the new-session sign when there is room between them (not at 1:1 pixels)
+      const hintY = (GRASS + 1.6) * TILE * S + 18;
+      if (!G.newSign || hintY + 10 < G.newSign.y) {
+        c.fillText(G.newSign ? 'Start Claude Code, or start a session here with the sign below' : 'Start Claude Code, or press ＋ to start a session here',
+          G.tilesX * TILE * S / 2, hintY);
+      }
       c.textAlign = 'start';
     }
   }
@@ -2151,6 +2182,10 @@
       if (visible(d) && Math.abs(d.x - ix) <= d.spec.w / 2 && iy >= d.y - d.spec.h - 2 && iy <= d.y + 1 && (!hit || d.y >= hit.y)) hit = d;
     }
     if (hit) return { text: hit.tip, session: hit.sessionId };
+    const ns = G.newSign;
+    if (ns && cx >= ns.x && cx <= ns.x + ns.w && cy >= ns.y && cy <= ns.y + ns.h) {
+      return { text: 'Start a new Claude session here: pick a folder and type what it should do', newSession: true };
+    }
     for (const s of G.signs) {
       if (cx >= s.x && cx <= s.x + s.w && cy >= s.y && cy <= s.y + s.h) {
         const g = G.galleries.get(s.id);
@@ -2366,6 +2401,7 @@
     G.canvas.addEventListener('click', () => {
       if (!G.hover) return;
       if (G.hover.lodge) { if (G.hooks.onLodge) G.hooks.onLodge(); }
+      else if (G.hover.newSession) { if (G.hooks.onNew) G.hooks.onNew(); }
       else if (G.hover.store) { if (G.hooks.onStore) G.hooks.onStore(); }
       else if (G.hooks.onSelect) G.hooks.onSelect(G.hover.session);
     });

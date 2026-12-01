@@ -1400,6 +1400,7 @@ Mine.init(mineEl, {
   onSelect: (id) => openChat(id), // a dwarf or a tunnel sign: that session's conversation
   onLodge() { openCrew(); }, // the tavern: the whole crew
   onStore() { openLedger(); }, // the ore store: what the work cost
+  onNew() { openNewSession(); }, // the sign where the next session's tunnel would go
   // ore: a lump landing in a cart, and a load tipped onto the store. Only the view the server picked to
   // report calls these (see server.js); the server keeps the carts and the store.
   onMine(session, tier, done) { postOre({ op: 'mine', session, tier, n: 1 }, done); },

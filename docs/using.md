@@ -34,6 +34,9 @@ Everything Dwarfwatch shows and lets you do, in detail. For what it is and how t
   restyled in the tavern.
 - **Ore.** Mined ore fills each tunnel's cart; full carts are hauled up by the windlass onto an ore store
   that grows over time. No ore is lost to restarts or closed sessions.
+- **The next tunnel:** a dashed **＋ New session** sign marks where the next session's gallery would be
+  dug; a click on it starts one there (like **＋** in the bar). The page makes room for it; the overlay
+  shows it when it fits.
 - **The ledger:** click the ore store (or **⚖ Ledger** on the full page) for tokens and cost per project
   and per session (see [below](#the-ledger)).
 - **Day and night** follow your working hours (set them in ⚙ Settings), with sunrise, sunset and a
