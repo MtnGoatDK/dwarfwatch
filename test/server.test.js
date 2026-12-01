@@ -731,7 +731,7 @@ test('http: a session started with model, effort and mode, then changed while it
     assert.equal((await post('start', { cwd, text: 'hi', effort: 'huge' })).status, 409, 'only known effort levels');
     assert.equal((await post('start', { cwd, text: 'hi', mode: 'bypassPermissions' })).status, 409, 'no bypass from a web page');
     const { id } = JSON.parse((await post('start', { cwd, text: 'hi', model: 'haiku', effort: 'low', mode: 'plan' })).body);
-    let c = await until(id, (x) => x.model, 'the model to be known');
+    let c = await until(id, (x) => x.model === 'claude-haiku-5-5', 'the CLI to name the model');
     assert.deepEqual([c.model, c.effort, c.mode], ['claude-haiku-5-5', 'low', 'plan']);
     const args = JSON.parse(fs.readFileSync(FAKE_LOG, 'utf8').split('\n')[0]).args;
     assert.equal(args[args.indexOf('--effort') + 1], 'low');
@@ -924,6 +924,7 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     assert.equal(c.driven, true);
     assert.equal(c.canSend, true);
     assert.equal(c.interrupted, true);
+    assert.equal(c.model, 'sonnet', 'the model it was resumed with, before the CLI has named it');
     assert.equal((await post('send', { id: cut, text: 'Continue where you left off.' })).status, 200);
     c = await until(cut, (x) => x.pending && x.pending.length === 1, 'the continued turn');
     assert.equal(c.interrupted, false);

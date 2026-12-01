@@ -613,7 +613,9 @@ function controlOf(sessionId) {
     error: d.error || '',
     ended: !!d.ended,
     interrupted: d.interrupted && !d.busy && !d.ended,
-    model: d.model, // the model's full name as the CLI reports it, '' until it has said
+    // the model's full name as the CLI reports it (after the first message), or until then the one picked
+    // (an alias, also for a session resumed after a restart); '' for your default
+    model: d.model || d.asked || '',
     effort: d.effort, // what was asked for, '' for your default
     mode: d.mode,
   };
