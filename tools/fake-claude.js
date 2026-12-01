@@ -1,7 +1,8 @@
 'use strict';
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
-// Each message asks to use the Write tool; an answer ends the turn; an interrupt stops it; /effort is
+// Each message asks to use the Write tool (one starting with "ask" asks two questions with
+// AskUserQuestion instead); an answer ends the turn; an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed. Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
@@ -43,6 +44,17 @@ process.stdin.on('data', (chunk) => {
       if (/^\/effort /.test(m.message.content)) { // a command: answered at once, no tools
         out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Set effort level to ' + m.message.content.slice(8) }] } });
         out({ type: 'result', subtype: 'success', is_error: false, result: 'Set effort level' });
+        continue;
+      }
+      if (/^ask\b/.test(m.message.content)) { // Claude's AskUserQuestion, as the CLI hands it over for an answer
+        out({ type: 'control_request', request_id: 'r-' + ++next, request: {
+          subtype: 'can_use_tool', tool_name: 'AskUserQuestion', display_name: 'AskUserQuestion',
+          input: { questions: [
+            { question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] },
+            { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'S', description: '' }, { label: 'L', description: '' }] },
+          ] },
+          tool_use_id: 'toolu_' + next, requires_user_interaction: true,
+        } });
         continue;
       }
       out({ type: 'control_request', request_id: 'r-' + ++next, request: {

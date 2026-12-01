@@ -836,3 +836,60 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     server.close();
   }
 });
+
+test("http: Claude's questions (AskUserQuestion) are shown with their options and answered from the chat", async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const logged = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const cwd = path.join(tmp, 'drive-ask');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'ask me' })).body);
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the questions');
+    // the tool is no longer turned off
+    const args = logged().filter((m) => m.args && m.args.includes(id)).pop().args;
+    assert.ok(!args.includes('AskUserQuestion'), 'not disallowed');
+    const q = c.pending[0];
+    assert.equal(q.kind, 'question');
+    assert.deepEqual(q.questions, [
+      { question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] },
+      { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'S', description: '' }, { label: 'L', description: '' }] },
+    ]);
+
+    // every question needs an answer
+    assert.equal((await post('answer', { id, request: q.id, decision: 'answer', answers: ['Blue'] })).status, 409);
+    assert.equal((await post('answer', { id, request: q.id, decision: 'answer', answers: ['Blue', '  '] })).status, 409);
+    assert.equal((await post('answer', { id, request: q.id, decision: 'answer', answers: 'Blue' })).status, 409);
+    assert.equal((await control(id)).pending.length, 1, 'still asked');
+    // answered: keyed by the question text, the input passed back with them
+    assert.equal((await post('answer', { id, request: q.id, decision: 'answer', answers: [' Blue ', 'S, L, XXL'] })).status, 200);
+    await until(id, (x) => !x.busy, 'the turn to end');
+    const answer = logged().filter((m) => m.type === 'control_response').pop();
+    assert.equal(answer.response.request_id, q.id);
+    assert.equal(answer.response.response.behavior, 'allow');
+    assert.deepEqual(answer.response.response.updatedInput.answers, { 'Which colour?': 'Blue', 'Which sizes?': 'S, L, XXL' });
+    assert.equal(answer.response.response.updatedInput.questions.length, 2);
+    assert.equal((await post('answer', { id, request: q.id, decision: 'answer', answers: ['Red', 'S'] })).status, 409, 'answered once');
+
+    // skipped: Claude is told you did not answer
+    await post('send', { id, text: 'ask again' });
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the next questions');
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'deny' })).status, 200);
+    await until(id, (x) => !x.busy, 'the turn to end');
+    const skipped = logged().filter((m) => m.type === 'control_response').pop();
+    assert.equal(skipped.response.response.behavior, 'deny');
+    assert.match(skipped.response.response.message, /skipped/);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});

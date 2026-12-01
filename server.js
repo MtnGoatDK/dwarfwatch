@@ -500,6 +500,7 @@ const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
 const modeName = (m) => (m === 'default' ? 'manual' : String(m || ''));
 const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
 const DRIVE_TEXT_MAX = 100000;     // characters in one message
+const DRIVE_ANSWER_MAX = 5000;     // characters in one answer to one of Claude's questions
 // Images you paste or drop into a message: the types and size the Claude API takes, and a total that keeps
 // a message well under its request limit. The page shrinks bigger ones before it sends them.
 const DRIVE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -534,7 +535,8 @@ function controlOf(sessionId) {
     canSend: !d.ended,
     busy: d.busy,
     cwd: d.cwd,
-    pending: [...d.pending.values()].map((p) => ({ id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
+    pending: [...d.pending.values()].map((p) => (p.kind === 'question' ? { id: p.id, kind: 'question', questions: p.questions, at: p.at }
+      : { id: p.id, tool: p.tool, detail: p.detail, input: p.preview, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
     interrupted: d.interrupted && !d.busy && !d.ended,
@@ -542,6 +544,26 @@ function controlOf(sessionId) {
     effort: d.effort, // what was asked for, '' for your default
     mode: d.mode,
   };
+}
+
+// Claude's AskUserQuestion, as the CLI sends it for an answer: { questions: [{ question, header,
+// multiSelect, options: [{ label, description }] }] }. Only what the chat shows, and only text; null when
+// it is not that shape (then it is shown as an ordinary permission prompt).
+function questionsOf(input) {
+  const list = input && Array.isArray(input.questions) ? input.questions : null;
+  if (!list || !list.length || list.length > 10) return null;
+  const out = [];
+  for (const q of list) {
+    if (!q || typeof q.question !== 'string' || !q.question.trim() || !Array.isArray(q.options)) return null;
+    out.push({
+      question: clip(q.question, 1000),
+      header: typeof q.header === 'string' ? clip(q.header, 40) : '',
+      multiSelect: q.multiSelect === true,
+      options: q.options.slice(0, 20).filter((o) => o && typeof o.label === 'string' && o.label)
+        .map((o) => ({ label: clip(o.label, 200), description: typeof o.description === 'string' ? clip(o.description, 500) : '' })),
+    });
+  }
+  return out;
 }
 
 // The part of a tool's input worth showing before you allow it: a command, a path, an edit.
@@ -555,8 +577,7 @@ function inputPreview(input) {
 
 function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--permission-prompt-tool', 'stdio',
-    '--disallowedTools', 'AskUserQuestion', // its questions need the app's UI; here Claude asks in its reply
+    '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
     resume ? '--resume' : '--session-id', id];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
@@ -610,6 +631,11 @@ function driverLine(d, line) {
   if (!m || typeof m !== 'object') return;
   if (m.type === 'control_request' && m.request && m.request.subtype === 'can_use_tool') {
     const r = m.request;
+    const questions = r.tool_name === 'AskUserQuestion' ? questionsOf(r.input) : null;
+    if (questions) {
+      d.pending.set(String(m.request_id), { id: String(m.request_id), kind: 'question', tool: 'AskUserQuestion', questions, input: r.input, at: Date.now() });
+      return;
+    }
     d.pending.set(String(m.request_id), {
       id: String(m.request_id),
       tool: String(r.display_name || r.tool_name || 'a tool').replace(/^mcp__(.+?)__/, '$1: '),
@@ -745,6 +771,27 @@ function driveAnswer(body) {
   const d = drivers.get(body.id);
   const p = d && d.pending.get(String(body.request));
   if (!p) return 'That question has already been answered.';
+  if (p.kind === 'question') {
+    // The page sends one answer per question, in order: the picked labels joined with ", ", or what you
+    // typed. The CLI takes them as { <question text>: <answer> } (as the Agent SDK answers it). Skipping
+    // tells Claude you did not answer.
+    let response;
+    if (body.decision === 'deny') {
+      response = { behavior: 'deny', message: 'The user skipped these questions in Dwarfwatch. Carry on without the answers, or ask in your reply.' };
+    } else {
+      const given = Array.isArray(body.answers) ? body.answers : [];
+      const answers = {};
+      for (const [i, q] of p.input.questions.entries()) {
+        const a = typeof given[i] === 'string' ? given[i].trim() : '';
+        if (!a || a.length > DRIVE_ANSWER_MAX) return 'Answer each question.';
+        answers[q.question] = a;
+      }
+      response = { behavior: 'allow', updatedInput: { ...p.input, answers } };
+    }
+    d.pending.delete(p.id);
+    writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });
+    return '';
+  }
   d.pending.delete(p.id);
   const response = body.decision === 'deny'
     ? { behavior: 'deny', message: 'The user denied this in Dwarfwatch.' }

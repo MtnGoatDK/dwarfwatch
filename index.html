@@ -480,18 +480,36 @@
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
   .ch-stop, .ch-resume { padding: 2px 10px; }
-  .ch-ask { max-height: 55%; overflow: auto; }
+  .ch-ask { padding-bottom: 4px; }
   .ch-ask:empty { display: none; }
   .ch-askcard { margin: 8px 12px; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
   .ch-askhead { color: #ffe9b8; overflow-wrap: anywhere; }
   .ch-askhead b { color: #fff3dc; }
   .ch-askcard pre {
-    margin: 8px 0 0; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 6px;
+    margin: 8px 0 0; padding: 8px 10px; border-radius: 6px;
     background: #0e0b08; border: 1px solid #2c231d; white-space: pre-wrap; overflow-wrap: anywhere;
   }
   .ch-askcard code { font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #e8dccb; }
-  .ch-askrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  /* the answers stay in sight while you scroll through a long card */
+  .ch-askrow {
+    display: flex; flex-wrap: wrap; gap: 6px; margin: 10px -12px -10px; padding: 8px 12px 10px;
+    position: sticky; bottom: 0; background: #221a12; border-radius: 0 0 10px 10px;
+  }
   .ch-askrow .tv-btn { white-space: normal; text-align: left; }
+  /* Claude's questions (AskUserQuestion) */
+  .ch-q { margin-top: 8px; }
+  .ch-q + .ch-q { margin-top: 12px; padding-top: 10px; border-top: 1px solid #3a2e24; }
+  .ch-qtag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: #3a2e24; color: #e8c27a; font-size: 11px; }
+  .ch-qhint { margin-top: 2px; color: #8a7d6e; font-size: 11px; }
+  .ch-qopts { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+  .ch-qopt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; white-space: normal; font-weight: 600; }
+  .ch-qopt[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; box-shadow: inset 3px 0 0 #c8962c; }
+  .ch-qdesc { color: #b3a594; font-weight: 400; font-size: 11.5px; }
+  .ch-qother {
+    box-sizing: border-box; width: 100%; margin-top: 6px; padding: 5px 9px; border-radius: 6px;
+    border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc; font: 12.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .ch-qother:focus { outline: none; border-color: #c8962c; }
   .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-compose[hidden] { display: none; }
   .ch-compose textarea {
@@ -1261,13 +1279,13 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="ch-new" hidden></div>' +
-    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div></div>' +
+    // Claude's questions go at the end of the conversation, in its scroller, so they always have room
+    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-ask"></div></div>' +
     '<div class="ch-bottom">' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
-      '<div class="ch-ask"></div>' +
       '<div class="ch-opts" hidden>' +
         '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
         '<select class="ch-opt" data-kind="effort" aria-label="Effort" title="Effort: how hard Claude thinks"></select>' +
@@ -1797,7 +1815,82 @@ function suggestionText(list) {
   return 'Allow, and ' + parts.join('; ');
 }
 
+// Claude's questions (AskUserQuestion): an option per question (or several, where it says so), or your
+// own words, sent together; or skipped, which tells Claude you did not answer.
+function questionEl(p) {
+  const card = make('div', 'ch-askcard');
+  card.append(make('div', 'ch-askhead', p.questions.length > 1 ? 'Claude has some questions for you' : 'Claude has a question for you'));
+  const picks = p.questions.map(() => new Set()), own = [];
+  const send = make('button', 'tv-btn primary', p.questions.length > 1 ? 'Send answers' : 'Send answer');
+  const answerOf = (i) => {
+    const typed = own[i].value.trim();
+    return [...p.questions[i].options.map((o) => o.label).filter((l) => picks[i].has(l)), ...(typed ? [typed] : [])].join(', ');
+  };
+  const update = () => { send.disabled = p.questions.some((_, i) => !answerOf(i)); };
+  p.questions.forEach((q, i) => {
+    const block = make('div', 'ch-q');
+    const head = make('div', 'ch-askhead');
+    if (q.header) head.append(make('span', 'ch-qtag', q.header));
+    head.append(make('b', '', q.question));
+    block.append(head);
+    if (q.multiSelect) block.append(make('div', 'ch-qhint', 'Pick one or more'));
+    const opts = make('div', 'ch-qopts');
+    const other = make('input', 'ch-qother');
+    const mark = () => { for (const b of opts.children) b.setAttribute('aria-pressed', String(picks[i].has(b.dataset.label))); };
+    for (const o of q.options) {
+      const b = make('button', 'tv-btn ch-qopt');
+      b.type = 'button';
+      b.dataset.label = o.label;
+      b.append(make('span', '', o.label));
+      if (o.description) b.append(make('span', 'ch-qdesc', o.description));
+      b.addEventListener('click', () => {
+        if (q.multiSelect) { if (!picks[i].delete(o.label)) picks[i].add(o.label); }
+        else { const was = picks[i].has(o.label); picks[i].clear(); if (!was) { picks[i].add(o.label); other.value = ''; } }
+        mark();
+        update();
+      });
+      opts.append(b);
+    }
+    mark();
+    other.type = 'text';
+    other.maxLength = 5000;
+    other.placeholder = q.options.length ? 'Or type your own answer' : 'Your answer';
+    other.ariaLabel = 'Your own answer to: ' + q.question;
+    other.addEventListener('input', () => {
+      if (!q.multiSelect && other.value.trim()) { picks[i].clear(); mark(); } // one answer: yours instead of an option
+      update();
+    });
+    other.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && !send.disabled) { e.preventDefault(); send.click(); } });
+    own.push(other);
+    block.append(opts, other);
+    card.append(block);
+  });
+  const row = make('div', 'ch-askrow');
+  const go = async (decision, btn) => {
+    const label = btn.textContent;
+    for (const el of card.querySelectorAll('button, input')) el.disabled = true;
+    btn.textContent += '…';
+    const out = await sessionAction('answer', { id: chat.id, request: p.id, decision, ...(decision === 'answer' ? { answers: p.questions.map((_, i) => answerOf(i)) } : {}) });
+    if (!out.error) return;
+    chatError(out.error);
+    for (const el of card.querySelectorAll('button, input')) el.disabled = false;
+    btn.textContent = label;
+    update();
+  };
+  send.type = 'button';
+  send.addEventListener('click', () => go('answer', send));
+  const skip = make('button', 'tv-btn', 'Skip');
+  skip.type = 'button';
+  skip.title = 'Tell Claude you are not answering these';
+  skip.addEventListener('click', () => go('deny', skip));
+  row.append(send, skip);
+  card.append(row);
+  update();
+  return card;
+}
+
 function askEl(p) {
+  if (p.kind === 'question') return questionEl(p);
   const card = make('div', 'ch-askcard');
   const head = make('div', 'ch-askhead');
   head.append('Claude wants to use ', make('b', '', p.tool), p.detail ? ': ' : '', p.detail ? make('span', 'ch-detail', p.detail) : '');

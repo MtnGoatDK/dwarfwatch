@@ -123,6 +123,9 @@ type into them from the chat panel:
 - when Claude wants to run a command or edit a file you have not allowed, the question shows in the
   chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
   the session) and **Deny**; the dwarf climbs up for it like for any question;
+- when Claude asks you something with its question tool (`AskUserQuestion`), the questions show in the chat
+  with their options: pick one (or several, where it says so) or type your own answer, then **Send**;
+  **Skip** tells Claude you are not answering;
 - they write their transcripts like any session, so they are dwarves in the mine and can be opened in
   the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it;
 - they get a name: the CLI only names headless sessions after their folder ("dwarfwatch-3"), so
@@ -143,10 +146,9 @@ command again when you continue, asking first as usual). Sessions you **End**, o
 themselves, and ones you have since opened in the Claude app are not resumed.
 
 This needs the CLI installed and logged in once (`claude auth login`, the same account as the desktop
-app); Dwarfwatch never sees your credentials. Claude's `AskUserQuestion` tool is turned off in these
-sessions, so it asks in its reply instead. The way the CLI asks for permission over its pipes
-(`--permission-prompt-tool stdio`) is what the Agent SDK uses but is not documented on its own, so a CLI
-update could change it. Starting and steering sessions runs code on your machine, so those requests are
+app); Dwarfwatch never sees your credentials. The way the CLI asks for permission and hands over Claude's
+questions over its pipes (`--permission-prompt-tool stdio`) is what the Agent SDK uses but is not
+documented on its own, so a CLI update could change it. Starting and steering sessions runs code on your machine, so those requests are
 only accepted from Dwarfwatch's own page (a custom header, our own origin and Host, and POST only).
 
 It serves the page and a small JSON API on `127.0.0.1` only. `mine.js` is the canvas engine that draws
