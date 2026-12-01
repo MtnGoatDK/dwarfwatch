@@ -513,7 +513,7 @@
   .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-compose[hidden] { display: none; }
   .ch-compose textarea {
-    flex: 1; min-width: 0; resize: none; max-height: 180px; padding: 7px 10px; border-radius: 8px;
+    flex: 1; min-width: 0; resize: none; max-height: 180px; overflow-y: hidden; padding: 7px 10px; border-radius: 8px;
     border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .ch-compose textarea:focus { outline: none; border-color: #c8962c; }
@@ -1293,8 +1293,8 @@ const chatPanel = (() => {
       '</div>' +
       '<form class="ch-compose" hidden><div class="ch-tray" aria-label="Images to send"></div>' +
         '<button type="button" class="tv-btn ch-attachbtn" title="Attach images (you can also paste or drop them here)" aria-label="Attach images">+</button>' +
-        '<textarea rows="1" aria-label="Message to Claude"' +
-        ' placeholder="Reply to Claude… (Enter sends, Shift+Enter for a new line)"></textarea>' +
+        '<textarea rows="1" aria-label="Message to Claude" title="Enter sends, Shift+Enter starts a new line"' +
+        ' placeholder="Reply to Claude…"></textarea>' +
         '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
       '<div class="ch-foot"><span class="ch-foot-text"></span> ' +
         '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button></div>' +
@@ -1682,7 +1682,17 @@ for (const type of ['dragover', 'drop']) {
 
 const chatImageUrl = (n, i) => new URL('/api/chat/image?id=' + encodeURIComponent(chat.id) + '&g=' + chat.gen + '&n=' + n + '&i=' + i, location.href).href;
 
-const fitBox = (box) => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 180) + 'px'; };
+// Grows with what you type, and scrolls only once it is at its tallest. Empty (or hidden, when there is
+// nothing to measure), it goes back to one line. The box is border-box, so its border goes on top of
+// scrollHeight; without it the box came out 2px short and showed a scrollbar.
+const fitBox = (box) => {
+  box.style.height = '';
+  box.style.overflowY = '';
+  if (!box.value || !box.clientHeight) return;
+  const want = box.scrollHeight + box.offsetHeight - box.clientHeight;
+  box.style.height = Math.min(want, 180) + 'px';
+  if (want > 180) box.style.overflowY = 'auto';
+};
 
 async function sendChat() {
   const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
