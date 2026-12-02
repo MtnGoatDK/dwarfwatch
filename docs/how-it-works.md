@@ -35,7 +35,9 @@ it writes its transcript and session file like any session, so it shows up as a 
 reads it as usual.
 
 With `--permission-prompt-tool stdio` the CLI asks Dwarfwatch, over the same pipes, before it uses a tool
-you have not allowed, and hands over Claude's questions (`AskUserQuestion`) the same way. That is what the
+you have not allowed, and hands over Claude's questions (`AskUserQuestion`) and the end of planning
+(`ExitPlanMode`, with the plan) the same way. An approved plan is answered with a `setMode` permission
+update, which switches the session to the mode you picked. That is what the
 Agent SDK uses, but it is not documented on its own, so a CLI update could change it. For an Edit or Write,
 the server reads the file as it is now to show the change as a diff (the line diff is the one from
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown)).

@@ -535,6 +535,9 @@
     position: sticky; bottom: 0; background: #221a12; border-radius: 0 0 10px 10px;
   }
   .ch-askrow .tv-btn { white-space: normal; text-align: left; }
+  /* a plan to approve: Claude's Markdown, readable at length */
+  .ch-plan { margin-top: 8px; padding: 8px 12px; border-radius: 6px; background: #17120e; border: 1px solid #3a2e24; color: #e8dccb; }
+  .ch-plancard .ch-qother { resize: vertical; }
   /* Claude's questions (AskUserQuestion) */
   .ch-q { margin-top: 8px; }
   .ch-q + .ch-q { margin-top: 12px; padding-top: 10px; border-top: 1px solid #3a2e24; }
@@ -2060,8 +2063,48 @@ function questionEl(p) {
   return card;
 }
 
+// The end of planning (ExitPlanMode): the plan as Markdown, approved with the mode to carry on in, or sent
+// back with what should change (the session then stays in plan mode).
+const PLAN_APPROVALS = [
+  ['acceptEdits', 'Approve, accept edits', 'Carry on, making edits without asking each time'],
+  ['manual', 'Approve, ask first', 'Carry on, asking before each edit and command'],
+];
+function planEl(p) {
+  const card = make('div', 'ch-askcard ch-plancard');
+  card.append(make('div', 'ch-askhead', "Claude's plan is ready for you"));
+  const body = make('div', 'ch-reply ch-plan');
+  renderMarkdown(body, p.plan);
+  const note = make('textarea', 'ch-qother');
+  note.rows = 2;
+  note.placeholder = 'Not yet? Say what should change…';
+  note.setAttribute('aria-label', 'What should change in the plan');
+  const row = make('div', 'ch-askrow');
+  const go = async (btn, extra) => {
+    for (const b of row.querySelectorAll('button')) b.disabled = true;
+    btn.textContent += '…';
+    const out = await sessionAction('answer', { id: chat.id, request: p.id, ...extra });
+    if (out.error) { chatError(out.error); for (const b of row.querySelectorAll('button')) b.disabled = false; btn.textContent = btn.textContent.replace(/…$/, ''); }
+  };
+  PLAN_APPROVALS.forEach(([mode, label, help], i) => {
+    const b = make('button', 'tv-btn' + (i === 0 ? ' primary' : ''), label);
+    b.type = 'button';
+    b.title = help;
+    b.addEventListener('click', () => go(b, { decision: 'allow', mode }));
+    row.append(b);
+  });
+  const back = make('button', 'tv-btn', 'Keep planning');
+  back.type = 'button';
+  back.title = 'Send the plan back; what you typed above goes with it';
+  back.addEventListener('click', () => go(back, { decision: 'deny', feedback: note.value }));
+  note.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); back.click(); } });
+  row.append(back);
+  card.append(body, note, row);
+  return card;
+}
+
 function askEl(p) {
   if (p.kind === 'question') return questionEl(p);
+  if (p.kind === 'plan') return planEl(p);
   const card = make('div', 'ch-askcard');
   const head = make('div', 'ch-askhead');
   head.append('Claude wants to use ', make('b', '', p.tool), p.detail ? ': ' : '', p.detail ? make('span', 'ch-detail', p.detail) : '');

@@ -605,6 +605,7 @@ const DRIVE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // --effort; no
 // default. The CLI reports manual as "default".
 const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
 const modeName = (m) => (m === 'default' ? 'manual' : String(m || ''));
+const PLAN_NEXT_MODES = ['acceptEdits', 'manual', 'auto']; // what an approved plan carries on in
 const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
 const DRIVE_TEXT_MAX = 100000;     // characters in one message
 const DRIVE_ANSWER_MAX = 5000;     // characters in one answer to one of Claude's questions
@@ -695,6 +696,7 @@ function controlOf(sessionId) {
     busy: d.busy,
     cwd: d.cwd,
     pending: [...d.pending.values()].map((p) => (p.kind === 'question' ? { id: p.id, kind: 'question', questions: p.questions, at: p.at }
+      : p.kind === 'plan' ? { id: p.id, kind: 'plan', plan: p.plan, at: p.at }
       : { id: p.id, tool: p.tool, detail: p.detail, input: p.preview, change: p.change, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
@@ -796,6 +798,11 @@ function driverLine(d, line) {
     const questions = r.tool_name === 'AskUserQuestion' ? questionsOf(r.input) : null;
     if (questions) {
       d.pending.set(String(m.request_id), { id: String(m.request_id), kind: 'question', tool: 'AskUserQuestion', questions, input: r.input, at: Date.now() });
+      return;
+    }
+    // the end of planning: the plan (Markdown) to approve, with the mode to carry on in, or to send back
+    if (r.tool_name === 'ExitPlanMode' && r.input && typeof r.input.plan === 'string' && r.input.plan.trim()) {
+      d.pending.set(String(m.request_id), { id: String(m.request_id), kind: 'plan', tool: 'ExitPlanMode', plan: cut(r.input.plan.trim()), input: r.input, at: Date.now() });
       return;
     }
     d.pending.set(String(m.request_id), {
@@ -951,6 +958,24 @@ function driveAnswer(body) {
         answers[q.question] = a;
       }
       response = { behavior: 'allow', updatedInput: { ...p.input, answers } };
+    }
+    d.pending.delete(p.id);
+    writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });
+    return '';
+  }
+  if (p.kind === 'plan') {
+    // Approving says which mode to carry on in (the CLI switches to it, as Claude Code's own "Yes, and
+    // auto-accept edits" does); sending it back keeps the session planning, with what you want changed.
+    let response;
+    if (body.decision === 'deny') {
+      const feedback = typeof body.feedback === 'string' ? body.feedback.trim() : '';
+      if (feedback.length > DRIVE_ANSWER_MAX) return 'That is too long; shorten what should change.';
+      response = { behavior: 'deny', message: feedback
+        ? 'The user did not approve the plan yet and wants changes: ' + feedback + '\nRevise the plan and present it again.'
+        : 'The user did not approve the plan. Stay in plan mode and ask what they want changed.' };
+    } else {
+      const mode = PLAN_NEXT_MODES.includes(body.mode) ? body.mode : 'acceptEdits';
+      response = { behavior: 'allow', updatedInput: p.input, updatedPermissions: [{ type: 'setMode', mode: mode === 'manual' ? 'default' : mode, destination: 'session' }] };
     }
     d.pending.delete(p.id);
     writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });

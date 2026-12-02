@@ -1092,6 +1092,68 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
   }
 });
 
+test('http: a plan (ExitPlanMode) is shown to approve with the mode to carry on in, or sent back with changes', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const lastAnswer = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.type === 'control_response').pop();
+  const cwd = path.join(tmp, 'drive-plan');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, mode: 'plan', text: 'plan it' })).body);
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the plan');
+    assert.equal(c.mode, 'plan');
+    const p = c.pending[0];
+    assert.deepEqual({ ...p, at: 0 }, { id: p.id, kind: 'plan', plan: '## Plan\n1. Write **hello.txt**\n2. Read it back', at: 0 }, 'the plan itself, not its JSON');
+
+    // sent back: Claude gets what should change, and stays in plan mode
+    assert.equal((await post('answer', { id, request: p.id, decision: 'deny', feedback: 'x'.repeat(5001) })).status, 409, 'too long');
+    assert.equal((await post('answer', { id, request: p.id, decision: 'deny', feedback: ' Also delete it after. ' })).status, 200);
+    c = await until(id, (x) => !x.busy, 'the turn to end');
+    const back = lastAnswer().response.response;
+    assert.equal(back.behavior, 'deny');
+    assert.match(back.message, /wants changes: Also delete it after\.\nRevise the plan/);
+    assert.equal(c.mode, 'plan');
+
+    // sent back without a word: Claude asks what to change
+    await post('send', { id, text: 'plan again' });
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the next plan');
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'deny' })).status, 200);
+    await until(id, (x) => !x.busy, 'the turn to end');
+    assert.match(lastAnswer().response.response.message, /ask what they want changed/);
+
+    // approved, asking first: the input goes back as it was, and the session carries on in manual
+    await post('send', { id, text: 'plan once more' });
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the third plan');
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'allow', mode: 'manual' })).status, 200);
+    c = await until(id, (x) => !x.busy, 'the turn to end');
+    const yes = lastAnswer().response.response;
+    assert.equal(yes.behavior, 'allow');
+    assert.equal(yes.updatedInput.planFilePath, '/home/x/.claude/plans/a-plan.md');
+    assert.deepEqual(yes.updatedPermissions, [{ type: 'setMode', mode: 'default', destination: 'session' }]);
+    assert.equal(c.mode, 'manual');
+
+    // approved with a mode that is not offered: accept edits
+    await post('send', { id, text: 'plan the last' });
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the last plan');
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'allow', mode: 'bypassPermissions' })).status, 200);
+    c = await until(id, (x) => !x.busy, 'the turn to end');
+    assert.deepEqual(lastAnswer().response.response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]);
+    assert.equal(c.mode, 'acceptEdits');
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test("http: Claude's questions (AskUserQuestion) are shown with their options and answered from the chat", async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

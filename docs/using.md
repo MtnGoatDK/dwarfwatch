@@ -119,6 +119,10 @@ runs those sessions itself through the Claude Code CLI, so you can type into the
 - when Claude asks you something with its question tool (`AskUserQuestion`), the questions show in the chat
   with their options: pick one (or several, where it says so) or type your own answer, then **Send**;
   **Skip** tells Claude you are not answering;
+- when a session in Plan mode is done planning, its plan shows in the chat, laid out like Claude's replies.
+  **Approve, accept edits** or **Approve, ask first** lets Claude start, in that permission mode (the
+  picker follows); **Keep planning** sends the plan back with what you typed in the box above it, and the
+  session stays in Plan mode;
 - they write their transcripts like any session, so they are dwarves in the mine and can be opened in
   the desktop app's history afterwards; don't open one in the app while Dwarfwatch is running it;
 - they get a name: Dwarfwatch names them from the first message at once, then asks Haiku for a short

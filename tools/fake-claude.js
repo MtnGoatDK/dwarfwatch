@@ -2,9 +2,11 @@
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
 // Each message asks to use the Write tool (one starting with "ask" asks two questions with
-// AskUserQuestion instead, one starting with "edit" asks to Edit a.txt, one starting with "logout" fails
+// AskUserQuestion instead, one starting with "plan" presents a plan with ExitPlanMode, one starting with
+// "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI); an answer ends the turn; an interrupt stops it; /effort is
-// answered at once; model and permission mode can be changed. Everything it gets is appended to
+// answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
+// the real CLI reports it). Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
 
@@ -68,6 +70,14 @@ process.stdin.on('data', (chunk) => {
         } });
         continue;
       }
+      if (/^plan\b/.test(m.message.content)) { // the end of planning, as the real CLI hands it over
+        out({ type: 'control_request', request_id: 'r-' + ++next, request: {
+          subtype: 'can_use_tool', tool_name: 'ExitPlanMode', display_name: 'ExitPlanMode',
+          input: { plan: '## Plan\n1. Write **hello.txt**\n2. Read it back\n', planFilePath: '/home/x/.claude/plans/a-plan.md' },
+          tool_use_id: 'toolu_' + next, requires_user_interaction: true,
+        } });
+        continue;
+      }
       if (/^logout\b/.test(m.message.content)) { // the turn a logged-out CLI ends with
         out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
         out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' });
@@ -88,6 +98,10 @@ process.stdin.on('data', (chunk) => {
         tool_use_id: 'toolu_' + next,
       } });
     } else if (m.type === 'control_response') {
+      const r = m.response && m.response.response;
+      for (const u of (r && r.updatedPermissions) || []) {
+        if (u.type === 'setMode') out({ type: 'system', subtype: 'status', status: null, permissionMode: u.mode });
+      }
       out({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_model') {
       model = 'claude-' + m.request.model + '-5-5';
