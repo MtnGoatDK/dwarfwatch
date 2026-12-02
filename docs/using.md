@@ -144,6 +144,8 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
   the session) and **Deny**; the dwarf climbs up for it like for any question. An Edit or Write shows as a
   diff against the file as it is now: the lines around the change numbered as in the file, the changed
   words marked, a new file as all added lines;
+- when an MCP server asks you for something (its tool needs an answer from you), its question shows in the
+  chat as a small form, one field per thing it asks: **Send** answers it, **Decline** tells it no;
 - when Claude asks you something with its question tool (`AskUserQuestion`), the questions show in the chat
   with their options: pick one (or several, where it says so) or type your own answer, then **Send**;
   **Skip** tells Claude you are not answering;

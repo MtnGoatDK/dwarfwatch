@@ -2,7 +2,8 @@
 // A stand-in for `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool
 // stdio`, for the tests: it speaks the same protocol (as seen from the real CLI) without calling any model.
 // Each message asks to use the Write tool (one starting with "ask" asks two questions with
-// AskUserQuestion instead, one starting with "plan" presents a plan with ExitPlanMode, one starting with
+// AskUserQuestion instead, one starting with "elicit" passes on an MCP server's form question (elicitation),
+// one starting with "plan" presents a plan with ExitPlanMode, one starting with
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI); an answer ends the turn; an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
@@ -74,6 +75,19 @@ process.stdin.on('data', (chunk) => {
             { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'S', description: '' }, { label: 'L', description: '' }] },
           ] },
           tool_use_id: 'toolu_' + next, requires_user_interaction: true,
+        } });
+        continue;
+      }
+      if (/^elicit\b/.test(m.message.content)) { // an MCP server's question (elicitation), as the real CLI hands it over
+        out({ type: 'control_request', request_id: 'r-' + ++next, request: {
+          subtype: 'elicitation', mcp_server_name: 'probe', message: 'What is your **favourite** colour?', mode: 'form',
+          requested_schema: { type: 'object', properties: {
+            colour: { type: 'string', title: 'Colour', enum: ['red', 'blue'] },
+            count: { type: 'integer', title: 'How many', minimum: 1, maximum: 9 },
+            sure: { type: 'boolean', title: 'Sure', default: false },
+            why: { type: 'string', title: 'Why' },
+          }, required: ['colour', 'count'] },
+          property_order: ['colour', 'count', 'sure', 'why'],
         } });
         continue;
       }

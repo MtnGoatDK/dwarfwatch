@@ -57,6 +57,11 @@ The **@** suggestions come from `/api/chat/files`: `git ls-files --cached --othe
 repository, else a walk of the folder that skips dependency and build folders, kept for 15 seconds. The
 `@path` itself is Claude Code's own: the CLI attaches the file to the message.
 
+An MCP server's question reaches Dwarfwatch the same way as a permission prompt, as an `elicitation`
+control request with the form's schema (only the form kind is shown; anything else is refused as before).
+The answer is checked against the schema and sent back as `{ action: 'accept', content }`, or
+`{ action: 'decline' }`.
+
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and
 `claude auth status`, both local, kept for a minute. Only whether it was found, its version and whether
 it is logged in are kept; the account that `auth status` also prints is never stored or sent on.

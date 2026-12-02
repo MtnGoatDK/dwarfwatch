@@ -1318,6 +1318,53 @@ test('http: rename and archive any session; your name wins, archived ones leave 
   }
 });
 
+test('http: an MCP server asking for input (elicitation) is shown as a form and answered with what you fill in', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const lastAnswer = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.type === 'control_response').pop();
+  const cwd = path.join(tmp, 'drive-elicit');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'elicit something' })).body);
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the question');
+    const q = c.pending[0];
+    assert.deepEqual({ ...q, at: 0 }, { id: q.id, kind: 'elicit', server: 'probe', message: 'What is your **favourite** colour?', at: 0, fields: [
+      { key: 'colour', type: 'string', title: 'Colour', description: '', required: true, options: [{ value: 'red', label: 'red' }, { value: 'blue', label: 'blue' }] },
+      { key: 'count', type: 'integer', title: 'How many', description: '', required: true, min: 1, max: 9 },
+      { key: 'sure', type: 'boolean', title: 'Sure', description: '', required: false, default: false },
+      { key: 'why', type: 'string', title: 'Why', description: '', required: false },
+    ] });
+    // checked against the form before it goes back
+    const bad = async (values, re) => { const r = await post('answer', { id, request: q.id, decision: 'accept', values }); assert.equal(r.status, 409); assert.match(JSON.parse(r.body).error, re); };
+    await bad({ count: 2 }, /Fill in Colour/);
+    await bad({ colour: 'green', count: 2 }, /options for Colour/);
+    await bad({ colour: 'red', count: 2.5 }, /whole number/);
+    await bad({ colour: 'red', count: 10 }, /out of range/);
+    assert.equal((await post('answer', { id, request: q.id, decision: 'accept', values: { colour: 'blue', count: '3', sure: true, why: '' } })).status, 200);
+    await until(id, (x) => !x.busy, 'the turn to end');
+    assert.deepEqual(lastAnswer().response, { subtype: 'success', request_id: q.id, response: { action: 'accept', content: { colour: 'blue', count: 3, sure: true } } });
+
+    // declined
+    await post('send', { id, text: 'elicit again' });
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the next question');
+    assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'deny' })).status, 200);
+    await until(id, (x) => !x.busy, 'the turn to end');
+    assert.deepEqual(lastAnswer().response.response, { action: 'decline' });
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: a plan (ExitPlanMode) is shown to approve with the mode to carry on in, or sent back with changes', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

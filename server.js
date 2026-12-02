@@ -764,6 +764,7 @@ function controlOf(sessionId) {
     cwd: d.cwd,
     pending: [...d.pending.values()].map((p) => (p.kind === 'question' ? { id: p.id, kind: 'question', questions: p.questions, at: p.at }
       : p.kind === 'plan' ? { id: p.id, kind: 'plan', plan: p.plan, at: p.at }
+      : p.kind === 'elicit' ? { id: p.id, kind: 'elicit', server: p.server, message: p.message, fields: p.fields, at: p.at }
       : { id: p.id, tool: p.tool, detail: p.detail, input: p.preview, change: p.change, suggestions: p.suggestions, at: p.at })),
     error: d.error || '',
     ended: !!d.ended,
@@ -886,6 +887,11 @@ function driverLine(d, line) {
       suggestions: Array.isArray(r.permission_suggestions) ? r.permission_suggestions : [],
       at: Date.now(),
     });
+  } else if (m.type === 'control_request' && m.request && m.request.subtype === 'elicitation' && elicitFields(m.request)) {
+    // an MCP server asking you for something (elicitation): a form, answered with what you fill in
+    const r = m.request;
+    d.pending.set(String(m.request_id), { id: String(m.request_id), kind: 'elicit', server: clip(r.mcp_server_name || 'An MCP server', 80),
+      message: cut(String(r.message || '')), fields: elicitFields(r), at: Date.now() });
   } else if (m.type === 'control_request') {
     // something this host does not do (the CLI only sends these when asked to, so far)
     writeDriver(d, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported by Dwarfwatch' } });
@@ -909,6 +915,59 @@ function driverLine(d, line) {
     d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
     if (NOT_LOGGED_IN.test(d.error)) { d.error = CLI_LOGGED_OUT; cliCheck = null; }
   }
+}
+
+// An MCP server's question (elicitation), as the CLI hands it over: { mcp_server_name, message, mode: 'form',
+// requested_schema: { properties: { <key>: { type, title?, description?, enum?, enumNames?, oneOf?, default?,
+// minimum?, maximum? } }, required }, property_order }. Its fields, in order, as the page shows them:
+// [{ key, type: 'string' | 'number' | 'integer' | 'boolean', title, description, options?: [{ value, label }],
+// required, default? }], or null for anything else (another mode, no form): that is refused as before.
+const ELICIT_FIELDS_MAX = 30;
+function elicitFields(r) {
+  if (r.mode && r.mode !== 'form') return null;
+  const schema = r.requested_schema;
+  if (!schema || typeof schema !== 'object' || !schema.properties || typeof schema.properties !== 'object') return null;
+  const props = schema.properties, required = Array.isArray(schema.required) ? schema.required : [];
+  const order = Array.isArray(r.property_order) ? r.property_order.filter((k) => Object.hasOwn(props, k)) : [];
+  const keys = [...order, ...Object.keys(props).filter((k) => !order.includes(k))].slice(0, ELICIT_FIELDS_MAX);
+  const fields = [];
+  for (const key of keys) {
+    const p = props[key];
+    if (!p || typeof p !== 'object' || !['string', 'number', 'integer', 'boolean'].includes(p.type)) return null;
+    const f = { key, type: p.type, title: clip(p.title || key, 120), description: clip(p.description || '', 300), required: required.includes(key) };
+    if (Array.isArray(p.enum)) f.options = p.enum.map((v, i) => ({ value: v, label: clip(String((Array.isArray(p.enumNames) && p.enumNames[i]) || v), 120) }));
+    else if (Array.isArray(p.oneOf)) f.options = p.oneOf.filter((o) => o && Object.hasOwn(o, 'const')).map((o) => ({ value: o.const, label: clip(String(o.title || o.const), 120) }));
+    if (p.default !== undefined) f.default = p.default;
+    if (Number.isFinite(p.minimum)) f.min = p.minimum;
+    if (Number.isFinite(p.maximum)) f.max = p.maximum;
+    fields.push(f);
+  }
+  return fields;
+}
+
+// What you filled in, checked against the fields: { content } or { error }. Empty optional fields are left out.
+function elicitContent(fields, given) {
+  const content = {};
+  const values = given && typeof given === 'object' ? given : {};
+  for (const f of fields) {
+    let v = values[f.key];
+    if (v === undefined || v === null || v === '') {
+      if (f.required) return { error: `Fill in ${f.title}.` };
+      continue;
+    }
+    if (f.type === 'boolean') v = v === true || v === 'true';
+    else if (f.type === 'number' || f.type === 'integer') {
+      v = Number(v);
+      if (!Number.isFinite(v) || (f.type === 'integer' && !Number.isInteger(v))) return { error: `${f.title} must be a${f.type === 'integer' ? ' whole' : ''} number.` };
+      if ((f.min !== undefined && v < f.min) || (f.max !== undefined && v > f.max)) return { error: `${f.title} is out of range.` };
+    } else {
+      v = String(v);
+      if (v.length > DRIVE_ANSWER_MAX) return { error: `${f.title} is too long.` };
+    }
+    if (f.options && !f.options.some((o) => o.value === v)) return { error: `Pick one of the options for ${f.title}.` };
+    content[f.key] = v;
+  }
+  return { content };
 }
 
 const writeDriver = (d, obj) => { if (!d.ended) d.proc.stdin.write(JSON.stringify(obj) + '\n'); };
@@ -1112,6 +1171,19 @@ function driveAnswer(body) {
         answers[q.question] = a;
       }
       response = { behavior: 'allow', updatedInput: { ...p.input, answers } };
+    }
+    d.pending.delete(p.id);
+    writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });
+    return '';
+  }
+  if (p.kind === 'elicit') {
+    // the MCP server gets { action: 'accept', content } or { action: 'decline' } (Stop cancels it)
+    let response;
+    if (body.decision === 'deny') response = { action: 'decline' };
+    else {
+      const out = elicitContent(p.fields, body.values);
+      if (out.error) return out.error;
+      response = { action: 'accept', content: out.content };
     }
     d.pending.delete(p.id);
     writeDriver(d, { type: 'control_response', response: { subtype: 'success', request_id: p.id, response } });

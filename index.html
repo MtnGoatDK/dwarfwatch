@@ -669,6 +669,10 @@
   .ch-check { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; color: #d8c9b4; cursor: pointer; }
   .ch-check input { margin: 0; accent-color: #c8962c; }
   .ch-check .ch-hint { grid-column: 2; }
+  /* an MCP server's question: its message, then its fields */
+  .ch-elicitmsg { margin-top: 6px; color: #e8dccb; }
+  .ch-elicitfield { margin-top: 8px; font-size: 12.5px; }
+  .ch-elicitfield.ch-check input { width: auto; }
   .ch-hint { margin: 0; color: #8a7d6e; font-size: 12px; }
   .ch-newerror { margin: 0; color: #ff9b8a; }
   /* the New session form, when the Claude CLI is missing or not logged in */
@@ -2354,9 +2358,68 @@ function planEl(p) {
   return card;
 }
 
+// An MCP server asking you for something (elicitation): its message and a small form, one field per thing it
+// asks (a choice is a list, yes/no a box, numbers a number box); Send answers it, Decline tells it no.
+function elicitEl(p) {
+  const card = make('div', 'ch-askcard');
+  const head = make('div', 'ch-askhead');
+  head.append(make('b', '', p.server), ' is asking you');
+  card.append(head);
+  if (p.message) { const msg = make('div', 'ch-reply ch-elicitmsg'); renderMarkdown(msg, p.message); card.append(msg); }
+  const read = [];
+  for (const f of p.fields) {
+    const field = make('label', 'ch-field ch-elicitfield');
+    const label = make('span', '', f.title + (f.required ? '' : ' (optional)'));
+    let input;
+    if (f.options) {
+      input = make('select');
+      if (!f.required || f.default === undefined) { const none = make('option', '', f.required ? 'Pick one…' : '—'); none.value = ''; input.append(none); }
+      f.options.forEach((o, i) => { const opt = make('option', '', o.label); opt.value = String(i); input.append(opt); });
+      const at = f.options.findIndex((o) => o.value === f.default);
+      if (at >= 0) input.value = String(at);
+      read.push(() => [f.key, input.value === '' ? '' : f.options[Number(input.value)].value]);
+    } else if (f.type === 'boolean') {
+      input = make('input');
+      input.type = 'checkbox';
+      input.checked = f.default === true;
+      field.classList.add('ch-check');
+      read.push(() => [f.key, input.checked]);
+    } else {
+      input = make('input');
+      input.type = f.type === 'string' ? 'text' : 'number';
+      if (f.type === 'integer') input.step = '1';
+      if (f.min !== undefined) input.min = String(f.min);
+      if (f.max !== undefined) input.max = String(f.max);
+      if (f.default !== undefined) input.value = String(f.default);
+      read.push(() => [f.key, input.value.trim()]);
+    }
+    if (f.type === 'boolean') field.append(input, label); else field.append(label, input);
+    if (f.description) field.append(make('span', 'ch-hint', f.description));
+    card.append(field);
+  }
+  const row = make('div', 'ch-askrow');
+  const go = async (btn, decision) => {
+    for (const b of row.querySelectorAll('button')) b.disabled = true;
+    btn.textContent += '…';
+    const out = await sessionAction('answer', { id: chat.id, request: p.id, decision, ...(decision === 'accept' ? { values: Object.fromEntries(read.map((r) => r())) } : {}) });
+    if (out.error) { chatError(out.error); for (const b of row.querySelectorAll('button')) b.disabled = false; btn.textContent = btn.textContent.replace(/…$/, ''); }
+  };
+  const send = make('button', 'tv-btn primary', 'Send');
+  send.type = 'button';
+  send.addEventListener('click', () => go(send, 'accept'));
+  const decline = make('button', 'tv-btn', 'Decline');
+  decline.type = 'button';
+  decline.title = 'Tell ' + p.server + ' you are not answering';
+  decline.addEventListener('click', () => go(decline, 'deny'));
+  row.append(send, decline);
+  card.append(row);
+  return card;
+}
+
 function askEl(p) {
   if (p.kind === 'question') return questionEl(p);
   if (p.kind === 'plan') return planEl(p);
+  if (p.kind === 'elicit') return elicitEl(p);
   const card = make('div', 'ch-askcard');
   const head = make('div', 'ch-askhead');
   head.append('Claude wants to use ', make('b', '', p.tool), p.detail ? ': ' : '', p.detail ? make('span', 'ch-detail', p.detail) : '');
