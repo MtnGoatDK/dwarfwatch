@@ -111,6 +111,13 @@ model and a first message, or continues a session that is not running anywhere e
 on one opens its conversation first; **Continue here** under it picks the session up (one whose folder no
 longer exists can only be read). Dwarfwatch runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:
 
+- **In its own worktree** (remembered) starts the session in a git worktree of its own, so sessions in the
+  same repository don't edit each other's files: the Claude CLI makes it under `.claude\worktrees\dw-…` in
+  the repository, on a new branch `worktree-dw-…`, and the session works there from then on, also when
+  continued. It needs a folder in a git repository. Merging the branch and removing the worktree when you
+  are done are up to you (`git worktree remove`); add `.claude/worktrees/` to the repository's `.gitignore`
+  if you don't want git to list it as untracked;
+
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End** stops the session (continue it later from the same panel or from New session);
 - like the bar under the Claude app's message box, three pickers above it choose the **model** (Opus,

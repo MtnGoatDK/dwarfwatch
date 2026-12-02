@@ -642,6 +642,9 @@
   .ch-field textarea { resize: vertical; }
   .ch-field :focus { outline: none; border-color: #c8962c; }
   .ch-newform .tv-btn.primary { justify-self: start; padding: 6px 18px; }
+  .ch-check { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; color: #d8c9b4; cursor: pointer; }
+  .ch-check input { margin: 0; accent-color: #c8962c; }
+  .ch-check .ch-hint { grid-column: 2; }
   .ch-hint { margin: 0; color: #8a7d6e; font-size: 12px; }
   .ch-newerror { margin: 0; color: #ff9b8a; }
   /* the New session form, when the Claude CLI is missing or not logged in */
@@ -2246,6 +2249,13 @@ function openNewSession() {
   const paintModeHelp = () => set(modeHelp, mode.value ? MODE_HELP[mode.value] : 'Permission mode from your Claude Code settings');
   mode.addEventListener('change', paintModeHelp);
   paintModeHelp();
+  // its own git worktree, so sessions in the same repository don't edit each other's files
+  const worktree = make('label', 'ch-check');
+  const wtBox = make('input');
+  wtBox.type = 'checkbox';
+  wtBox.checked = store.get('dwarfwatch-new-worktree') === '1';
+  worktree.append(wtBox, make('span', '', 'In its own worktree'),
+    make('span', 'ch-hint', 'A copy of the repository on a new branch, under .claude\\worktrees, so other sessions in this folder are not in its way'));
   const text = make('textarea');
   text.rows = 4;
   text.placeholder = 'What should Claude do? (paste or drop images too)';
@@ -2284,7 +2294,7 @@ function openNewSession() {
     cliNote.append(words, again);
   };
   checkCli(false);
-  form.append(make('h3', '', 'Start a new session'), cliNote, field('Folder', folder), list, row, modeHelp, field('First message', text), attach,
+  form.append(make('h3', '', 'Start a new session'), cliNote, field('Folder', folder), list, worktree, row, modeHelp, field('First message', text), attach,
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
     error, start);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
@@ -2295,7 +2305,7 @@ function openNewSession() {
     const att = newAtt, images = await att.ready();
     if (!images) { start.disabled = false; return; }
     const out = await sessionAction('start', { cwd: folder.value.trim(), model: model.value, effort: effort.value, mode: mode.value, text: text.value,
-      ...(images.length ? { images } : {}) });
+      ...(images.length ? { images } : {}), ...(wtBox.checked ? { worktree: true } : {}) });
     start.disabled = false;
     if (out.error) { set(error, out.error); checkCli(false); return; } // a CLI problem moves up to the note
     att.clear();
@@ -2303,8 +2313,10 @@ function openNewSession() {
     store.set('dwarfwatch-new-model', model.value);
     store.set('dwarfwatch-new-effort', effort.value);
     store.set('dwarfwatch-new-mode', mode.value);
+    store.set('dwarfwatch-new-worktree', wtBox.checked ? '1' : '');
     const parts = folder.value.trim().split(/[\\/]/).filter(Boolean);
     openChat(out.id, false, { name: out.name || parts.pop() || 'Session', cwd: out.cwd });
+
   });
   const recent = make('div', 'ch-recent');
   view.append(form, recent);

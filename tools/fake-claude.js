@@ -40,6 +40,13 @@ log({ args: process.argv.slice(2) });
 const argAfter = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : ''; };
 let model = argAfter('--model') ? 'claude-' + argAfter('--model') + '-5-5' : 'claude-opus-5-5';
 const mode = argAfter('--permission-mode');
+// --worktree <name>: like the real CLI, it runs in <folder>/.claude/worktrees/<name> and reports that folder
+// (without git: the server checks for a repository first)
+let cwd = process.cwd();
+if (argAfter('--worktree')) {
+  cwd = require('path').join(cwd, '.claude', 'worktrees', argAfter('--worktree'));
+  fs.mkdirSync(cwd, { recursive: true });
+}
 let next = 0, started = false, buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -53,7 +60,7 @@ process.stdin.on('data', (chunk) => {
     log(m);
     if (m.type === 'user') {
       // the real CLI reports manual as "default"
-      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', model, permissionMode: !mode || mode === 'manual' ? 'default' : mode }); }
+      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', cwd, model, permissionMode: !mode || mode === 'manual' ? 'default' : mode }); }
       if (/^\/effort /.test(m.message.content)) { // a command: answered at once, no tools
         out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Set effort level to ' + m.message.content.slice(8) }] } });
         out({ type: 'result', subtype: 'success', is_error: false, result: 'Set effort level' });

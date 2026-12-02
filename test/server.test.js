@@ -1101,6 +1101,73 @@ test('images: sent as image blocks, refused when wrong, shown in the chat and se
   }
 });
 
+test('http: a session started in its own worktree, only in a git repository, and resumed there', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const saved = (id) => JSON.parse(fs.readFileSync(dw.drivenFile(), 'utf8')).find((e) => e.id === id);
+  const argsOf = async (id) => { // what the CLI was started with, once it has started
+    for (let i = 0; i < 100; i++) {
+      const log = fs.existsSync(FAKE_LOG) ? fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+      const hit = log.filter((m) => m.args && m.args.includes(id)).pop();
+      if (hit) return hit.args;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('the CLI did not start');
+  };
+  const plain = path.join(tmp, 'drive-wt-plain'), repo = path.join(tmp, 'drive-wt-repo');
+  fs.mkdirSync(plain, { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
+  require('child_process').execFileSync('git', ['init', '-q'], { cwd: repo });
+  try {
+    // not a repository: said before anything starts
+    const refused = await post('start', { cwd: plain, text: 'go', worktree: true });
+    assert.equal(refused.status, 409);
+    assert.match(JSON.parse(refused.body).error, /git repository/);
+
+    // a repository: --worktree with a name from the session id; the session moves to the folder it reports
+    const started = JSON.parse((await post('start', { cwd: repo, text: 'make a file', worktree: true })).body);
+    const { id } = started;
+    assert.equal(started.worktree, 'dw-' + id.slice(0, 8));
+    const args = await argsOf(id);
+    assert.equal(args[args.indexOf('--worktree') + 1], started.worktree);
+    const wt = path.join(repo, '.claude', 'worktrees', started.worktree);
+    // its transcript, filed under the worktree's folder as the real CLI does at once
+    const folder = path.join(CLAUDE, 'projects', wt.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, id + '.jsonl'), jsonl([user('make a file', { cwd: wt })]));
+    const c = await until(id, (x) => x.cwd === wt, 'the worktree folder');
+    assert.equal(saved(id).cwd, wt, 'resumed in the worktree after a restart');
+    await post('answer', { id, request: (await until(id, (x) => x.pending && x.pending.length, 'the prompt')).pending[0].id, decision: 'deny' });
+    assert.ok(c);
+
+    // continued: in the worktree, never a second one
+    await post('end', { id });
+    await until(id, (x) => x.ended, 'the end');
+    const again = JSON.parse((await post('start', { resume: id, worktree: true })).body);
+    assert.equal(again.cwd, wt, JSON.stringify(again));
+    // (a resume logs its args again: the latest are the resume's)
+    for (let i = 0; i < 100 && !(await argsOf(id)).includes('--resume'); i++) await new Promise((r) => setTimeout(r, 50));
+    const resumed = await argsOf(id);
+    assert.ok(resumed.includes('--resume') && !resumed.includes('--worktree'));
+
+    // without asking for one: no worktree
+    const { id: other } = JSON.parse((await post('start', { cwd: repo, text: 'go' })).body);
+    assert.ok(!(await argsOf(other)).includes('--worktree'));
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

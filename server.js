@@ -803,10 +803,12 @@ function inputPreview(input) {
   return String(pick).slice(0, 4000);
 }
 
-function startDriver({ id, cwd, model, effort, mode, resume, text, images }) {
+function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
     resume ? '--resume' : '--session-id', id];
+  // its own git worktree: the CLI makes <repo>/.claude/worktrees/<name> on a new branch worktree-<name>
+  if (worktree && !resume) args.push('--worktree', worktreeName(id));
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
   if (mode) args.push('--permission-mode', mode);
@@ -891,6 +893,9 @@ function driverLine(d, line) {
     else if (done) done(r.response || {});
   } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
     if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
+    // where it really runs: a session started in its own worktree reports the worktree's folder, which its
+    // transcript is filed under and a resume must start in
+    if (m.subtype === 'init' && typeof m.cwd === 'string' && m.cwd !== d.cwd && path.isAbsolute(m.cwd) && isDir(m.cwd)) { d.cwd = m.cwd; keepDriven(d); }
     if (typeof m.permissionMode === 'string') d.mode = modeName(m.permissionMode);
   } else if (m.type === 'result') {
     d.busy = false;
@@ -998,9 +1003,23 @@ function driveStart(body) {
   const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : '';
   if (!cwd || !path.isAbsolute(cwd) || !isDir(cwd)) return { error: 'Pick an existing folder (a full path).' };
   if (!text && !images.length) return { error: 'Type the first message.' };
+  const worktree = body.worktree === true;
+  if (worktree && !inGitRepo(cwd)) return { error: 'A worktree needs a folder in a git repository. Pick one, or start without a worktree.' };
   const id = require('crypto').randomUUID();
-  startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text, images });
-  return { id, cwd: path.resolve(cwd), name: nameOf(id) };
+  startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text, images, worktree });
+  return { id, cwd: path.resolve(cwd), name: nameOf(id), ...(worktree ? { worktree: worktreeName(id) } : {}) };
+}
+
+// A session's own worktree is named after its id, so two never meet; the CLI puts "worktree-" before it for
+// the branch.
+const worktreeName = (id) => 'dw-' + String(id).slice(0, 8);
+
+// Whether a folder is in a git work tree, as the CLI needs for --worktree (it refuses any other folder).
+function inGitRepo(cwd) {
+  try {
+    return require('child_process').execFileSync('git', ['rev-parse', '--is-inside-work-tree'],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 5000 }).trim() === 'true';
+  } catch { return false; }
 }
 
 function driveAnswer(body) {

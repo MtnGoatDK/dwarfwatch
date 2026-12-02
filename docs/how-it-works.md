@@ -55,6 +55,11 @@ it is logged in are kept; the account that `auth status` also prints is never st
 Starting and steering sessions runs code on your machine, so those requests are only accepted from
 Dwarfwatch's own page: a custom header, our own origin and Host, and POST only.
 
+A session started **In its own worktree** gets the CLI's `--worktree dw-<the first 8 characters of its id>`,
+after `git rev-parse` has said the folder is in a git repository (the CLI refuses any other). The CLI then
+reports the worktree as its folder (`cwd` in its `init` message), and Dwarfwatch keeps that folder for the
+session, so a continue or a restart resumes it there, without `--worktree`.
+
 Dwarfwatch keeps a list of the sessions it runs (`drivers.json`, next to the roster), written as they start,
 change and finish turns, and resumes each one on its next start. The CLI only names headless sessions
 after their folder ("dwarfwatch-3"), so Dwarfwatch names them from the first message at once, then asks
