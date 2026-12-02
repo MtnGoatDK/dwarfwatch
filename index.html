@@ -172,7 +172,23 @@
   .mini-n { font-variant-numeric: tabular-nums; }
   .mini-hint { margin: 0; padding: 2px 10px 4px; color: #8a7d6e; }
   .mini-rows { display: grid; }
-  .mini-sec[data-k="done"]:not([data-open="true"]) .mini-rows { display: none; }
+  [data-fold]:not([data-open="true"]) > :is(.mini-rows, .mini-pbody) { display: none; }
+  /* everything but "needs you", by project: each project folds, and so do its Working, Finished, Closed */
+  .mini-projects { margin-top: 4px; }
+  .mini-proj { margin: 0; border-top: 1px solid #2c231d; }
+  .mini-proj[hidden], .mini-sub[hidden], .mini-closedhint[hidden] { display: none; }
+  .mini-phead { padding: 6px 10px 3px; font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: normal; text-transform: none; color: #d8c9b4; }
+  .mini-phead .mini-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-phead :is(.mini-n, .mini-pready) { flex: none; font-weight: 400; }
+  .mini-pready { color: #3ddc97; }
+  .mini-pready:empty { display: none; }
+  .mini-proj[data-live="false"] .mini-phead { color: #8a7d6e; font-weight: 400; }
+  .mini-sub .mini-head { padding: 2px 10px 1px 22px; }
+  .mini-proj .mini-row { padding-left: 22px; }
+  .mini-fold { flex: none; width: 10px; }
+  .mini-row[data-state="closed"] { color: #8a7d6e; }
+  .mini-row[data-state="closed"] .m-name { font-weight: 400; }
+  .mini-row[data-state="closed"] .m-dot { background: transparent; box-shadow: inset 0 0 0 1px #6b5f52; }
   .mini-row {
     display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; padding: 4px 10px;
     border: 0; background: none; color: #f3e9dc; text-align: left; font: inherit; cursor: pointer;
@@ -302,10 +318,14 @@
   .meter[data-level="high"] span { background: var(--warn); }
   .tokens { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-  /* the tavern: the whole crew, over the mine scene (in the page, the overlay and the pop-out alike) */
+  /* the tavern: the whole crew, solid over the mine scene (in the page, the overlay and the pop-out alike).
+     Every panel built on it reads in one centred column, --col wide: a body or bar pads its sides with
+     max(its own padding, --gutter), so in a wide panel all text starts on the same line as the chat's
+     while backgrounds and scroll bars still reach the panel's edges. */
   .tavern {
     position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; margin: 0;
-    background: rgba(20, 15, 11, .97); color: #f3e9dc; font: 12px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #17120e; color: #f3e9dc; font: 12px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --col: 672px; --gutter: calc((100% - var(--col)) / 2 + 16px);
   }
   .tavern[hidden] { display: none; }
   .tv-head {
@@ -323,7 +343,7 @@
   .tv-btn.primary:hover, .tv-btn.primary:focus-visible { background: #e0aa38; }
   .tv-close { border: 0; background: transparent; color: #b3a594; font: 16px/1 system-ui, sans-serif; padding: 4px 6px; cursor: pointer; border-radius: 4px; }
   .tv-close:hover, .tv-close:focus-visible { background: #2c231d; color: #f3e9dc; }
-  .tv-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px 12px; }
+  .tv-list { flex: 1; min-height: 0; overflow: auto; padding: 6px max(12px, var(--gutter)) 16px; }
   .tv-empty { color: #b3a594; padding: 16px 4px; }
   .tv-dwarf { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid #2c231d; }
   .tv-dwarf:last-child { border-bottom: 0; }
@@ -371,7 +391,7 @@
 
   /* the chat panel: one session's conversation, read-only, over the mine like the tavern. Solid, and the
      text in a column of comfortable width, at the size chosen with the Aa button (--ch-font). */
-  .tavern.chat { background: #17120e; --ch-font: 14px; }
+  .tavern.chat { --ch-font: 14px; --col: calc(var(--ch-font) * 48); }
   .ch-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
   .ch-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-state { flex: none; color: #b3a594; white-space: nowrap; }
@@ -381,7 +401,7 @@
   .ch-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .ch-scroll:focus-visible { outline: 2px solid #c8962c; outline-offset: -2px; }
   .ch-list {
-    max-width: 48em; margin: 0 auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px;
+    max-width: var(--col); margin: 0 auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px;
     font-size: var(--ch-font); line-height: 1.6; color: #efe4d4;
   }
   .ch-sep { display: flex; align-items: center; gap: 10px; color: #8a7d6e; font-size: .78em; }
@@ -535,7 +555,7 @@
   .ch-bottom { flex: none; position: relative; }
   .ch-bottom[hidden], .ch-scroll[hidden], .ch-new[hidden] { display: none; }
   .ch-status {
-    display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid #2c231d;
+    display: flex; align-items: center; gap: 8px; padding: 6px max(12px, var(--gutter)); border-top: 1px solid #2c231d;
     color: #8fc0ff; font-size: 12px;
   }
   .ch-status[hidden] { display: none; }
@@ -551,14 +571,14 @@
   .ch-tasks { border-top: 1px solid #2c231d; font-size: 12px; color: #b3a594; }
   .ch-tasks[hidden] { display: none; }
   .ch-tasks > summary {
-    display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px 12px; cursor: pointer; list-style: none; white-space: nowrap;
+    display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px max(12px, var(--gutter)); cursor: pointer; list-style: none; white-space: nowrap;
   }
   .ch-tasks > summary::-webkit-details-marker { display: none; }
   .ch-tasks > summary:hover { background: #221a14; }
   .ch-tasks[open] .ch-fold::after { content: "▾"; }
   .ch-tasks > summary b { flex: none; color: #d8c9b4; font-weight: 600; }
   .ch-tasks > summary .ch-detail { color: #8fc0ff; }
-  .ch-tasks ol { list-style: none; margin: 0; padding: 0 12px 8px 30px; max-height: 32vh; overflow: auto; }
+  .ch-tasks ol { list-style: none; margin: 0; padding: 0 max(12px, var(--gutter)) 8px calc(max(12px, var(--gutter)) + 18px); max-height: 32vh; overflow: auto; }
   .ch-tasks li { position: relative; padding: 2px 0; overflow-wrap: anywhere; }
   .ch-tasks li::before { position: absolute; left: -17px; width: 12px; text-align: center; }
   .ch-tasks li[data-s="pending"]::before { content: "○"; color: #6b5f52; }
@@ -566,9 +586,9 @@
   .ch-tasks li[data-s="in_progress"]::before { content: "●"; color: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite; }
   .ch-tasks li[data-s="completed"] { color: #8a7d6e; text-decoration: line-through; text-decoration-color: #4a3a2c; }
   .ch-tasks li[data-s="completed"]::before { content: "✓"; color: #3ddc97; }
-  .ch-ask { padding-bottom: 4px; }
+  .ch-ask { padding: 0 max(12px, var(--gutter)) 4px; }
   .ch-ask:empty { display: none; }
-  .ch-askcard { margin: 8px 12px; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
+  .ch-askcard { margin: 8px 0; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
   .ch-askhead { color: #ffe9b8; overflow-wrap: anywhere; }
   .ch-askhead b { color: #fff3dc; }
   .ch-askcard pre {
@@ -601,7 +621,7 @@
   .ch-qother:focus { outline: none; border-color: #c8962c; }
   /* the commands suggested while you type one: over the bottom of the conversation, just above the box */
   .ch-cmds {
-    position: absolute; left: 10px; right: 10px; bottom: 100%; z-index: 3; max-height: min(320px, 50vh); overflow: auto;
+    position: absolute; left: max(10px, var(--gutter)); right: max(10px, var(--gutter)); bottom: 100%; z-index: 3; max-height: min(320px, 50vh); overflow: auto;
     margin-bottom: 4px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 10px; background: #1b1511;
     box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: 12.5px;
   }
@@ -613,7 +633,7 @@
   .ch-cmdhead b { flex: none; color: #ffe9b8; font: 600 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; }
   .ch-cmdhint { color: #8a7d6e; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-cmddesc { color: #b3a594; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #2c231d; background: #1b1511; }
+  .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px max(10px, var(--gutter)); border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-compose[hidden] { display: none; }
   .ch-compose textarea {
     flex: 1; min-width: 0; resize: none; max-height: 180px; overflow-y: hidden; padding: 7px 10px; border-radius: 8px;
@@ -648,7 +668,7 @@
   .ch-imgs img { max-width: min(240px, 100%); max-height: 200px; border-radius: 10px; border: 1px solid #4a3a2c; background: #120e0b; }
   .ch-imgmissing { padding: 6px 10px; border: 1px dashed #4a3a2c; border-radius: 8px; color: #8a7d6e; font-size: .85em; }
   /* model · effort · mode, quiet like the app's bar; a picker shows its border only on hover or focus */
-  .ch-opts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; padding: 4px 8px 0; border-top: 1px solid #2c231d; background: #1b1511; }
+  .ch-opts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; padding: 4px max(8px, var(--gutter)) 0; border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-opts[hidden] { display: none; }
   .ch-opts + .ch-compose { border-top: 0; padding-top: 4px; }
   .ch-opt {
@@ -663,9 +683,9 @@
   .ch-send:disabled, .ch-askrow .tv-btn:disabled, .ch-newform .tv-btn:disabled { opacity: .6; cursor: default; }
   .ch-end { padding: 3px 8px; }
   /* New session */
-  .ch-new { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px; font-size: 13px; }
+  .ch-new { flex: 1; min-height: 0; overflow: auto; padding: 14px max(16px, var(--gutter)) 20px; font-size: 13px; }
   .ch-new h3 { margin: 0 0 10px; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
-  .ch-newform { display: grid; gap: 10px; max-width: 40em; }
+  .ch-newform { display: grid; gap: 10px; }
   .ch-field { display: grid; gap: 4px; color: #b3a594; }
   .ch-field input, .ch-field select, .ch-field textarea {
     width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 7px; border: 1px solid #4a3a2c;
@@ -691,7 +711,7 @@
   .ch-clinote code { color: #fff; }
   .ch-clinote .tv-btn { flex: none; }
   .ch-newerror:empty { display: none; }
-  .ch-recent { margin-top: 22px; max-width: 40em; display: grid; gap: 2px; }
+  .ch-recent { margin-top: 22px; display: grid; gap: 2px; }
   .ch-recent .ch-hint { margin-bottom: 6px; }
   .ch-recentrow {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: baseline; text-align: left; min-width: 0;
@@ -723,7 +743,7 @@
   .ch-continue { margin-left: 6px; padding: 2px 10px; }
 
   /* the settings panel: one scrolling column of sections, day and night among them */
-  .st-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; display: grid; gap: 18px; align-content: start; }
+  .st-body { flex: 1; min-height: 0; overflow: auto; padding: 14px max(12px, var(--gutter)) 20px; display: grid; gap: 18px; align-content: start; }
   .st-sec { display: grid; gap: 8px; margin: 0; }
   .st-sec .sc-help:empty { display: none; }
   .st-sec + .st-sec { border-top: 1px solid #2c231d; padding-top: 14px; }
@@ -767,8 +787,8 @@
   .lg-tabs { display: flex; gap: 4px; }
   .lg-tabs .tv-btn { padding: 3px 9px; }
   .lg-tabs .tv-btn[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; color: #ffe9b8; }
-  .lg-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; display: grid; gap: 14px; align-content: start; }
-  .lg-body h3 { margin: 0 0 4px; font-size: 12px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  .lg-body { flex: 1; min-height: 0; overflow: auto; padding: 14px max(12px, var(--gutter)) 20px; display: grid; gap: 14px; align-content: start; }
+  .lg-body h3 { margin: 0 0 4px; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .lg-total { margin: 0; color: #b3a594; font-variant-numeric: tabular-nums; }
   .lg-total b { font-size: 18px; color: #ffe9b8; margin-right: 4px; }
   .lg-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 86px; }
@@ -1133,13 +1153,20 @@ let miniList = null;     // the list, in whichever document shows the overlay
 const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
 const SETTINGS_BTN = ['⚙', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
 const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
-const MINI_SECS = [['ready', 'Needs you'], ['busy', 'Working'], ['done', 'Finished']];
+// The list: who needs you on top, then everything else by project (the folder's name). Each project
+// folds away, and so do its Working, Finished and Closed (remembered per project; until you choose, a
+// project with running sessions is open, one with only closed sessions folded, and of its parts only
+// Working is open).
+const MINI_SUBS = [['busy', 'Working'], ['done', 'Finished'], ['closed', 'Closed']];
+const MINI_SUB_OPEN = { busy: true, done: false, closed: false };
+const projectOf = (cwd) => (cwd || '').split(/[\\/]/).filter(Boolean).pop() || cwd || '?';
 
 function setMini(on) {
   miniOn = on;
   store.set('dwarfwatch-mini', on ? '1' : '0');
   if (on) { closeCrew(); closeLedger(); closeSettings(); if (!chatDock) closeChat(); }
   paintMini();
+  if (on) loadMiniClosed(true);
 }
 function paintMini() {
   if (!overlayBar) return;
@@ -1299,81 +1326,188 @@ function makeMiniList(doc) {
   const el = doc.createElement('nav');
   el.className = 'mini-list';
   el.setAttribute('aria-label', 'Sessions');
-  el.rows = new Map(); // session id -> row button
-  const empty = doc.createElement('p');
-  empty.className = 'mini-empty';
-  empty.textContent = 'No Claude sessions are running. Start Claude Code, or press ＋ to start one here.';
-  el.append(empty);
-  for (const [key, label] of MINI_SECS) {
-    const sec = doc.createElement('section');
-    sec.className = 'mini-sec';
-    sec.dataset.k = key;
-    // Finished folds away (remembered), so the list stays about what needs you and what is working
-    const head = doc.createElement(key === 'done' ? 'button' : 'h2');
-    head.className = 'mini-head';
-    head.innerHTML = '<span class="mini-fold"></span><span></span> · <span class="mini-n"></span>';
-    head.children[1].textContent = label;
-    if (key === 'done') {
-      head.type = 'button';
-      const paintFold = () => {
-        const open = store.get('dwarfwatch-mini-done') === '1';
-        sec.dataset.open = String(open);
-        head.setAttribute('aria-expanded', String(open));
-        head.firstChild.textContent = open ? '▾ ' : '▸ ';
-      };
-      head.addEventListener('click', () => { store.set('dwarfwatch-mini-done', sec.dataset.open === 'true' ? '0' : '1'); paintFold(); });
-      paintFold();
-    }
+  el.rows = new Map();       // running session id -> row button
+  el.closedRows = new Map(); // closed session id -> row button
+  el.projects = new Map();   // project key -> its <section>
+  el.innerHTML = '<p class="mini-empty"></p>' +
+    '<section class="mini-sec" data-k="ready"><h2 class="mini-head"><span>Needs you</span><span class="mini-n"></span></h2>' +
+    '<div class="mini-rows"></div><p class="mini-hint">Nothing needs you.</p></section>' +
+    '<div class="mini-projects"></div><p class="mini-hint mini-closedhint" hidden>Could not load the closed sessions.</p>';
+  $('.mini-empty', el).textContent = 'No Claude sessions are running. Start Claude Code, or press ＋ to start one here.';
+  return el;
+}
+
+// A heading button that folds the rest of sec away. Open or not is remembered under key; until then
+// openByDefault() decides (asked again on every paint).
+function miniFold(doc, sec, key, label, openByDefault) {
+  const head = doc.createElement('button');
+  head.type = 'button';
+  head.className = 'mini-head';
+  head.innerHTML = '<span class="mini-fold"></span><span class="mini-label"></span><span class="mini-n"></span>';
+  head.children[1].textContent = label;
+  sec.dataset.fold = '';
+  head.paint = () => {
+    const v = store.get(key), open = v === null ? openByDefault() : v === '1';
+    sec.dataset.open = String(open);
+    head.setAttribute('aria-expanded', String(open));
+    set(head.firstChild, open ? '▾' : '▸');
+  };
+  head.addEventListener('click', () => { store.set(key, sec.dataset.open === 'true' ? '0' : '1'); head.paint(); });
+  head.paint();
+  return head;
+}
+
+function miniProject(key, name) {
+  let sec = miniList.projects.get(key);
+  if (sec) return sec;
+  const doc = miniList.ownerDocument;
+  sec = doc.createElement('section');
+  sec.className = 'mini-proj';
+  sec.head = miniFold(doc, sec, 'dwarfwatch-mini-p:' + key, name, () => sec.dataset.live === 'true');
+  sec.head.classList.add('mini-phead');
+  const ready = doc.createElement('span');
+  ready.className = 'mini-pready';
+  sec.head.lastChild.before(ready);
+  const body = doc.createElement('div');
+  body.className = 'mini-pbody';
+  sec.subs = {};
+  for (const [k, label] of MINI_SUBS) {
+    const sub = doc.createElement('div');
+    sub.className = 'mini-sub';
+    sub.dataset.k = k;
     const rows = doc.createElement('div');
     rows.className = 'mini-rows';
-    sec.append(head, rows);
-    if (key === 'ready') {
-      const hint = doc.createElement('p');
-      hint.className = 'mini-hint';
-      hint.textContent = 'Nothing needs you.';
-      sec.append(hint);
-    }
-    el.append(sec);
+    sub.append(miniFold(doc, sub, `dwarfwatch-mini-${k}:${key}`, label, () => MINI_SUB_OPEN[k]), rows);
+    body.append(sub);
+    sec.subs[k] = sub;
   }
-  return el;
+  sec.append(sec.head, body);
+  miniList.projects.set(key, sec);
+  return sec;
+}
+
+// The sessions that are not running (the latest 30, as in ＋ New session, archived ones left out), for
+// each project's Closed: loaded while the mini view is on, again at most every 30 s (renderMini asks on
+// every poll), or at once when a session stops running.
+const miniClosed = { at: 0, busy: false, live: '', list: [], failed: false };
+async function loadMiniClosed(now = false) {
+  if (!miniList || !miniOn || miniClosed.busy) return;
+  const live = [...sessionsById.keys()].sort().join(' ');
+  if (!now && live === miniClosed.live && Date.now() - miniClosed.at < 30000) return;
+  miniClosed.busy = true;
+  miniClosed.live = live;
+  let sessions = null;
+  try { sessions = (await (await fetch('/api/recent', { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
+  miniClosed.busy = false;
+  miniClosed.at = Date.now();
+  miniClosed.failed = sessions === null;
+  if (sessions) miniClosed.list = sessions;
+  if (lastGroups) renderMini(lastGroups);
+}
+
+function miniClosedRow(s, now) {
+  let row = miniList.closedRows.get(s.id);
+  if (!row) {
+    row = miniList.ownerDocument.createElement('button');
+    row.type = 'button';
+    row.className = 'mini-row';
+    row.dataset.state = 'closed';
+    row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
+    // the mine is hidden in the mini view, so the chat docks at the side (for this one chat, unless docked already)
+    row.addEventListener('click', () => {
+      const c = row.session;
+      if (!chatDock) setChatDock(true, false);
+      openChat(c.id, false, { name: c.name || c.prompt.slice(0, 60), cwd: c.cwd, missing: c.missing, archived: false });
+    });
+    miniList.closedRows.set(s.id, row);
+  }
+  row.session = s;
+  const name = s.name || s.prompt.slice(0, 60);
+  set($('.m-name', row), name);
+  set($('.m-age', row), fmtAge(now - s.at));
+  row.title = `${name}\n${s.cwd}\n${s.name ? 'Last asked: ' + s.prompt + '\n' : ''}` +
+    (s.missing ? 'Its folder no longer exists: click to read it' : 'Click to read it, then Continue here picks up where it left off');
+  return row;
 }
 
 function renderMini(groups) {
   if (!miniList) return;
   const now = Date.now(), doc = miniList.ownerDocument;
-  const total = groups.ready.length + groups.busy.length + groups.done.length;
-  $('.mini-empty', miniList).hidden = total > 0;
+  const live = groups.ready.length + groups.busy.length + groups.done.length;
+  $('.mini-empty', miniList).hidden = live > 0;
   const seen = new Set();
-  for (const [key] of MINI_SECS) {
-    const sec = $(`.mini-sec[data-k="${key}"]`, miniList), list = groups[key];
-    sec.hidden = !total || (key !== 'ready' && !list.length);
-    set($('.mini-n', sec), String(list.length));
-    if (key === 'ready') $('.mini-hint', sec).hidden = list.length > 0;
-    const rows = list.map(({ s }) => {
-      seen.add(s.id);
-      let row = miniList.rows.get(s.id);
-      if (!row) {
-        row = doc.createElement('button');
-        row.type = 'button';
-        row.className = 'mini-row';
-        row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
-        const id = s.id;
-        row.addEventListener('click', () => jumpToSession(id));
-        miniList.rows.set(s.id, row);
-      }
-      const project = s.cwd.split(/[\\/]/).filter(Boolean).pop() || s.cwd;
-      const [step, detail] = stepOf(s.activity);
-      row.dataset.state = key;
-      set($('.m-name', row), s.name);
-      set($('.m-detail', row), key === 'busy' ? step : project);
-      set($('.m-age', row), fmtAge(now - sinceOf(s)));
-      row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
-        '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
-      return row;
-    });
-    placeInOrder($('.mini-rows', sec), rows);
+  const liveRow = (key, s) => {
+    seen.add(s.id);
+    let row = miniList.rows.get(s.id);
+    if (!row) {
+      row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'mini-row';
+      row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
+      const id = s.id;
+      row.addEventListener('click', () => jumpToSession(id));
+      miniList.rows.set(s.id, row);
+    }
+    const [step, detail] = stepOf(s.activity);
+    row.dataset.state = key;
+    set($('.m-name', row), s.name);
+    // under its project the project goes without saying; at the top it is what tells them apart
+    set($('.m-detail', row), key === 'busy' ? step : key === 'ready' ? projectOf(s.cwd) : '');
+    set($('.m-age', row), fmtAge(now - sinceOf(s)));
+    row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
+      '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
+    return row;
+  };
+
+  const ready = $('.mini-sec[data-k="ready"]', miniList);
+  ready.hidden = !live;
+  set($('.mini-n', ready), '· ' + groups.ready.length);
+  $('.mini-hint', ready).hidden = groups.ready.length > 0;
+  placeInOrder($('.mini-rows', ready), groups.ready.map(({ s }) => liveRow('ready', s)));
+
+  // the rest, by project (told apart by the folder's name, as the Claude app does)
+  const projects = new Map();
+  const proj = (cwd) => {
+    const name = projectOf(cwd), key = name.toLowerCase();
+    let p = projects.get(key);
+    if (!p) projects.set(key, p = { key, name, ready: 0, busy: [], done: [], closed: [], at: 0 });
+    return p;
+  };
+  for (const { s } of groups.ready) proj(s.cwd).ready++;
+  for (const k of ['busy', 'done']) for (const { s } of groups[k]) proj(s.cwd)[k].push(liveRow(k, s));
+  const closedSeen = new Set();
+  for (const s of miniClosed.list) {
+    if (sessionsById.has(s.id)) continue; // running again
+    closedSeen.add(s.id);
+    const p = proj(s.cwd);
+    p.closed.push(miniClosedRow(s, now));
+    p.at = Math.max(p.at, s.at);
   }
+  // running ones first, then the finished, by name so they keep their place; then the rest, newest first
+  const tier = (p) => (p.ready || p.busy.length ? 0 : p.done.length ? 1 : 2);
+  const order = [...projects.values()].sort((a, b) =>
+    tier(a) - tier(b) || (tier(a) === 2 ? b.at - a.at : a.name.localeCompare(b.name)));
+  placeInOrder($('.mini-projects', miniList), order.map((p) => {
+    const sec = miniProject(p.key, p.name);
+    sec.dataset.live = String(tier(p) < 2);
+    sec.head.paint();
+    set($('.mini-pready', sec.head), p.ready ? `· ${p.ready} need${p.ready === 1 ? 's' : ''} you` : '');
+    const counts = [p.busy.length && `${p.busy.length} working`, p.done.length && `${p.done.length} finished`].filter(Boolean);
+    set($('.mini-n', sec.head), counts.length ? '· ' + counts.join(' · ') : p.ready ? '' : `· ${p.closed.length} closed`);
+    sec.head.title = `${p.name}: ${[p.ready && `${p.ready} need${p.ready === 1 ? 's' : ''} you (at the top)`, ...counts, p.closed.length && `${p.closed.length} closed`].filter(Boolean).join(', ')}`;
+    for (const [k] of MINI_SUBS) {
+      const sub = sec.subs[k];
+      sub.hidden = !p[k].length;
+      set($('.mini-n', sub), '· ' + p[k].length);
+      placeInOrder($('.mini-rows', sub), p[k]);
+    }
+    return sec;
+  }));
+  for (const [key, sec] of miniList.projects) if (!projects.has(key)) { sec.remove(); miniList.projects.delete(key); }
   for (const [id, row] of miniList.rows) if (!seen.has(id)) { row.remove(); miniList.rows.delete(id); }
+  for (const [id, row] of miniList.closedRows) if (!closedSeen.has(id)) { row.remove(); miniList.closedRows.delete(id); }
+  $('.mini-closedhint', miniList).hidden = !miniClosed.failed;
+  loadMiniClosed();
 }
 
 // --- jumping to whoever needs you ------------------------------------------------
@@ -1588,6 +1722,7 @@ const chatPanel = (() => {
     if (out.error) { chatError(out.error); return; }
     chat.meta = { ...(chat.meta || {}), archived };
     renderControl(chat.control);
+    loadMiniClosed(true); // in or out of the mini list's Closed
   });
   // rename: the title is a button that turns into a box (Enter or leaving it saves, Escape doesn't; empty
   // gives the name back to the Claude app or Dwarfwatch)

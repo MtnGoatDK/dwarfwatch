@@ -24,7 +24,7 @@
   const GRACE_POLLS = 3;        // a session or agent must be missing this many polls in a row before its dwarf leaves
   const SWING = 0.9, IMPACT = 0.68;
   const FACE_HP = 4, BOULDER_HP = 3;
-  const MIN_LEN = 4;
+  const MIN_LEN = 2;            // tiles: a session's first tunnel, just room for its dwarf
   const SKY_STEPS = 6;          // flat colours in the sky gradient (and the dusk glow), dithered where they meet
   const CART_FULL = 12;          // lumps in a full cart: then the windlass hauls it up to the ore store
   const GNOME_SPACE = 2 * TILE; // px between gnomes when the tunnel has room (a gnome is 8 wide)
@@ -346,12 +346,12 @@
   const visible = (d) => !(d.delay > 0) && !resting(d);
   const door = () => [G.SX - 4, GRASS - 1];
 
-  // How long a session's tunnel should be: a log scale of its tool calls, so a short task and a long one
-  // look different (10 calls is about a third of the way, 100 about two thirds) and only very long
-  // sessions reach the edge of the scene.
+  // How long a session's tunnel should be: the square of a log scale of its tool calls, so a short task
+  // stays a stub even in a narrow window (10 calls is about a tenth of the way, 100 about two fifths,
+  // 1000 about nine tenths) and only very long sessions reach the edge of the scene.
   function targetOf(g) {
     const room = Math.max(0, (g.max == null ? MIN_LEN : g.max) - MIN_LEN);
-    return MIN_LEN + Math.round(room * Math.min(1, Math.log1p(g.calls || 0) / Math.log1p(CALLS_FULL)));
+    return MIN_LEN + Math.round(room * Math.min(1, Math.log1p(g.calls || 0) / Math.log1p(CALLS_FULL)) ** 2);
   }
 
   // ---- dwarves ------------------------------------------------------------------------
