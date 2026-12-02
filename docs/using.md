@@ -67,7 +67,10 @@ remembered). Everything else is grouped by project: the git repository a session
 repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**
 and **5 closed** show those sessions under its working ones (all remembered per project). To rename a
 project, point at its line and press **✎** (or **F2** on its name); an empty name gives the folder's name
-back. Names are kept per repository in `project-names.json` in Dwarfwatch's data folder. Projects with
+back. The **○** next to it picks a colour: a stripe down the project's left edge, and its name in that
+colour on the sessions in Needs you (**∅** takes it off). In the mine, its sessions' tunnels fly a banner
+of that colour at the entrance, hold a faint haze of it, and have their signs stained with it. Names and colours are kept per repository in
+`projects.json` in Dwarfwatch's data folder. Projects with
 nothing running wait at the bottom in **Other projects**. **Closed** counts every session that is not
 running, and **archived** (shown only when a project has any) the ones you archived from their chat; a
 long list shows its newest 10 and a **Show N older** row for the rest. A click on one opens the

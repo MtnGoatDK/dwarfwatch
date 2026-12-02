@@ -42,6 +42,13 @@
   // planners carry the sack. Only pickaxe gnomes break boulders.
   const GNOME_PROPS = { Explore: 'pick', 'general-purpose': 'lantern', Plan: 'sack' };
   const BEARDS = ['#c96e26', '#c96e26', '#a8522a', '#8b5a2b', '#d9a441', '#bdb7ad', '#3a2a20']; // mostly ginger
+  // the colours you can give a project (the server keeps their names; the page's list uses them too):
+  // its sessions' tunnels fly a banner of it at the entrance, hold a faint haze of it, and their signs are
+  // stained with it
+  const PROJECT_COLORS = {
+    red: '#e5534b', orange: '#e0823d', yellow: '#d4b13c', green: '#47b26b',
+    teal: '#2fb3a6', blue: '#5b9cf0', purple: '#a77ee8', pink: '#e06ca7',
+  };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   // The lead dwarf, 10 x 15 pixels, facing right (mirrored to walk left): a dark miner's helmet with a
@@ -917,6 +924,7 @@
     const w = G.world;
     if (!w.in(x, y)) return;
     const c = G.tiles.getContext('2d'), t = w.get(x, y), px = x * TILE, py = y * TILE;
+    G.maskDirty = true; // the light mask follows what is dug out
     c.clearRect(px, py, TILE, TILE);
     if (t === T.SKY) return;
     const r = (i, seed) => rand01(x * 31 + i * 7, y * 17 + i, seed);
@@ -1614,6 +1622,7 @@
     c.fillStyle = '#3a2a1e'; c.fillRect(lx, top + 2, 1, 2);
     c.fillStyle = '#ffd75e'; c.fillRect(lx - 1, top + 4, 3, 3);
     lights.push({ x: lx, y: top + 6, r: 24 + fl });
+    if (g.color) projectMarks(c, g, top, lights);
     // cart with ore
     const [cx, cy] = cartPos(g);
     c.fillStyle = '#3d3f45'; c.fillRect(cx - 5, cy, 10, 1);
@@ -1635,6 +1644,37 @@
     }
   }
 
+  // A tunnel whose project has a colour: a faint haze of it hanging in the tunnel from the entrance to
+  // the face, breathing slowly (it tints the dark without lighting it up, and comes from no lamp you can
+  // see), and a cloth banner of it on the entrance post, hung under the tunnel's sign (which covers the
+  // roof there).
+  function projectMarks(c, g, top, lights) {
+    const [main, dark, bright] = projectShades(g.color);
+    const from = (g.ox + g.dir) * TILE, to = (g.ox + g.dir * (g.len + 1)) * TILE + (g.dir > 0 ? 0 : TILE);
+    const x0 = Math.min(from, to), x1 = Math.max(from, to), step = 22;
+    for (let x = x0 + Math.min(12, (x1 - x0) / 2); x < x1; x += step) {
+      lights.push({ x, y: top + 16, r: 18, tint: g.color, haze: true, a: 0.8 + wave(0.5, x * 0.13 + g.r0) * 0.2 });
+    }
+    // the banner: 5 wide, swallow-tailed, on a little rod, swaying a pixel in the draught from the shaft
+    const sign = G.scale < 2 ? 15 : Math.ceil(23 / G.scale);
+    const bx = g.dir > 0 ? (g.ox + 1) * TILE + 1 : (g.ox) * TILE - 6, by = top + sign;
+    c.fillStyle = '#3a2a1e'; c.fillRect(bx - 1, by, 7, 1);
+    const sway = reduceMotion.matches ? 0 : Math.round(wave(1.3, g.r0) * 0.7);
+    for (let row = 1; row <= 9; row++) {
+      const dx = row > 6 ? sway : 0;
+      c.fillStyle = main; c.fillRect(bx + dx, by + row, 5, 1);
+      c.fillStyle = dark; c.fillRect(bx + dx + (g.dir > 0 ? 4 : 0), by + row, 1, 1); // the fold away from the light
+    }
+    c.fillStyle = bright; c.fillRect(bx + 1, by + 2, 3, 1);           // a stripe across the top
+    c.fillStyle = main; c.fillRect(bx + sway, by + 10, 2, 1); c.fillRect(bx + 3 + sway, by + 10, 2, 1); // the swallow tail
+  }
+  // a project colour's cloth (as is, its shadow, its highlight) and the sign's wood stained with it
+  // (face and bottom edge)
+  const projectShades = memo((hex) => {
+    const rgb = hexRgb(hex), stain = (wood, t) => rgbHex(hexRgb(wood).map((v, i) => v + (rgb[i] - v) * t));
+    return [hex, rgbHex(rgb.map((v) => v * 0.55)), rgbHex(rgb.map((v) => v + (255 - v) * 0.45)), stain('#5a3d27', 0.3), stain('#3a2a1e', 0.3)];
+  });
+
   // ---- light as pixel art ---------------------------------------------------------------
   // No smooth gradients: light is drawn at the art's own resolution, in a few hard steps, with an
   // ordered (Bayer) dither where one step meets the next, the way pixel-art games do it.
@@ -1646,9 +1686,9 @@
 
   // A round light as a cached sprite: 'hole' cuts the darkness, 'warm' and 'firefly' add colour.
   const lightCache = new Map();
-  function lightSprite(r, kind) {
+  function lightSprite(r, kind, tint) {
     r = Math.max(2, Math.round(r));
-    const key = kind + r;
+    const key = kind + r + (tint || '');
     let canvas = lightCache.get(key);
     if (canvas) return canvas;
     canvas = makeCanvas(r * 2 + 1, r * 2 + 1);
@@ -1657,11 +1697,12 @@
     // the warm tint is just 2 soft rings. Fireflies keep the full dither.
     const [rgb, strength, steps] = {
       hole: ['0,0,0', 1, 4], warm: ['255,170,80', 0.14, 2], firefly: ['200,255,120', 0.35, 3],
+      tint: [tint ? hexRgb(tint).join(',') : '255,255,255', 0.2, 3], // a coloured haze (a project's)
     }[kind];
     for (let y = 0; y <= r * 2; y++) for (let x = 0; x <= r * 2; x++) {
       const d = Math.hypot(x - r, y - r) / r;
       if (d >= 1) continue;
-      const dither = kind === 'firefly' || (kind === 'hole' && d > 0.82);
+      const dither = kind === 'firefly' || (kind === 'hole' && d > 0.82) || (kind === 'tint' && d > 0.5);
       const level = stepped(1 - d, x, y, steps, dither);
       if (level <= 0) continue;
       c.fillStyle = `rgba(${rgb},${level * strength})`;
@@ -1711,21 +1752,29 @@
     if (!st) { if (beamStyles.size > 64) beamStyles.clear(); st = `rgba(0,0,0,${0.95 * level})`; beamStyles.set(level, st); }
     return st;
   };
+  // Daylight down the shaft: a ray from each pixel of the opening, at the sun's slant, each going on until
+  // it meets rock. At noon it falls straight down the ladder; a low sun lights the wall facing it and
+  // reaches into the tunnels that open on that side, as far as their floor. It fades with depth.
+  // Returns the brightest pixels, for a pale tint; G.beamLit keeps every lit one, for the drifting dust.
   function shaftBeam(dc, sun, day, groundY) {
-    const tint = [];
+    const tint = [], lit = G.beamLit || (G.beamLit = new Set());
+    lit.clear();
     if (day <= 0 || !G.order.length) return tint;
-    const sx = G.SX * TILE, depth = shaftLight(groundY), tilt = sun.dir * depth * 0.4 * (1 - sun.arc);
-    const top = groundY - TILE;
-    for (let y = top; y < groundY + depth; y++) {
-      const fall = (y - top) / (depth + TILE);
-      const x0 = Math.round(sx - 1 - 5 * fall + tilt * fall), x1 = Math.round(sx + TILE + 1 + 5 * fall + tilt * fall);
-      for (let x = x0; x < x1; x++) {
-        const edge = Math.min(x - x0, x1 - 1 - x) < 1 ? 0.6 : 1; // softer one-pixel rim
-        const level = stepped((1 - fall) * day * edge, x, y, 4, false); // clean bands down the shaft
-        if (level <= 0) continue;
+    const w = G.world, sx = G.SX * TILE, depth = shaftLight(groundY), slope = sun.dir * 0.4 * (1 - sun.arc);
+    const top = groundY - TILE, W = G.tilesX * TILE;
+    for (let x0 = sx; x0 < sx + TILE; x0++) {
+      const rim = x0 === sx || x0 === sx + TILE - 1 ? 0.6 : 1; // a softer pixel at each side
+      for (let y = top, x = x0 + 0.5; y < groundY + depth; y++, x += slope) {
+        const px = Math.floor(x);
+        if (!w.open(Math.floor(px / TILE), Math.floor(y / TILE))) break; // into the rock: no further
+        const level = stepped((1 - (y - top) / (depth + TILE)) * day * rim, px, y, 4, false); // clean bands
+        if (level <= 0) break;
+        const key = y * W + px;
+        if (lit.has(key)) continue;
+        lit.add(key);
         dc.fillStyle = beamStyle(level);
-        dc.fillRect(x, y, 1, 1);
-        if (level >= 0.75) tint.push(x, y);
+        dc.fillRect(px, y, 1, 1);
+        if (level >= 0.75) tint.push(px, y);
       }
     }
     return tint;
@@ -1765,30 +1814,68 @@
     return Math.max(0, Math.min(110, bottom - groundY));
   }
 
+  // Light underground stays where there is air: it fills the tunnels and the shaft and stops at the rock
+  // (with a pixel of the wall caught at the edge), instead of spreading through it as a disc. Above
+  // ground nothing is in its way. The mask is drawn again only when a tile changes.
+  function lightMask(wpx, hpx, groundY) {
+    let m = G.lightMask;
+    if (m && !G.maskDirty && m.width === wpx && m.height === hpx) return m;
+    if (!m || m.width !== wpx || m.height !== hpx) m = G.lightMask = makeCanvas(wpx, hpx);
+    const c = m.getContext('2d'), w = G.world;
+    c.clearRect(0, 0, wpx, hpx);
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, wpx, groundY);
+    for (let y = Math.floor(groundY / TILE); y < w.h; y++) {
+      for (let x = 0; x < w.w; x++) if (w.open(x, y)) c.fillRect(x * TILE - 1, y * TILE - 1, TILE + 2, TILE + 2);
+    }
+    G.maskDirty = false;
+    return m;
+  }
+  // a cleared scratch layer the size of the world (kept between frames)
+  function lightLayer(name, wpx, hpx) {
+    let cv = G[name];
+    if (!cv || cv.width !== wpx || cv.height !== hpx) cv = G[name] = makeCanvas(wpx, hpx);
+    const c = cv.getContext('2d');
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, wpx, hpx);
+    return c;
+  }
+  function keepToOpen(c, wpx, hpx, groundY) {
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'destination-in';
+    c.drawImage(lightMask(wpx, hpx, groundY), 0, 0);
+    c.globalCompositeOperation = 'source-over';
+  }
+
   // On top of the darkness: warm light around lamps and lanterns, dust drifting in the daylight down
   // the shaft, and fireflies over the grass at night.
   function drawGlow(c, lights, sun, day, wpx, hpx, groundY) {
     c.save();
     c.globalCompositeOperation = 'lighter';
+    const gc = lightLayer('glowLayer', wpx, hpx);
+    gc.globalCompositeOperation = 'lighter';
     for (const L of lights) {
       // Above ground a lamp's glow fades out in daylight (a helmet lamp doesn't light up the noon sun);
       // underground it always shines. The lamp itself is part of the sprite and stays.
       const glow = L.y < groundY ? 1 - day : 1;
       if (glow <= 0.02) continue;
       const r = Math.round(L.r * 0.9);
-      c.globalAlpha = glow;
-      c.drawImage(lightSprite(r, 'warm'), Math.round(L.x) - r, Math.round(L.y) - r);
+      gc.globalAlpha = glow * (L.a ?? 1);
+      gc.drawImage(L.tint ? lightSprite(r, 'tint', L.tint) : lightSprite(r, 'warm'), Math.round(L.x) - r, Math.round(L.y) - r);
     }
-    c.globalAlpha = 1;
+    keepToOpen(gc, wpx, hpx, groundY);
+    c.drawImage(gc.canvas, 0, 0);
     if (!reduceMotion.matches) {
       if (day > 0 && G.order.length) {
-        const sx = G.SX * TILE, depth = shaftLight(groundY), tilt = sun.dir * depth * 0.4 * (1 - sun.arc);
+        const sx = G.SX * TILE, depth = shaftLight(groundY), slope = sun.dir * 0.4 * (1 - sun.arc), W = G.tilesX * TILE;
         for (let i = 0; i < 14; i++) {
           const fall = ((G.time * (2 + rand01(i, 1, 50) * 3) + rand01(i, 2, 50) * depth) % depth) / depth;
-          const x = sx + 5 + tilt * fall + Math.sin(G.time * 0.7 + i * 1.3) * 3;
-          const y = groundY - TILE + fall * (depth + TILE);
+          const y = Math.round(groundY - TILE + fall * (depth + TILE));
+          const x = Math.round(sx + 5 + slope * (y - groundY + TILE) + Math.sin(G.time * 0.7 + i * 1.3) * 3);
+          if (!G.beamLit || !G.beamLit.has(y * W + x)) continue; // only where the sunlight is
           c.fillStyle = `rgba(255,240,200,${0.55 * day * (1 - fall)})`;
-          c.fillRect(Math.round(x), Math.round(y), 1, 1);
+          c.fillRect(x, y, 1, 1);
         }
       }
       if (day < 1) {
@@ -1947,11 +2034,15 @@
     dc.fillRect(0, 0, wpx, groundY);
     dc.fillStyle = 'rgba(10,8,18,0.72)'; // dark, but the rock and its ore still show
     dc.fillRect(0, groundY, wpx, hpx - groundY);
-    dc.globalCompositeOperation = 'destination-out';
+    const lc = lightLayer('holeLayer', wpx, hpx);
     for (const L of lights) {
+      if (L.haze) continue; // a haze colours the dark; it doesn't light it
       const r = Math.round(L.r);
-      dc.drawImage(lightSprite(r, 'hole'), Math.round(L.x) - r, Math.round(L.y) - r);
+      lc.drawImage(lightSprite(r, 'hole'), Math.round(L.x) - r, Math.round(L.y) - r);
     }
+    keepToOpen(lc, wpx, hpx, groundY);
+    dc.globalCompositeOperation = 'destination-out';
+    dc.drawImage(lc.canvas, 0, 0);
     // By day, sunlight falls down the shaft, slanting away from the sun and fading with depth.
     const beamTint = shaftBeam(dc, sun, day, groundY);
     c.drawImage(G.dark, 0, 0);
@@ -1992,9 +2083,10 @@
       const w = c.measureText(label).width + 22 + pctW + prW, h = tiny ? 13 : 18;
       const x = g.dir > 0 ? (g.ox + 1.6) * TILE * S : (g.ox - 0.6) * TILE * S - w;
       const y = g.r0 * TILE * S + (tiny ? 1 : 4);
-      c.fillStyle = '#5a3d27';
+      const shades = g.color ? projectShades(g.color) : null; // stained with its project's colour, if any
+      c.fillStyle = shades ? shades[3] : '#5a3d27';
       roundRect(c, x, y, w, h, 3); c.fill();
-      c.fillStyle = '#3a2a1e'; c.fillRect(x, y + h - 3, w, 3);
+      c.fillStyle = shades ? shades[4] : '#3a2a1e'; c.fillRect(x, y + h - 3, w, 3);
       if (share > 0) { // context fill: green, amber from 70%, red from 90% (auto-compact is near the top)
         c.fillStyle = share >= 0.9 ? '#f97066' : share >= 0.7 ? '#f5b83d' : '#6fcf7f';
         c.fillRect(x + 1, y + h - 2, Math.max(1, (w - 2) * share), 2);
@@ -2190,7 +2282,7 @@
       if (cx >= s.x && cx <= s.x + s.w && cy >= s.y && cy <= s.y + s.h) {
         const g = G.galleries.get(s.id);
         return {
-          text: `${g.name}\n${tokenLine(g)}\nTunnel: ${g.len} tiles for ${g.calls} tool calls · ${g.gems} of ${CART_FULL} ore in the cart\n` +
+          text: `${g.name}${g.project ? ' · ' + g.project : ''}\n${tokenLine(g)}\nTunnel: ${g.len} tiles for ${g.calls} tool calls · ${g.gems} of ${CART_FULL} ore in the cart\n` +
             'Click to read its conversation',
           session: s.id,
         };
@@ -2261,6 +2353,8 @@
       if (g.tier && g.tier !== tier) G.tilesDirty = true;
       g.tier = tier;
       g.name = s.name;
+      g.project = s.project || '';
+      g.color = PROJECT_COLORS[s.projectColor] || null;
       g.state = stateOf(s);
       g.parent = s.parent || null; // the session that started this one, if it is running (see layOut)
       // its pull requests, as the desktop app lists them; a newly merged one sets off a couple of rockets
@@ -2453,5 +2547,5 @@
     beard: ['long', 'short', 'forked', 'braided', 'twin'],
   };
 
-  window.Mine = { init, attach, sync, inspect, setTime, dwarfName, gnomeName, gallery, portrait, defaults, palette, fireworks, setSchedule, DEFAULT_SCHEDULE };
+  window.Mine = { init, attach, sync, inspect, setTime, dwarfName, gnomeName, gallery, portrait, defaults, palette, fireworks, setSchedule, DEFAULT_SCHEDULE, projectColors: PROJECT_COLORS };
 })();

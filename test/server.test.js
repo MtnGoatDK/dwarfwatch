@@ -1576,12 +1576,20 @@ test('server: a project you rename keeps its name, by its repository, and empty 
   const p = dw.projectOf(repo);
   assert.equal(p.name, 'Till');
   assert.equal(dw.projectOf(path.join(repo, 'web')).key, p.key); // a subfolder is the same project
-  assert.equal(dw.renameProject({ id: p.key, name: '  Point   of sale ' }), '');
+  assert.equal(dw.updateProject({ id: p.key, name: '  Point   of sale ' }), '');
   assert.equal(dw.projectName(path.join(repo, 'web')), 'Point of sale');
-  assert.equal(JSON.parse(fs.readFileSync(dw.PROJECT_NAMES_FILE, 'utf8'))[p.key].name, 'Point of sale');
-  assert.equal(dw.renameProject({ id: p.key, name: '' }), '');
+  assert.equal(JSON.parse(fs.readFileSync(dw.PROJECTS_FILE, 'utf8'))[p.key].name, 'Point of sale');
+  assert.equal(dw.updateProject({ id: p.key, name: '' }), '');
   assert.equal(dw.projectName(repo), 'Till');
-  assert.equal(dw.renameProject({ id: p.key, name: 'Till' }), ''); // its own name: nothing kept
-  assert.ok(!(p.key in JSON.parse(fs.readFileSync(dw.PROJECT_NAMES_FILE, 'utf8'))));
-  assert.match(dw.renameProject({ id: 'c:\nowhere', name: 'x' }), /does not know/);
+  assert.equal(dw.updateProject({ id: p.key, name: 'Till' }), ''); // its own name: nothing kept
+  assert.ok(!(p.key in JSON.parse(fs.readFileSync(dw.PROJECTS_FILE, 'utf8'))));
+  assert.match(dw.updateProject({ id: 'c:\nowhere', name: 'x' }), /does not know/);
+  // a colour, kept apart from the name: setting one leaves the other
+  assert.equal(dw.updateProject({ id: p.key, color: 'teal' }), '');
+  assert.equal(dw.updateProject({ id: p.key, name: 'Till app' }), '');
+  assert.deepEqual([dw.projectOf(repo).name, dw.projectOf(repo).color], ['Till app', 'teal']);
+  assert.match(dw.updateProject({ id: p.key, color: '#ff0000' }), /colours/);
+  assert.equal(dw.updateProject({ id: p.key, color: '' }), '');
+  assert.equal(dw.projectOf(repo).color, '');
+  assert.equal(dw.projectOf(repo).name, 'Till app');
 });

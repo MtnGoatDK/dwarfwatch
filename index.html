@@ -196,6 +196,23 @@
   .mini-pedit[hidden], .mini-pname[hidden] { display: none; }
   .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
   .mini-pedit:hover, .mini-pedit:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
+  /* a project's colour: a stripe down its left edge, its fold arrow, and its name on rows at the top */
+  .mini-proj[data-color] { box-shadow: inset 3px 0 0 var(--pc); }
+  .mini-proj[data-color] > .mini-phead .mini-fold { color: var(--pc); }
+  .mini-row[data-color] .m-detail { color: var(--pc); }
+  .mini-pcolor::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; vertical-align: -1px; }
+  .mini-proj[data-color] .mini-pcolor::before { background: var(--pc); box-shadow: none; }
+  .mini-pcolor[aria-expanded="true"] { opacity: 1; }
+  .mini-palette { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 10px 8px 26px; }
+  .mini-palette[hidden] { display: none; }
+  .mini-swatch {
+    width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+    background: var(--pc, transparent); box-shadow: inset 0 0 0 1.5px #6b5f52;
+  }
+  .mini-swatch[data-c=""]::after { content: "∅"; color: #8a7d6e; font: 11px/18px system-ui, sans-serif; }
+  .mini-swatch[data-c]:not([data-c=""]) { box-shadow: none; }
+  .mini-swatch[aria-pressed="true"] { outline: 2px solid #f3e9dc; outline-offset: 2px; }
+  .mini-swatch:hover, .mini-swatch:focus-visible { outline: 2px solid #b3a594; outline-offset: 2px; }
   .mini-prename {
     flex: 0 1 18em; min-width: 6em; margin: 3px 0 3px 26px; padding: 2px 6px; border: 1px solid #c8962c; border-radius: 5px;
     background: #120e0b; color: #f3e9dc; font: 600 12px/1.4 system-ui, sans-serif;
@@ -1220,6 +1237,14 @@ const MINI_FOLDING = ['done', 'closed', 'archived']; // the parts its counts ope
 const MINI_READY_KEY = 'dwarfwatch-mini-ready-in-projects';
 const readyInProjects = () => store.get(MINI_READY_KEY) !== '0';
 const MINI_NEWEST = 10; // closed or archived sessions a project shows before "Show N older"
+// the colours a project can have (the server keeps their names; the mine paints them too)
+const PROJECT_COLORS = Mine.projectColors;
+// marks el with a project's colour (--pc), or takes it off
+const paintProjectColor = (el, color) => {
+  const hex = PROJECT_COLORS[color];
+  if (hex) { el.dataset.color = color; el.style.setProperty('--pc', hex); }
+  else if (el.dataset.color) { delete el.dataset.color; el.style.removeProperty('--pc'); }
+};
 const projectOf = (s) => s.project || (s.cwd || '').split(/[\\/]/).filter(Boolean).pop() || s.cwd || '?';
 
 function setMini(on) {
@@ -1446,6 +1471,7 @@ function miniProject(key, name) {
   head.className = 'mini-phead';
   head.innerHTML = '<button type="button" class="mini-pname"><span class="mini-fold"></span><span class="mini-label"></span></button>' +
     '<button type="button" class="mini-pedit" title="Rename this project" aria-label="Rename this project">✎</button>' +
+    '<button type="button" class="mini-pedit mini-pcolor" title="Colour this project" aria-label="Colour this project" aria-expanded="false"></button>' +
     '<span class="mini-pinfo"></span><span class="mini-chips"></span>';
   const nameBtn = head.firstChild;
   set($('.mini-label', nameBtn), name);
@@ -1469,7 +1495,7 @@ function miniProject(key, name) {
       nameBtn.focus();
       if (!save || name === was) return;
       if (name) set($('.mini-label', nameBtn), name); // the next poll brings the server's
-      const error = await renameProject(key, name);
+      const error = await saveProject(key, { name });
       if (error) { set($('.mini-label', nameBtn), was); jumpNote(error); return; }
       restartPolling();
       loadMiniClosed(true);
@@ -1486,6 +1512,42 @@ function miniProject(key, name) {
   };
   $('.mini-pedit', head).addEventListener('click', rename);
   nameBtn.addEventListener('keydown', (e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } });
+  // colour: the swatch button opens a row of the colours under the line; a click on one keeps it
+  const colorBtn = $('.mini-pcolor', head);
+  const palette = doc.createElement('div');
+  palette.className = 'mini-palette';
+  palette.hidden = true;
+  palette.setAttribute('role', 'group');
+  palette.setAttribute('aria-label', 'Project colour');
+  for (const c of [...Object.keys(PROJECT_COLORS), '']) {
+    const b = doc.createElement('button');
+    b.type = 'button';
+    b.className = 'mini-swatch';
+    b.dataset.c = c;
+    b.title = c ? c[0].toUpperCase() + c.slice(1) : 'No colour';
+    b.setAttribute('aria-label', b.title);
+    if (c) b.style.setProperty('--pc', PROJECT_COLORS[c]);
+    b.addEventListener('click', async () => {
+      const was = sec.dataset.color || '';
+      showPalette(false);
+      colorBtn.focus();
+      if (c === was) return;
+      paintProjectColor(sec, c); // the next poll brings the server's
+      const error = await saveProject(key, { color: c });
+      if (error) { paintProjectColor(sec, was); jumpNote(error); return; }
+      restartPolling();
+      loadMiniClosed(true);
+    });
+    palette.append(b);
+  }
+  const showPalette = (on) => {
+    palette.hidden = !on;
+    colorBtn.setAttribute('aria-expanded', String(on));
+    if (on) for (const b of palette.children) b.setAttribute('aria-pressed', String(b.dataset.c === (sec.dataset.color || '')));
+  };
+  colorBtn.addEventListener('click', () => showPalette(palette.hidden));
+  palette.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); showPalette(false); colorBtn.focus(); } });
+  palette.addEventListener('focusout', (e) => { if (!palette.contains(e.relatedTarget) && e.relatedTarget !== colorBtn) showPalette(false); });
   const live = () => sec.dataset.live === 'true';
   sec.isOpen = () => { const v = store.get(pkey); return v === null ? live() : v === '1'; };
   const body = doc.createElement('div');
@@ -1537,7 +1599,7 @@ function miniProject(key, name) {
     }
   };
   nameBtn.addEventListener('click', () => { store.set(pkey, sec.isOpen() ? '0' : '1'); sec.paint(); });
-  sec.append(head, body);
+  sec.append(head, palette, body);
   sec.head = head;
   miniList.projects.set(key, sec);
   return sec;
@@ -1616,6 +1678,7 @@ function renderMini(groups) {
     set($('.m-name', row), s.name);
     // under its project the project goes without saying; at the top it is what tells them apart
     set($('.m-detail', row), key === 'busy' ? step : key === 'ready' && !inProject ? projectOf(s) : '');
+    paintProjectColor(row, !inProject && key === 'ready' ? s.projectColor : '');
     set($('.m-age', row), fmtAge(now - sinceOf(s)));
     row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
       '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
@@ -1640,7 +1703,7 @@ function renderMini(groups) {
     // by its repository's path from the server (two with one folder name stay apart), else by name
     const name = projectOf(s), key = s.projectKey || name.toLowerCase();
     let p = projects.get(key);
-    if (!p) projects.set(key, p = { key, name, renamable: !!s.projectKey, nReady: 0, ready: [], busy: [], done: [], closed: [], archived: [], at: 0 });
+    if (!p) projects.set(key, p = { key, name, color: s.projectColor || '', renamable: !!s.projectKey, nReady: 0, ready: [], busy: [], done: [], closed: [], archived: [], at: 0 });
     return p;
   };
   for (const { s } of groups.ready) {
@@ -1667,7 +1730,8 @@ function renderMini(groups) {
     const sec = miniProject(p.key, p.name);
     sec.dataset.live = String(tier(p) < 2);
     sec.renamable = p.renamable; // a server from before project names sends no key to rename by
-    $('.mini-pedit', sec.head).hidden = !p.renamable;
+    for (const b of sec.head.querySelectorAll('.mini-pedit')) b.hidden = !p.renamable;
+    paintProjectColor(sec, p.color);
     set($('.mini-pname .mini-label', sec.head), p.name);
     sec.primary = p.closed.length ? 'closed' : 'archived';
     sec.paint();
@@ -1747,15 +1811,16 @@ function nextWaiting() {
   } else jumpToSession(s.id);
 }
 
-// Names a project (by its key from the server); empty gives it its folder's name back. Returns an error, or ''.
-async function renameProject(key, name) {
+// Names or colours a project (by its key from the server): { name } and/or { color }; an empty name gives
+// it its folder's name back, an empty colour none. Returns an error, or ''.
+async function saveProject(key, changes) {
   try {
     const res = await fetch('/api/session/project', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify({ id: key, name }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify({ id: key, ...changes }),
     });
     if (res.ok) return '';
     const data = await res.json().catch(() => ({}));
-    return data.error || (res.status === 404 ? 'Restart Dwarfwatch to rename projects.' : `The server said no (${res.status}).`);
+    return data.error || (res.status === 404 ? 'Restart Dwarfwatch to name or colour projects.' : `The server said no (${res.status}).`);
   } catch {
     return 'Could not reach the server.';
   }

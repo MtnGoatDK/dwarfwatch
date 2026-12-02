@@ -1266,7 +1266,7 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 // The project a folder belongs to: its git repository (a worktree counts as the repository it was made
 // from, a subfolder as the repository it is in), else the folder itself. Its key is that folder's path
 // (in lower case on Windows, where paths are), its name the folder's name unless you gave it another
-// (projectNames, under "project names" below).
+// (projectNames, under "project names and colours" below), and its colour if you gave it one.
 const projectCache = new Map(); // cwd -> { key, auto }
 function projectRoot(cwd) {
   for (let dir = path.resolve(cwd); ;) {
@@ -1296,8 +1296,9 @@ function projectOf(cwd) {
     p = { key: process.platform === 'win32' ? root.toLowerCase() : root, auto: path.basename(root) || root };
     projectCache.set(cwd, p);
   }
-  const own = projectNames[p.key];
-  return { key: p.key, name: own && typeof own.name === 'string' && own.name ? own.name : p.auto, auto: p.auto };
+  const own = projectNames[p.key] || {};
+  const color = PROJECT_COLORS.includes(own.color) ? own.color : '';
+  return { key: p.key, name: typeof own.name === 'string' && own.name ? own.name : p.auto, auto: p.auto, color };
 }
 const projectName = (cwd) => projectOf(cwd).name;
 
@@ -1368,7 +1369,7 @@ async function recentSessions(limit = 30, { archived = false } = {}) {
     recentCache.set(f.file, { at: f.at, cwd, prompt, title });
     if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
     const p = projectOf(cwd);
-    out.push({ id: f.id, cwd, project: p.name, projectKey: p.key, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
+    out.push({ id: f.id, cwd, project: p.name, projectKey: p.key, projectColor: p.color, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
   }
   return out;
 }
@@ -1584,24 +1585,39 @@ function renameSession(body) {
   return '';
 }
 
-// --- project names ---------------------------------------------------------------
-// The names you give projects in the mini list, by the project's key (its repository's path, from
-// projectOf). Kept next to the roster, so they survive restarts. An empty name, or the folder's own,
-// gives the folder's name back.
-const PROJECT_NAMES_FILE = path.join(path.dirname(ROSTER_FILE), 'project-names.json');
-const projectNames = (() => { const n = readJson(PROJECT_NAMES_FILE); return n && typeof n === 'object' && !Array.isArray(n) ? n : {}; })(); // key -> { name, at }
+// --- project names and colours ---------------------------------------------------
+// What you set for a project in the mini list, by the project's key (its repository's path, from
+// projectOf): a name, and a colour that marks it and its sessions. Kept next to the roster, so they
+// survive restarts. An empty name, or the folder's own, gives the folder's name back; an empty colour none.
+const PROJECTS_FILE = path.join(path.dirname(ROSTER_FILE), 'projects.json');
+const PROJECT_COLORS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink']; // the page's palette
+const projectNames = (() => {
+  // project-names.json held the names before there were colours
+  const n = readJson(PROJECTS_FILE) || readJson(path.join(path.dirname(ROSTER_FILE), 'project-names.json'));
+  return n && typeof n === 'object' && !Array.isArray(n) ? n : {};
+})(); // key -> { name?, color?, at }
 
-function renameProject(body) {
+// body: { id: its key, name?, color? }; only what is given changes.
+function updateProject(body) {
   const key = String(body.id || '');
   const known = [...projectCache.values()].find((p) => p.key === key);
   if (!known) return 'Dwarfwatch does not know that project.';
-  const name = shortName(typeof body.name === 'string' ? body.name : '');
-  if (name && name !== known.auto) projectNames[key] = { name, at: Date.now() };
+  const next = { ...projectNames[key] };
+  delete next.at;
+  if (typeof body.name === 'string') {
+    const name = shortName(body.name);
+    if (name && name !== known.auto) next.name = name; else delete next.name;
+  }
+  if (typeof body.color === 'string') {
+    if (body.color && !PROJECT_COLORS.includes(body.color)) return 'Not one of the colours.';
+    if (body.color) next.color = body.color; else delete next.color;
+  }
+  if (next.name || next.color) projectNames[key] = { ...next, at: Date.now() };
   else if (Object.hasOwn(projectNames, key)) delete projectNames[key];
   else return '';
-  try { writeJson(PROJECT_NAMES_FILE, projectNames); } catch (err) {
-    console.warn('could not save the project names:', err.message);
-    return 'Could not save the name.';
+  try { writeJson(PROJECTS_FILE, projectNames); } catch (err) {
+    console.warn('could not save the projects:', err.message);
+    return 'Could not save it.';
   }
   return '';
 }
@@ -1890,7 +1906,7 @@ function state(viewId, app) {
   }
   addAppMeta(sessions, now);
   addDriven(sessions);
-  for (const s of sessions) { const p = projectOf(s.cwd); s.project = p.name; s.projectKey = p.key; }
+  for (const s of sessions) { const p = projectOf(s.cwd); s.project = p.name; s.projectKey = p.key; s.projectColor = p.color; }
   for (const [file, t] of transcripts) if (now - t.used > CACHE_IDLE_MS) transcripts.delete(file);
   for (const [file, c] of chats) if (now - c.used > CACHE_IDLE_MS) chats.delete(file);
   const live = new Set(sessions.map((x) => x.id));
@@ -2338,7 +2354,7 @@ const createServer = () => http.createServer((req, res) => {
       end: (b) => ({ error: driveEnd(b) }),
       settings: (b) => ({ error: driveSettings(b) }),
       rename: (b) => ({ error: renameSession(b) }),
-      project: (b) => ({ error: renameProject(b) }), // rename a project: { id: its key, name }
+      project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
       archive: (b) => ({ error: archiveSession(b) }),
     };
     if (!Object.hasOwn(actions, action)) { res.writeHead(404).end(); return; }
@@ -2587,6 +2603,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
-  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, renameProject, PROJECT_NAMES_FILE,
+  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
