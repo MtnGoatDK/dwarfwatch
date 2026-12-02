@@ -1263,6 +1263,37 @@ function killTree(pid) {
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
+// The project a folder belongs to, by name: its git repository's folder (a worktree counts as the
+// repository it was made from, a subfolder as the repository it is in), else the folder itself.
+const projectCache = new Map(); // cwd -> name
+function projectName(cwd) {
+  if (!cwd) return '';
+  if (projectCache.has(cwd)) return projectCache.get(cwd);
+  let name = null;
+  for (let dir = path.resolve(cwd); name === null;) {
+    const git = path.join(dir, '.git');
+    let st = null;
+    try { st = fs.statSync(git); } catch { /* not here */ }
+    if (st && st.isDirectory()) name = path.basename(dir);
+    else if (st && st.isFile()) {
+      // a worktree's .git file: "gitdir: <repository>/.git/worktrees/<name>"
+      let text = '';
+      try { text = fs.readFileSync(git, 'utf8'); } catch { /* unreadable: take the folder */ }
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+      const parts = m ? path.resolve(dir, m[1]).split(/[\\/]/) : [];
+      const k = parts.lastIndexOf('worktrees');
+      name = k >= 2 && parts[k - 1] === '.git' ? parts[k - 2] : path.basename(dir);
+    } else {
+      const up = path.dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
+  }
+  if (!name) name = path.basename(cwd) || cwd;
+  projectCache.set(cwd, name);
+  return name;
+}
+
 // The folder a transcript's session ran in: its entries carry cwd; the latest one wins.
 function cwdOf(file) {
   const lines = tailLines(file, 256 * 1024);
@@ -1329,7 +1360,7 @@ async function recentSessions(limit = 30, { archived = false } = {}) {
     }
     recentCache.set(f.file, { at: f.at, cwd, prompt, title });
     if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
-    out.push({ id: f.id, cwd, project: path.basename(cwd) || cwd, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
+    out.push({ id: f.id, cwd, project: projectName(cwd), name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
   }
   return out;
 }
@@ -1829,6 +1860,7 @@ function state(viewId, app) {
   }
   addAppMeta(sessions, now);
   addDriven(sessions);
+  for (const s of sessions) s.project = projectName(s.cwd);
   for (const [file, t] of transcripts) if (now - t.used > CACHE_IDLE_MS) transcripts.delete(file);
   for (const [file, c] of chats) if (now - c.used > CACHE_IDLE_MS) chats.delete(file);
   const live = new Set(sessions.map((x) => x.id));
@@ -2524,6 +2556,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
-  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE,
+  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

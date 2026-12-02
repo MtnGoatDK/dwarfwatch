@@ -62,11 +62,12 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
 the bar switches to a mini view for small screens: no mine, just the sessions in a short list, each
 opening its session on a click; **⛏** brings the mine back. **Needs you** is on top; everything else is
-grouped by project (the folder's name), projects with running sessions first. Each project folds away,
-and so do its **Working**, **Finished** and **Closed** (all remembered per project; until you choose, only
-Working is open, and a project with nothing running starts folded). **Closed** lists the sessions that are
-not running, from the latest 30 as in **＋ New session**'s list: a click opens the conversation docked at
-the side, and **Continue here** picks it up. The overlay
+grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
+repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**
+and **5 closed** show those sessions under its working ones (all remembered per project). Projects with
+nothing running wait at the bottom in **Other projects**. Closed sessions are the latest 30 that are not
+running, as in **＋ New session**'s list: a click opens the conversation docked at the side, and
+**Continue here** picks it up. The overlay
 remembers which you used last, and the pop-out window has the same button (`?overlay=1&mini=1` opens
 straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.

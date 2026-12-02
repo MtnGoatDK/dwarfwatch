@@ -158,7 +158,8 @@
   .mini-list { display: none; }
   body.overlay.mini .mine-wrap { display: none; }
   body.overlay.mini .ov-names { visibility: hidden; } /* the list shows them; the span keeps the bar's layout */
-  body.overlay.mini .mini-list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
+  /* in a wide window the list keeps to a centred column, so a project's counts stay near its name */
+  body.overlay.mini .mini-list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 2px max(0px, (100% - 640px) / 2) 6px; }
   .mini-sec { margin: 0; }
   .mini-sec[hidden] { display: none; }
   .mini-head {
@@ -173,18 +174,35 @@
   .mini-hint { margin: 0; padding: 2px 10px 4px; color: #8a7d6e; }
   .mini-rows { display: grid; }
   [data-fold]:not([data-open="true"]) > :is(.mini-rows, .mini-pbody) { display: none; }
-  /* everything but "needs you", by project: each project folds, and so do its Working, Finished, Closed */
+  /* everything but "needs you", by project: one line each, its name folds it and its counts open those
+     sessions; projects with nothing running in Other projects at the bottom */
   .mini-projects { margin-top: 4px; }
-  .mini-proj { margin: 0; border-top: 1px solid #2c231d; }
-  .mini-proj[hidden], .mini-sub[hidden], .mini-closedhint[hidden] { display: none; }
-  .mini-phead { padding: 6px 10px 3px; font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: normal; text-transform: none; color: #d8c9b4; }
-  .mini-phead .mini-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mini-phead :is(.mini-n, .mini-pready) { flex: none; font-weight: 400; }
-  .mini-pready { color: #3ddc97; }
-  .mini-pready:empty { display: none; }
-  .mini-proj[data-live="false"] .mini-phead { color: #8a7d6e; font-weight: 400; }
-  .mini-sub .mini-head { padding: 2px 10px 1px 22px; }
+  .mini-proj, .mini-others { margin: 0; border-top: 1px solid #2c231d; }
+  .mini-others .mini-proj { border-top: 0; }
+  :is(.mini-proj, .mini-sub, .mini-others, .mini-closedhint, .mini-chip)[hidden] { display: none; }
+  .mini-phead { display: flex; align-items: center; gap: 8px; min-width: 0; padding-right: 6px; }
+  .mini-pname {
+    display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 0 5px 10px; border: 0; background: none;
+    color: #d8c9b4; font: 600 12px/1.4 system-ui, sans-serif; text-align: left; cursor: pointer;
+  }
+  .mini-pname:hover, .mini-pname:focus-visible { color: #fff3dc; outline: none; }
+  .mini-pname .mini-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-proj[data-live="false"] .mini-pname { color: #8a7d6e; font-weight: 400; }
+  .mini-proj[data-live="false"] .mini-pname:hover { color: #f3e9dc; }
+  .mini-pinfo { flex: none; font-size: 11px; color: #6ea8fe; }
+  .mini-pinfo[data-tone="ready"] { color: #3ddc97; }
+  .mini-pinfo:empty { display: none; }
+  .mini-chips { flex: none; display: flex; gap: 2px; margin-left: auto; }
+  .mini-chip {
+    padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: #8a7d6e;
+    font: 11px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
+  }
+  .mini-chip::after { content: " ▸"; }
+  .mini-chip[data-open="true"] { color: #d8c9b4; }
+  .mini-chip[data-open="true"]::after { content: " ▾"; }
+  .mini-chip:hover, .mini-chip:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
   .mini-proj .mini-row { padding-left: 22px; }
+  .mini-pbody { padding-bottom: 2px; }
   .mini-fold { flex: none; width: 10px; }
   .mini-row[data-state="closed"] { color: #8a7d6e; }
   .mini-row[data-state="closed"] .m-name { font-weight: 400; }
@@ -1153,13 +1171,11 @@ let miniList = null;     // the list, in whichever document shows the overlay
 const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
 const SETTINGS_BTN = ['⚙', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
 const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
-// The list: who needs you on top, then everything else by project (the folder's name). Each project
-// folds away, and so do its Working, Finished and Closed (remembered per project; until you choose, a
-// project with running sessions is open, one with only closed sessions folded, and of its parts only
-// Working is open).
-const MINI_SUBS = [['busy', 'Working'], ['done', 'Finished'], ['closed', 'Closed']];
-const MINI_SUB_OPEN = { busy: true, done: false, closed: false };
-const projectOf = (cwd) => (cwd || '').split(/[\\/]/).filter(Boolean).pop() || cwd || '?';
+// The list: who needs you on top, then everything else by project (its git repository, as the server
+// names it; a worktree or subfolder counts as its repository). A project is one line: its name folds it
+// away, and its "4 finished" and "5 closed" open those sessions under it (all remembered per project).
+// Projects with nothing running wait at the bottom, in Other projects.
+const projectOf = (s) => s.project || (s.cwd || '').split(/[\\/]/).filter(Boolean).pop() || s.cwd || '?';
 
 function setMini(on) {
   miniOn = on;
@@ -1332,8 +1348,14 @@ function makeMiniList(doc) {
   el.innerHTML = '<p class="mini-empty"></p>' +
     '<section class="mini-sec" data-k="ready"><h2 class="mini-head"><span>Needs you</span><span class="mini-n"></span></h2>' +
     '<div class="mini-rows"></div><p class="mini-hint">Nothing needs you.</p></section>' +
-    '<div class="mini-projects"></div><p class="mini-hint mini-closedhint" hidden>Could not load the closed sessions.</p>';
+    '<div class="mini-projects"></div><section class="mini-others"><div class="mini-rows"></div></section>' +
+    '<p class="mini-hint mini-closedhint" hidden>Could not load the closed sessions.</p>';
   $('.mini-empty', el).textContent = 'No Claude sessions are running. Start Claude Code, or press ＋ to start one here.';
+  // folded until you open it, unless nothing is running
+  const others = $('.mini-others', el);
+  others.head = miniFold(doc, others, 'dwarfwatch-mini-others', 'Other projects', () => !el.liveProjects);
+  others.head.title = 'Projects with nothing running: their closed sessions';
+  others.prepend(others.head);
   return el;
 }
 
@@ -1357,38 +1379,74 @@ function miniFold(doc, sec, key, label, openByDefault) {
   return head;
 }
 
+// One project: a line with its name (folds it) and its finished and closed counts (open those), and
+// under it its working sessions, then whichever of the finished and closed are open. A project with
+// nothing running is just its name and "5 closed", and either opens its closed sessions.
 function miniProject(key, name) {
   let sec = miniList.projects.get(key);
   if (sec) return sec;
-  const doc = miniList.ownerDocument;
+  const doc = miniList.ownerDocument, pkey = 'dwarfwatch-mini-p:' + key;
   sec = doc.createElement('section');
   sec.className = 'mini-proj';
-  sec.head = miniFold(doc, sec, 'dwarfwatch-mini-p:' + key, name, () => sec.dataset.live === 'true');
-  sec.head.classList.add('mini-phead');
-  const ready = doc.createElement('span');
-  ready.className = 'mini-pready';
-  sec.head.lastChild.before(ready);
+  sec.dataset.fold = '';
+  const head = doc.createElement('div');
+  head.className = 'mini-phead';
+  head.innerHTML = '<button type="button" class="mini-pname"><span class="mini-fold"></span><span class="mini-label"></span></button>' +
+    '<span class="mini-pinfo"></span><span class="mini-chips"></span>';
+  const nameBtn = head.firstChild;
+  set($('.mini-label', nameBtn), name);
+  const live = () => sec.dataset.live === 'true';
+  sec.isOpen = () => { const v = store.get(pkey); return v === null ? live() : v === '1'; };
   const body = doc.createElement('div');
   body.className = 'mini-pbody';
   sec.subs = {};
-  for (const [k, label] of MINI_SUBS) {
+  for (const k of ['busy', 'done', 'closed']) {
     const sub = doc.createElement('div');
     sub.className = 'mini-sub';
     sub.dataset.k = k;
     const rows = doc.createElement('div');
     rows.className = 'mini-rows';
-    sub.append(miniFold(doc, sub, `dwarfwatch-mini-${k}:${key}`, label, () => MINI_SUB_OPEN[k]), rows);
+    sub.append(rows);
     body.append(sub);
     sec.subs[k] = sub;
+    if (k === 'busy') continue; // working ones always show while the project is open
+    const skey = `dwarfwatch-mini-${k}:${key}`;
+    sub.dataset.fold = '';
+    sub.isOpen = () => store.get(skey) === '1';
+    sub.chip = doc.createElement('button');
+    sub.chip.type = 'button';
+    sub.chip.className = 'mini-chip';
+    sub.chip.addEventListener('click', () => {
+      if (!live()) { nameBtn.click(); return; }
+      const open = !(sec.isOpen() && sub.isOpen());
+      store.set(skey, open ? '1' : '0');
+      if (open) store.set(pkey, '1');
+      sec.paint();
+    });
+    $('.mini-chips', head).append(sub.chip);
   }
-  sec.append(sec.head, body);
+  sec.paint = () => {
+    const open = sec.isOpen();
+    sec.dataset.open = String(open);
+    nameBtn.setAttribute('aria-expanded', String(open));
+    set(nameBtn.firstChild, open ? '▾' : '▸');
+    for (const k of ['done', 'closed']) {
+      const sub = sec.subs[k], subOpen = live() ? sub.isOpen() : open;
+      sub.dataset.open = String(subOpen);
+      sub.chip.dataset.open = String(open && subOpen);
+      sub.chip.setAttribute('aria-expanded', String(open && subOpen));
+    }
+  };
+  nameBtn.addEventListener('click', () => { store.set(pkey, sec.isOpen() ? '0' : '1'); sec.paint(); });
+  sec.append(head, body);
+  sec.head = head;
   miniList.projects.set(key, sec);
   return sec;
 }
 
 // The sessions that are not running (the latest 30, as in ＋ New session, archived ones left out), for
-// each project's Closed: loaded while the mini view is on, again at most every 30 s (renderMini asks on
-// every poll), or at once when a session stops running.
+// each project's closed ones: loaded while the mini view is on, again at most every 30 s (renderMini
+// asks on every poll), or at once when a session stops running.
 const miniClosed = { at: 0, busy: false, live: '', list: [], failed: false };
 async function loadMiniClosed(now = false) {
   if (!miniList || !miniOn || miniClosed.busy) return;
@@ -1452,7 +1510,7 @@ function renderMini(groups) {
     row.dataset.state = key;
     set($('.m-name', row), s.name);
     // under its project the project goes without saying; at the top it is what tells them apart
-    set($('.m-detail', row), key === 'busy' ? step : key === 'ready' ? projectOf(s.cwd) : '');
+    set($('.m-detail', row), key === 'busy' ? step : key === 'ready' ? projectOf(s) : '');
     set($('.m-age', row), fmtAge(now - sinceOf(s)));
     row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
       '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
@@ -1465,21 +1523,21 @@ function renderMini(groups) {
   $('.mini-hint', ready).hidden = groups.ready.length > 0;
   placeInOrder($('.mini-rows', ready), groups.ready.map(({ s }) => liveRow('ready', s)));
 
-  // the rest, by project (told apart by the folder's name, as the Claude app does)
+  // the rest, by project
   const projects = new Map();
-  const proj = (cwd) => {
-    const name = projectOf(cwd), key = name.toLowerCase();
+  const proj = (s) => {
+    const name = projectOf(s), key = name.toLowerCase();
     let p = projects.get(key);
     if (!p) projects.set(key, p = { key, name, ready: 0, busy: [], done: [], closed: [], at: 0 });
     return p;
   };
-  for (const { s } of groups.ready) proj(s.cwd).ready++;
-  for (const k of ['busy', 'done']) for (const { s } of groups[k]) proj(s.cwd)[k].push(liveRow(k, s));
+  for (const { s } of groups.ready) proj(s).ready++;
+  for (const k of ['busy', 'done']) for (const { s } of groups[k]) proj(s)[k].push(liveRow(k, s));
   const closedSeen = new Set();
   for (const s of miniClosed.list) {
     if (sessionsById.has(s.id)) continue; // running again
     closedSeen.add(s.id);
-    const p = proj(s.cwd);
+    const p = proj(s);
     p.closed.push(miniClosedRow(s, now));
     p.at = Math.max(p.at, s.at);
   }
@@ -1487,22 +1545,35 @@ function renderMini(groups) {
   const tier = (p) => (p.ready || p.busy.length ? 0 : p.done.length ? 1 : 2);
   const order = [...projects.values()].sort((a, b) =>
     tier(a) - tier(b) || (tier(a) === 2 ? b.at - a.at : a.name.localeCompare(b.name)));
-  placeInOrder($('.mini-projects', miniList), order.map((p) => {
+  const paint = (p) => {
     const sec = miniProject(p.key, p.name);
     sec.dataset.live = String(tier(p) < 2);
-    sec.head.paint();
-    set($('.mini-pready', sec.head), p.ready ? `· ${p.ready} need${p.ready === 1 ? 's' : ''} you` : '');
-    const counts = [p.busy.length && `${p.busy.length} working`, p.done.length && `${p.done.length} finished`].filter(Boolean);
-    set($('.mini-n', sec.head), counts.length ? '· ' + counts.join(' · ') : p.ready ? '' : `· ${p.closed.length} closed`);
-    sec.head.title = `${p.name}: ${[p.ready && `${p.ready} need${p.ready === 1 ? 's' : ''} you (at the top)`, ...counts, p.closed.length && `${p.closed.length} closed`].filter(Boolean).join(', ')}`;
-    for (const [k] of MINI_SUBS) {
+    sec.paint();
+    const info = $('.mini-pinfo', sec.head);
+    // what the line would otherwise hide: who is working while it is folded, or that it only needs you
+    const onlyReady = p.ready && !p.busy.length && !p.done.length;
+    info.dataset.tone = onlyReady ? 'ready' : 'busy';
+    set(info, onlyReady ? `${p.ready} need${p.ready === 1 ? 's' : ''} you` : sec.dataset.open !== 'true' && p.busy.length ? `${p.busy.length} working` : '');
+    for (const k of ['busy', 'done', 'closed']) {
       const sub = sec.subs[k];
       sub.hidden = !p[k].length;
-      set($('.mini-n', sub), '· ' + p[k].length);
+      if (sub.chip) {
+        sub.chip.hidden = !p[k].length;
+        set(sub.chip, `${p[k].length} ${k === 'done' ? 'finished' : 'closed'}`);
+        sub.chip.title = (sub.chip.dataset.open === 'true' ? 'Hide' : 'Show') + ` ${p.name}'s ${k === 'done' ? 'finished' : 'closed'} sessions`;
+      }
       placeInOrder($('.mini-rows', sub), p[k]);
     }
     return sec;
-  }));
+  };
+  const liveOnes = order.filter((p) => tier(p) < 2), rest = order.filter((p) => tier(p) === 2);
+  miniList.liveProjects = liveOnes.length;
+  placeInOrder($('.mini-projects', miniList), liveOnes.map(paint));
+  const others = $('.mini-others', miniList);
+  others.hidden = !rest.length;
+  others.head.paint();
+  set($('.mini-n', others.head), '· ' + rest.length);
+  placeInOrder($(':scope > .mini-rows', others), rest.map(paint));
   for (const [key, sec] of miniList.projects) if (!projects.has(key)) { sec.remove(); miniList.projects.delete(key); }
   for (const [id, row] of miniList.rows) if (!seen.has(id)) { row.remove(); miniList.rows.delete(id); }
   for (const [id, row] of miniList.closedRows) if (!closedSeen.has(id)) { row.remove(); miniList.closedRows.delete(id); }

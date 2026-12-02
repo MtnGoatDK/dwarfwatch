@@ -1551,3 +1551,20 @@ test("http: Claude's questions (AskUserQuestion) are shown with their options an
     server.close();
   }
 });
+
+test('server: a session belongs to its git repository: worktrees and subfolders too', () => {
+  const repo = path.join(tmp, 'projects', 'Shop');
+  fs.mkdirSync(path.join(repo, '.git', 'worktrees', 'brave-owl'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'src', 'deep'), { recursive: true });
+  const wt = path.join(repo, 'src', '.claude', 'worktrees', 'brave-owl');
+  fs.mkdirSync(wt, { recursive: true });
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'brave-owl').split(path.sep).join('/')}\n`);
+  const plain = path.join(tmp, 'projects', 'notes');
+  fs.mkdirSync(plain, { recursive: true });
+  assert.equal(dw.projectName(repo), 'Shop');
+  assert.equal(dw.projectName(path.join(repo, 'src', 'deep')), 'Shop');
+  assert.equal(dw.projectName(wt), 'Shop');
+  assert.equal(dw.projectName(plain), 'notes'); // no repository (the temp folder is not in one)
+  assert.equal(dw.projectName(path.join(tmp, 'gone', 'away')), 'away'); // a folder that no longer exists
+  assert.equal(dw.projectName(''), '');
+});
