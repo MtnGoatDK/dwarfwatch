@@ -46,6 +46,7 @@ Copy-Item (Join-Path $build 'Dwarfwatch.exe') $stage
 $files = @('server.js', 'mine.js', 'page-lib.js', 'index.html', 'README.md', 'usage-calibration.example.json', 'LICENSE', 'package.json')
 foreach ($f in $files) { if (Test-Path $f) { Copy-Item $f $stage } }
 Copy-Item docs (Join-Path $stage 'docs') -Recurse # the README links to them
+Copy-Item vendor (Join-Path $stage 'vendor') -Recurse # the overlay's panels (dockview)
 
 Compress-Archive -Path $stage -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()

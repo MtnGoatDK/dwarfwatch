@@ -24,6 +24,13 @@ dotnet publish -c Release -o app
 app\Dwarfwatch.exe
 ```
 
+## Third-party code
+
+The overlay's panels are built on [dockview](https://github.com/dockview/dockview) (MIT), checked in as
+`vendor/dockview-core.min.js` (version 8.9.1, the build with its styles included) with its licence next to it. There is no
+`npm install`: to update it, take `dist/dockview-core.min.js` from `npm pack dockview-core@<version>` and
+replace the file.
+
 ## Tests
 
 ```

@@ -59,11 +59,21 @@ like the overlay's hotkey (see [below](#the-overlay-app)).
 A small borderless, always-on-top window (Windows) that shows just the mine. It snaps to screen edges and
 corners, remembers where you put it, and starts the server itself if nothing is running on the port.
 
-Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
-the bar switches to a mini view for small screens: no mine, just the sessions in a short list, each
-opening its session on a click; **⛏** brings the mine back. **◧** shows the list and the mine side by
-side instead, the list on the left (drag its edge to resize it, double-click for the default width); with
-the chat docked (◨) that makes three panes. Pressed again, it goes back to the mine alone. **Needs you** is on top, and those sessions
+Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
+
+Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
+**Chat** and **Ledger**. Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
+right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
+opens the conversation you closed last, or **＋ New session** when there is none) and three
+ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. The layout is
+remembered, separately for the overlay app and a `?overlay=1` tab. When the window is resized, the widest
+panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
+panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
+The pop-out window (from the full page) keeps the simpler views: **☰** for just the list, **⛏** for the
+mine, **◧** for the list beside the mine.
+
+The sessions list: **Needs you** is on top, and those sessions
 also show first under their project (turn that off with **Also under projects** on the Needs you heading;
 remembered). Everything else is grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
 repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**
@@ -77,9 +87,8 @@ nothing running wait at the bottom in **Other projects**. **Closed** counts ever
 running, and **archived** (shown only when a project has any) the ones you archived from their chat; a
 long list shows its newest 10 and a **Show N older** row for the rest. A click on one opens the
 conversation docked at the side, and **Continue here** picks it up. The first time after Dwarfwatch starts,
-the closed sessions take a moment to appear: every transcript is read once. The overlay
-remembers which you used last, and the pop-out window has the same button (`?overlay=1&mini=1` opens
-straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
+the closed sessions take a moment to appear: every transcript is read once. The dwarves keep digging while
+the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
 
 **❐** in the bar turns the overlay into a normal window: a title bar, a taskbar button, minimize and
@@ -128,6 +137,8 @@ desktop app's list, so it works for every kind of session.
 
 The **◨** button docks the chat at the side instead (remembered): the overlay window then widens to make
 room and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
+In the overlay's panels, docked means the chat gets a panel of its own (see [The overlay app](#the-overlay-app)),
+resized like any other.
 Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
 edge for the default width. The width is remembered. In the overlay, resizing takes the room from the
 mine and keeps the window's size, until the mine is down to 200px; only then does the window grow.
