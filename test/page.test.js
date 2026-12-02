@@ -5,6 +5,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const DW = require('../page-lib.js');
 
+test('commands: suggested while typing one, names first, then aliases and what only contains it', () => {
+  const list = [
+    { name: 'compact', description: 'Free up context' },
+    { name: 'code-review', aliases: ['review'] },
+    { name: 'security-review' },
+    { name: 'caveman' },
+  ];
+  const names = (text, max) => (DW.commandMatches(list, text, max) || []).map((c) => c.name);
+  assert.deepEqual(names('/c'), ['compact', 'code-review', 'caveman', 'security-review'], 'starting with it first');
+  assert.deepEqual(names('/COMP'), ['compact'], 'without case');
+  assert.deepEqual(names('/rev'), ['code-review', 'security-review'], 'an alias starts with it; the other only contains it');
+  assert.deepEqual(names('/'), ['compact', 'code-review', 'security-review', 'caveman']);
+  assert.deepEqual(names('/', 2), ['compact', 'code-review']);
+  assert.deepEqual(names('/zzz'), []);
+  assert.equal(DW.commandMatches(list, 'compact'), null, 'not a command');
+  assert.equal(DW.commandMatches(list, '/compact now'), null, 'its arguments are being typed');
+  assert.equal(DW.commandMatches(list, '/usr/bin'), null, 'a path');
+  assert.equal(DW.commandMatches(null, '/c'), null);
+});
+
 // --- a stand-in for the DOM: just what the Markdown renderer uses ---------------------------------
 function fakeDocument() {
   const doc = {

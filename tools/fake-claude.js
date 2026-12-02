@@ -119,6 +119,13 @@ process.stdin.on('data', (chunk) => {
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'initialize') {
+      // the commands that can be typed with a /, as the real CLI lists them (a bad name is left out)
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [
+        { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '<optional custom summarization instructions>', builtin: true },
+        { name: 'code-review', description: 'Review the current diff', argumentHint: '[low|high]', aliases: ['review'], builtin: true },
+        { name: 'not a name', description: 'x' },
+      ], models: [], account: {} } } });
     }
   }
 });

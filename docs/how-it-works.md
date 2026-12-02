@@ -48,6 +48,11 @@ Agent SDK uses, but it is not documented on its own, so a CLI update could chang
 the server reads the file as it is now to show the change as a diff (the line diff is the one from
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown)).
 
+Right after it starts a session, Dwarfwatch sends the CLI an `initialize` control request, as the Agent SDK
+does, and keeps the commands in its answer (name, description, argument hint, aliases) for the chat's
+suggestions, served by `/api/chat/commands` when you first type a **/**. Nothing else from that answer is
+kept (it also names the logged-in account). A CLI that doesn't answer it just means no suggestions.
+
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and
 `claude auth status`, both local, kept for a minute. Only whether it was found, its version and whether
 it is logged in are kept; the account that `auth status` also prints is never stored or sent on.

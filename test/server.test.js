@@ -907,7 +907,15 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     for (const flag of ['-p', '--input-format', 'stream-json', '--output-format', '--permission-prompt-tool', 'stdio', '--session-id', id, '--model', 'haiku']) {
       assert.ok(args.includes(flag), 'passes ' + flag);
     }
-    assert.deepEqual(logged()[1], { type: 'user', message: { role: 'user', content: 'make a file' } });
+    // first it asks what can be typed with a / (for the chat's suggestions), then your message goes in
+    assert.deepEqual(logged()[1].request, { subtype: 'initialize' });
+    assert.deepEqual(logged()[2], { type: 'user', message: { role: 'user', content: 'make a file' } });
+    const commands = JSON.parse((await request(port, { url: '/api/chat/commands?id=' + id, host })).body).commands;
+    assert.deepEqual(commands, [
+      { name: 'compact', description: 'Free up context by summarizing the conversation so far', hint: '<optional custom summarization instructions>' },
+      { name: 'code-review', description: 'Review the current diff', hint: '[low|high]', aliases: ['review'] },
+    ]);
+    assert.equal((await request(port, { url: '/api/chat/commands?id=nope', host })).status, 404);
 
     // ending it ends the CLI
     assert.equal((await post('end', { id })).status, 200);

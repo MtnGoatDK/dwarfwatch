@@ -581,6 +581,20 @@
     border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc; font: 12.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .ch-qother:focus { outline: none; border-color: #c8962c; }
+  /* the commands suggested while you type one: over the bottom of the conversation, just above the box */
+  .ch-cmds {
+    position: absolute; left: 10px; right: 10px; bottom: 100%; z-index: 3; max-height: min(320px, 50vh); overflow: auto;
+    margin-bottom: 4px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 10px; background: #1b1511;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .45); font-size: 12.5px;
+  }
+  .ch-cmds[hidden] { display: none; }
+  .ch-cmd { padding: 5px 8px; border-radius: 7px; cursor: pointer; }
+  .ch-cmd[aria-selected="true"] { background: #3a2e24; box-shadow: inset 3px 0 0 #c8962c; }
+  .ch-cmd:hover { background: #2a2018; }
+  .ch-cmdhead { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .ch-cmdhead b { flex: none; color: #ffe9b8; font: 600 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  .ch-cmdhint { color: #8a7d6e; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-cmddesc { color: #b3a594; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #2c231d; background: #1b1511; }
   .ch-compose[hidden] { display: none; }
   .ch-compose textarea {
@@ -853,7 +867,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // the logic that needs no page (page-lib.js, which the tests load too)
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, renderMarkdown, hunksOf, patchStats, renderPatch,
+  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, renderMarkdown, hunksOf, patchStats, renderPatch,
   resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
@@ -1488,6 +1502,7 @@ const chatPanel = (() => {
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
+      '<div class="ch-cmds" id="ch-cmds" role="listbox" aria-label="Commands" hidden></div>' +
       '<div class="ch-opts" hidden>' +
         '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
         '<select class="ch-opt" data-kind="effort" aria-label="Effort" title="Effort: how hard Claude thinks"></select>' +
@@ -1505,10 +1520,14 @@ const chatPanel = (() => {
   const scroller = $('.ch-scroll', el);
   const box = $('.ch-compose textarea', el);
   $('.ch-compose', el).addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+  box.setAttribute('aria-autocomplete', 'list');
+  box.setAttribute('aria-controls', 'ch-cmds');
   box.addEventListener('keydown', (e) => {
+    if (cmdKey(e)) return; // the command suggestions took it
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
   });
-  box.addEventListener('input', () => fitBox(box));
+  box.addEventListener('input', () => { fitBox(box); suggestCommands(); });
+  box.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== box) closeCommands(); }, 0));
   chatAtt = attachments($('.ch-tray', el), (msg) => chatError(msg));
   takePastes(box, chatAtt);
   $('.ch-attachbtn', el).addEventListener('click', () => pickImages(chatAtt));
@@ -1905,6 +1924,85 @@ const fitBox = (box) => {
   if (want > 180) box.style.overflowY = 'auto';
 };
 
+// --- the commands you can type with a / (and skills), suggested as you type one ---
+// list: the session's commands, fetched once per session (again while the CLI hasn't said yet); shown: those
+// on screen; at: the one picked with the arrow keys.
+const cmds = { id: null, list: null, loading: null, shown: [], at: 0 };
+async function commandsOf(id) {
+  if (cmds.id === id && cmds.list && cmds.list.length) return cmds.list;
+  if (cmds.loading && cmds.id === id) return cmds.loading;
+  cmds.id = id;
+  cmds.loading = fetch('/api/chat/commands?id=' + encodeURIComponent(id), { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : { commands: [] })).then((data) => data.commands || [], () => []);
+  const list = await cmds.loading;
+  if (cmds.id === id) { cmds.list = list; cmds.loading = null; }
+  return list;
+}
+async function suggestCommands() {
+  const box = $('.ch-compose textarea', chatPanel), id = chat.id;
+  if (!/^\/[^\s/]*$/.test(box.value) || !id) { closeCommands(); return; }
+  const list = await commandsOf(id);
+  if (id !== chat.id) return;
+  const shown = commandMatches(list, box.value) || [];
+  if (!shown.length) { closeCommands(); return; }
+  const same = shown.length === cmds.shown.length && shown.every((c, i) => c === cmds.shown[i]);
+  cmds.shown = shown;
+  if (!same) cmds.at = 0;
+  paintCommands();
+}
+function paintCommands() {
+  const pop = $('.ch-cmds', chatPanel), box = $('.ch-compose textarea', chatPanel);
+  pop.replaceChildren(...cmds.shown.map((c, i) => {
+    const row = make('div', 'ch-cmd');
+    row.id = 'ch-cmd-' + i;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(i === cmds.at));
+    const head = make('div', 'ch-cmdhead');
+    head.append(make('b', '', '/' + c.name));
+    if (c.hint) head.append(make('span', 'ch-cmdhint', c.hint));
+    if (c.aliases) head.append(make('span', 'ch-cmdhint', 'also /' + c.aliases.join(', /')));
+    row.append(head);
+    if (c.description) row.append(make('div', 'ch-cmddesc', c.description));
+    row.title = c.description;
+    row.addEventListener('mousedown', (e) => { e.preventDefault(); takeCommand(i); }); // the box keeps the focus
+    return row;
+  }));
+  pop.hidden = false;
+  box.setAttribute('aria-expanded', 'true');
+  box.setAttribute('aria-activedescendant', 'ch-cmd-' + cmds.at);
+  const on = pop.children[cmds.at];
+  if (on) on.scrollIntoView({ block: 'nearest' });
+}
+function closeCommands() {
+  const pop = $('.ch-cmds', chatPanel), box = $('.ch-compose textarea', chatPanel);
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  cmds.shown = [];
+  box.setAttribute('aria-expanded', 'false');
+  box.removeAttribute('aria-activedescendant');
+}
+// a picked command goes in the box with a space after it, ready for its arguments
+function takeCommand(i) {
+  const c = cmds.shown[i], box = $('.ch-compose textarea', chatPanel);
+  if (!c) return;
+  box.value = '/' + c.name + ' ';
+  closeCommands();
+  fitBox(box);
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+// keys while the suggestions are open: arrows pick, Tab or Enter takes, Escape closes them (not the chat)
+function cmdKey(e) {
+  if ($('.ch-cmds', chatPanel).hidden || e.isComposing) return false;
+  const n = cmds.shown.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') cmds.at = (cmds.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n, paintCommands();
+  else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) takeCommand(cmds.at);
+  else if (e.key === 'Escape') { closeCommands(); e.stopPropagation(); }
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
 async function sendChat() {
   const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
   const send = $('.ch-send', chatPanel);
@@ -1916,6 +2014,7 @@ async function sendChat() {
   send.disabled = false;
   if (out.error) { chatError(out.error); return; }
   box.value = '';
+  closeCommands();
   chatAtt.clear();
   fitBox(box);
   const scroller = $('.ch-scroll', chatPanel);

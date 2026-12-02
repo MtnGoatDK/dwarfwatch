@@ -847,6 +847,8 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     // itself is being killed, the CLIs can die a moment before the server does, and those should come back.
     if (!d.userEnded) setTimeout(() => { const now = drivers.get(id); if (!now || now === d) forgetDriven(id); }, DRIVE_CRASH_MS).unref();
   });
+  // what can be typed with a /, for the chat's suggestions; asked first, as the Agent SDK does
+  controlCall(d, { subtype: 'initialize' }, (r) => { d.commands = commandsOf(r.commands); }, true);
   if (text || (images && images.length)) sendToDriver(d, text, images);
   return d;
 }
@@ -887,10 +889,10 @@ function driverLine(d, line) {
     writeDriver(d, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported by Dwarfwatch' } });
   } else if (m.type === 'control_response' && m.response) {
     // the answer to one of ours: a model or mode change says what it is now
-    const r = m.response, done = d.calls.get(r.request_id);
+    const r = m.response, call = d.calls.get(r.request_id);
     d.calls.delete(r.request_id);
-    if (r.subtype === 'error') d.error = clip(r.error || 'The CLI refused that.', 300);
-    else if (done) done(r.response || {});
+    if (r.subtype === 'error') { if (!(call && call.quiet)) d.error = clip(r.error || 'The CLI refused that.', 300); }
+    else if (call && call.done) call.done(r.response || {});
   } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
     if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
     // where it really runs: a session started in its own worktree reports the worktree's folder, which its
@@ -957,6 +959,27 @@ const pickFrom = (list, v) => (v === undefined || v === null || v === '' ? '' : 
 // Model, effort and permission mode of a running session, like the bar under the Claude app's message box.
 // Model and mode change through the CLI's own requests; effort has none, so it goes in as the /effort
 // command, which the CLI runs as a turn of its own (it shows in the chat).
+// One of our control requests to the CLI; done(response) gets its answer. A refusal shows as the session's
+// error, unless quiet (something nice to have, such as the command list).
+function controlCall(d, request, done, quiet = false) {
+  const rid = 'dw-' + ++d.next;
+  d.calls.set(rid, { done, quiet });
+  writeDriver(d, { type: 'control_request', request_id: rid, request });
+}
+
+// The commands you can type with a / (skills too), from the CLI's answer to initialize: [{ name,
+// description, hint, aliases? }], descriptions clipped. Its terminal-only commands are not in it.
+const COMMANDS_MAX = 300;
+function commandsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((c) => c && typeof c.name === 'string' && /^[\w:.-]{1,80}$/.test(c.name)).slice(0, COMMANDS_MAX).map((c) => ({
+    name: c.name,
+    description: typeof c.description === 'string' ? clip(c.description, 240) : '',
+    hint: typeof c.argumentHint === 'string' ? clip(c.argumentHint, 120) : '',
+    ...(Array.isArray(c.aliases) && c.aliases.length ? { aliases: c.aliases.filter((a) => typeof a === 'string').slice(0, 5) } : {}),
+  }));
+}
+
 function driveSettings(body) {
   const d = drivers.get(body.id);
   if (!d || d.ended) return 'This session is not running here.';
@@ -965,11 +988,7 @@ function driveSettings(body) {
   if (effort === null) return 'Unknown effort level.';
   if (mode === null) return 'Unknown permission mode.';
   if (!model && !effort && !mode) return 'Nothing to change.';
-  const call = (request, done) => {
-    const rid = 'dw-' + ++d.next;
-    d.calls.set(rid, done);
-    writeDriver(d, { type: 'control_request', request_id: rid, request });
-  };
+  const call = (request, done) => controlCall(d, request, done);
   if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; d.asked = model; keepDriven(d); });
   if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); keepDriven(d); });
   if (effort) {
@@ -2149,6 +2168,14 @@ const createServer = () => http.createServer((req, res) => {
     }, () => res.writeHead(500).end());
     return;
   }
+  if (url === '/api/chat/commands' && req.method === 'GET') {
+    // ?id=<session>: what can be typed with a / in a session Dwarfwatch runs (empty until the CLI has said)
+    const d = drivers.get(String(new URL(req.url, 'http://localhost').searchParams.get('id') || ''));
+    if (!d) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ commands: d.commands || [] }));
+    return;
+  }
   if (url === '/api/chat/output' && req.method === 'GET') {
     // ?id=<session>&g=<chat gen>&n=<message>: what a finished tool call returned, when you open it in the chat
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -2308,7 +2335,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

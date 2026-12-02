@@ -134,6 +134,20 @@
     return 'Allow, and ' + parts.join('; ');
   }
 
+  // The commands to suggest while you type one ("/comp"): null when the box doesn't hold just the start of a
+  // command (no / first, or a space already typed), else up to max of them, those whose name (or an alias)
+  // starts with what was typed first, then those that only contain it, each group in the CLI's order.
+  // Matched without case; "/" alone lists the first max.
+  function commandMatches(commands, text, max = 8) {
+    const m = /^\/([^\s/]*)$/.exec(String(text));
+    if (!m || !Array.isArray(commands)) return null;
+    const q = m[1].toLowerCase();
+    const names = (c) => [c.name, ...(c.aliases || [])].map((n) => String(n).toLowerCase());
+    const starts = commands.filter((c) => names(c).some((n) => n.startsWith(q)));
+    const within = commands.filter((c) => !starts.includes(c) && names(c).some((n) => n.includes(q)));
+    return [...starts, ...within].slice(0, max);
+  }
+
   // --- the chat ----------------------------------------------------------------------
 
   const CHAT_GAP_MS = 20 * 60 * 1000; // a pause this long gets a time line
@@ -603,7 +617,7 @@
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
     resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-    MODEL_CHOICES, modelLabel, modelAlias, suggestionText,
+    MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches,
     CHAT_GAP_MS, chatUnits, renderMarkdown,
     diffLines: (a, b) => { const id = numbering(); return diff(a.map(id), b.map(id)); },
     linesOf, hunksOf, patchStats, wordSpans, renderPatch, DIFF_SHOW_MAX,
