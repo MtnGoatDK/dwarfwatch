@@ -90,7 +90,8 @@ lines it added and removed; a click on it opens the change as a diff. A click on
 opens what it returned: a command's output, what a search found, the error it failed with (in red). Colour
 codes are taken out, and very long output keeps its start and its end. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
-desktop-app sessions get an **Open in Claude** button to reply there.
+desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
+pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
 The **◨** button docks the chat at the side instead (remembered): the overlay window then widens to make
 room and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
@@ -102,8 +103,9 @@ mine and keeps the window's size, until the mine is down to 200px; only then doe
 
 **＋ New session** (in the page header and the overlay bar) starts Claude in a folder you pick, with a
 model and a first message, or continues a session that is not running anywhere else: the latest 30, or
-**All** of them, newest first or grouped **By project** (the project with the newest session first). Dwarfwatch
-runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:
+**All** of them, newest first or grouped **By project** (the project with the newest session first). A click
+on one opens its conversation first; **Continue here** under it picks the session up (one whose folder no
+longer exists can only be read). Dwarfwatch runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End** stops the session (continue it later from the same panel or from New session);
@@ -146,8 +148,8 @@ desktop app); Dwarfwatch never sees your credentials.
 
 Click the ore store in the mine, or **⚖ Ledger** on the full page, for tokens and cost today or over the
 last 7 days: the total, a bar per day, the projects (by working folder) and the ten most expensive
-sessions, each with its subagents' share. A click on a running session opens it; one that has finished is
-found under **New session**. Days start at local midnight.
+sessions, each with its subagents' share. A click on a session opens it; one that has finished opens its
+conversation read-only, with **Continue here**. Days start at local midnight.
 
 The ledger adds up the same replies the usage meters read: every reply in this computer's transcripts
 over the last 7 days, a subagent's counting for the session that started it. The cost is at Anthropic API

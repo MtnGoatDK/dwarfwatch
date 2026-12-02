@@ -940,6 +940,40 @@ test('recent sessions: newest first, limited unless all are asked for, changes r
   assert.equal((await byId()).get(ids[2]), 'Named here');
 });
 
+test('http: a finished session can be read, read-only, with its tool output; only by a session id', async () => {
+  const id = '0000000f-0000-4000-8000-00000000f1f1';
+  const dir = path.join(CLAUDE, 'projects', 'C--work-finished');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, id + '.jsonl'), jsonl([
+    { ...user('what broke?'), cwd: tmp },
+    assistant([toolUse('f1', 'Bash', { command: 'npm test' })], { id: 'msg_f1' }),
+    user([{ type: 'tool_result', tool_use_id: 'f1', content: '1 failed' }], { sec: 1 }),
+    assistant([text('One test fails.')], { id: 'msg_f2', sec: 2 }),
+  ]));
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  try {
+    const res = await request(port, { url: '/api/chat?id=' + id, host });
+    assert.equal(res.status, 200);
+    const c = JSON.parse(res.body);
+    assert.deepEqual(c.control, { driven: false, canSend: false, closed: true }, 'not running anywhere: it can be continued');
+    assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool', 'assistant']);
+    const out = await request(port, { url: `/api/chat/output?id=${id}&g=${c.gen}&n=${c.messages[1].n}`, host });
+    assert.deepEqual(JSON.parse(out.body), { text: '1 failed', cut: 0 });
+
+    assert.equal((await request(port, { url: '/api/chat?id=0000000f-0000-4000-8000-0000000000ff', host })).status, 404, 'no such transcript');
+    assert.equal((await request(port, { url: '/api/chat?id=' + encodeURIComponent('../C--work-finished/' + id), host })).status, 404, 'not a path');
+    assert.equal((await request(port, { url: '/api/chat?id=' + id, host: 'evil.test' })).status, 403, 'foreign Host');
+    const sent = await request(port, { method: 'POST', url: '/api/session/send', host,
+      headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id, text: 'hi' }) });
+    assert.notEqual(sent.status, 200, 'read-only until it is continued');
+  } finally {
+    server.close();
+  }
+});
+
 test('session names: short, one line, and the title cleaned of what models add', () => {
   assert.equal(dw.shortName('  fix\n the   build '), 'fix the build');
   const long = dw.shortName('Right now Dwarfwatch is only in overlay mode. Could we have a toggle where it becomes a normal app?');

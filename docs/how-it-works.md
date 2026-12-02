@@ -21,8 +21,9 @@ included), every 30 seconds, picking up where they left off in each file.
 
 ## The chat
 
-The chat panel reads the same transcripts (`/api/chat`), only for running sessions and only while the
-panel is open, keeping the latest 400 messages. A finished Edit or Write shows how many lines it added
+The chat panel reads the same transcripts (`/api/chat`), only while the panel is open, keeping the latest
+400 messages. A session that is not running is found by its id among `~/.claude/projects/*/<id>.jsonl`
+(only a session id is taken, never a path) and read the same way, read-only. A finished Edit or Write shows how many lines it added
 and removed; its diff comes from the patch Claude Code keeps with the result (`structuredPatch`), served
 by `/api/chat/patch` only when you open it. Any other call's result (the `tool_result` Claude got back,
 at most 16 KB of it: the first 4 KB and the end) is kept the same way and served by `/api/chat/output`.

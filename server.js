@@ -454,15 +454,16 @@ async function readChatNow(file) {
   return c;
 }
 
-// The chat of a running session, or of one Dwarfwatch runs: { version, gen, control, messages }, or
-// { version, gen, control, same: true } when the page already has that version. control says whether you
-// can type into it (see controlOf). null when there is no such session; a session Dwarfwatch has just
-// started has no transcript yet and gets an empty chat.
-// The transcript the chat panel may read: only of a running session or one Dwarfwatch runs. undefined when
-// there is no such session; null while one just started has none yet.
+// The chat of a session: { version, gen, control, messages }, or { version, gen, control, same: true } when
+// the page already has that version. control says whether you can type into it (see controlOf). null when
+// there is no such session; a session Dwarfwatch has just started has no transcript yet and gets an empty
+// chat.
+// The transcript the chat panel may read: of a running session, one Dwarfwatch runs, or one that has
+// finished (read-only; found by its id among Claude Code's transcripts, so only a session id is taken).
+// undefined when there is no such session; null while one just started has none yet.
 function chatFileOf(sessionId) {
   const d = drivers.get(sessionId);
-  if (!liveSessions.has(sessionId) && !d) return undefined;
+  if (!liveSessions.has(sessionId) && !d) return (UUID.test(sessionId) && transcriptPath(sessionId, '')) || undefined;
   const known = transcriptPaths.get(sessionId);
   return (d ? transcriptPath(sessionId, d.cwd) : (known && known.file) || transcriptPath(sessionId, '')) || null;
 }
@@ -689,7 +690,8 @@ async function cliProblem() {
 // What the chat panel needs to know: can you type into it, is it working, what is it asking.
 function controlOf(sessionId) {
   const d = drivers.get(sessionId);
-  if (!d) return { driven: false, canSend: false };
+  // closed: running nowhere, so it can be continued here
+  if (!d) return liveSessions.has(sessionId) ? { driven: false, canSend: false } : { driven: false, canSend: false, closed: true };
   return {
     driven: true,
     canSend: !d.ended,

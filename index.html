@@ -1924,9 +1924,13 @@ function renderControl(c) {
   renderOpts(driven && c.canSend ? c : null);
   const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
   foot.hidden = driven && c.canSend;
-  cont.hidden = !(driven && c.ended);
+  const closed = !!(c && c.closed) && !sessionsById.has(chat.id);
+  const gone = closed && !!(chat.meta && chat.meta.missing); // its folder no longer exists: nothing to continue in
+  cont.hidden = !((driven && c.ended) || (closed && !gone));
   const s = sessionsById.get(chat.id);
   set($('.ch-foot-text', foot), driven && c.ended ? 'This session has ended.'
+    : gone ? 'Read-only: this session has finished, and its folder no longer exists.'
+    : closed ? 'This session has finished. Continue it here to reply.'
     : s && s.openable ? 'Read-only: this session is open in the Claude app. Reply there.'
     : 'Read-only: this session is running in a terminal or another app. Reply there.');
 
@@ -2305,7 +2309,7 @@ async function loadRecent(box, folders) {
   let sessions = [];
   try { sessions = (await (await fetch('/api/recent' + (all ? '?all=1' : ''), { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
   if (!box.contains(hint)) return; // a toggle was clicked meanwhile
-  set(hint, sessions.length ? "Picks up where it left off. Don't open it in the Claude app while it runs here." : 'No other sessions found.');
+  set(hint, sessions.length ? "Opens its conversation; Continue here picks up where it left off. Don't open it in the Claude app while it runs here." : 'No other sessions found.');
   if (!folders.childElementCount) {
     for (const cwd of [...new Set(sessions.map((s) => s.cwd))].slice(0, 12)) { const o = make('option'); o.value = cwd; folders.append(o); }
   }
@@ -2325,16 +2329,12 @@ async function loadRecent(box, folders) {
     for (const s of list) {
       const b = make('button', 'ch-recentrow');
       b.type = 'button';
-      b.disabled = s.missing;
       if (!byProject) b.append(make('b', '', s.project));
       b.append(make('span', 'ch-detail', s.name || s.prompt), make('span', 'ch-age', fmtAge(now - s.at)));
-      b.title = `${s.cwd}\n${s.name ? s.name + '\nLast asked: ' : ''}${s.prompt}` + (s.missing ? '\nIts folder no longer exists.' : '\nClick to continue it here');
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        const out = await sessionAction('start', { resume: s.id });
-        if (out.error) { b.disabled = false; set(hint, out.error); return; }
-        openChat(out.id, false, { name: out.name || s.name || s.project, cwd: s.cwd });
-      });
+      b.title = `${s.cwd}\n${s.name ? s.name + '\nLast asked: ' : ''}${s.prompt}` +
+        (s.missing ? '\nIts folder no longer exists: click to read it' : '\nClick to read it, then continue it from there');
+      // read first: Continue here in the chat starts it
+      b.addEventListener('click', () => openChat(s.id, false, { name: s.name || s.prompt.slice(0, 60), cwd: s.cwd, missing: s.missing }));
       box.append(b);
     }
   }
@@ -3174,12 +3174,12 @@ async function loadLedger() {
     const live = sessionsById.get(s.id);
     const cell = nameCell('button', s.name, extra, `${s.name}\n${s.cwd || ''}\n` +
       (live ? (live.driven || chatDock ? 'Click to read its conversation' : live.openable ? 'Click to open it in Claude' : 'Click to show it')
-        : 'Finished: click to find it under New session'));
+        : 'Finished: click to read its conversation'));
     cell.type = 'button';
     if (live) cell.querySelector('b').classList.add('lg-live');
     cell.addEventListener('click', () => {
       const now = sessionsById.get(s.id);
-      if (!now) { closeLedger(); openNewSession(); return; }
+      if (!now) { closeLedger(); openChat(s.id, false, { name: s.name, cwd: s.cwd || '' }); return; }
       closeLedger();
       if (now.driven || chatDock) openChat(s.id);
       else jumpToSession(s.id);
