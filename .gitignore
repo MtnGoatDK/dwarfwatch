@@ -26,5 +26,8 @@ node_modules/
 tools/demo/frames/
 tools/demo/done.txt
 
+# the dev server's own roster, names and settings (.claude/launch.json), apart from the real ones
+.dev-data/
+
 # release builds (published on GitHub, not committed)
 release/

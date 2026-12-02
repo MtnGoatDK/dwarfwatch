@@ -64,10 +64,14 @@ the bar switches to a mini view for small screens: no mine, just the sessions in
 opening its session on a click; **⛏** brings the mine back. **Needs you** is on top; everything else is
 grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
 repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**
-and **5 closed** show those sessions under its working ones (all remembered per project). Projects with
-nothing running wait at the bottom in **Other projects**. Closed sessions are the latest 30 that are not
-running, as in **＋ New session**'s list: a click opens the conversation docked at the side, and
-**Continue here** picks it up. The overlay
+and **5 closed** show those sessions under its working ones (all remembered per project). To rename a
+project, point at its line and press **✎** (or **F2** on its name); an empty name gives the folder's name
+back. Names are kept per repository in `project-names.json` in Dwarfwatch's data folder. Projects with
+nothing running wait at the bottom in **Other projects**. **Closed** counts every session that is not
+running, and **archived** (shown only when a project has any) the ones you archived from their chat; a
+long list shows its newest 10 and a **Show N older** row for the rest. A click on one opens the
+conversation docked at the side, and **Continue here** picks it up. The first time after Dwarfwatch starts,
+the closed sessions take a moment to appear: every transcript is read once. The overlay
 remembers which you used last, and the pop-out window has the same button (`?overlay=1&mini=1` opens
 straight into it). The dwarves keep digging while the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.

@@ -16,7 +16,9 @@
         "server.js"
       ],
       "env": {
-        "PORT": "4791"
+        "PORT": "4791",
+        "DWARFWATCH_ROSTER": ".dev-data/roster.json",
+        "DWARFWATCH_CALIBRATION": ".dev-data/usage-calibration.json"
       },
       "port": 4791
     }

@@ -1568,3 +1568,20 @@ test('server: a session belongs to its git repository: worktrees and subfolders 
   assert.equal(dw.projectName(path.join(tmp, 'gone', 'away')), 'away'); // a folder that no longer exists
   assert.equal(dw.projectName(''), '');
 });
+
+test('server: a project you rename keeps its name, by its repository, and empty gives the folder name back', () => {
+  const repo = path.join(tmp, 'projects', 'Till');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'web'), { recursive: true });
+  const p = dw.projectOf(repo);
+  assert.equal(p.name, 'Till');
+  assert.equal(dw.projectOf(path.join(repo, 'web')).key, p.key); // a subfolder is the same project
+  assert.equal(dw.renameProject({ id: p.key, name: '  Point   of sale ' }), '');
+  assert.equal(dw.projectName(path.join(repo, 'web')), 'Point of sale');
+  assert.equal(JSON.parse(fs.readFileSync(dw.PROJECT_NAMES_FILE, 'utf8'))[p.key].name, 'Point of sale');
+  assert.equal(dw.renameProject({ id: p.key, name: '' }), '');
+  assert.equal(dw.projectName(repo), 'Till');
+  assert.equal(dw.renameProject({ id: p.key, name: 'Till' }), ''); // its own name: nothing kept
+  assert.ok(!(p.key in JSON.parse(fs.readFileSync(dw.PROJECT_NAMES_FILE, 'utf8'))));
+  assert.match(dw.renameProject({ id: 'c:\nowhere', name: 'x' }), /does not know/);
+});

@@ -189,6 +189,18 @@
   .mini-pname .mini-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mini-proj[data-live="false"] .mini-pname { color: #8a7d6e; font-weight: 400; }
   .mini-proj[data-live="false"] .mini-pname:hover { color: #f3e9dc; }
+  .mini-pedit {
+    flex: none; margin-left: -4px; padding: 1px 5px; border: 0; border-radius: 4px; background: none; color: #8a7d6e;
+    font: 12px/1.4 system-ui, sans-serif; cursor: pointer; opacity: 0;
+  }
+  .mini-pedit[hidden], .mini-pname[hidden] { display: none; }
+  .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
+  .mini-pedit:hover, .mini-pedit:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
+  .mini-prename {
+    flex: 0 1 18em; min-width: 6em; margin: 3px 0 3px 26px; padding: 2px 6px; border: 1px solid #c8962c; border-radius: 5px;
+    background: #120e0b; color: #f3e9dc; font: 600 12px/1.4 system-ui, sans-serif;
+  }
+  .mini-prename:focus { outline: none; }
   .mini-pinfo { flex: none; font-size: 11px; color: #6ea8fe; }
   .mini-pinfo[data-tone="ready"] { color: #3ddc97; }
   .mini-pinfo:empty { display: none; }
@@ -202,6 +214,9 @@
   .mini-chip[data-open="true"]::after { content: " ▾"; }
   .mini-chip:hover, .mini-chip:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
   .mini-proj .mini-row { padding-left: 22px; }
+  .mini-proj .mini-more { color: #8a7d6e; font-size: 11.5px; padding-left: 37px; }
+  .mini-more:hover, .mini-more:focus-visible { color: #f3e9dc; }
+  .mini-more[hidden] { display: none; }
   .mini-pbody { padding-bottom: 2px; }
   .mini-fold { flex: none; width: 10px; }
   .mini-row[data-state="closed"] { color: #8a7d6e; }
@@ -1175,6 +1190,8 @@ const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a re
 // names it; a worktree or subfolder counts as its repository). A project is one line: its name folds it
 // away, and its "4 finished" and "5 closed" open those sessions under it (all remembered per project).
 // Projects with nothing running wait at the bottom, in Other projects.
+const MINI_PARTS = ['busy', 'done', 'closed', 'archived']; // a project's sessions, in the order they show
+const MINI_NEWEST = 10; // closed or archived sessions a project shows before "Show N older"
 const projectOf = (s) => s.project || (s.cwd || '').split(/[\\/]/).filter(Boolean).pop() || s.cwd || '?';
 
 function setMini(on) {
@@ -1392,15 +1409,53 @@ function miniProject(key, name) {
   const head = doc.createElement('div');
   head.className = 'mini-phead';
   head.innerHTML = '<button type="button" class="mini-pname"><span class="mini-fold"></span><span class="mini-label"></span></button>' +
+    '<button type="button" class="mini-pedit" title="Rename this project" aria-label="Rename this project">✎</button>' +
     '<span class="mini-pinfo"></span><span class="mini-chips"></span>';
   const nameBtn = head.firstChild;
   set($('.mini-label', nameBtn), name);
+  // rename: ✎ (or F2 on the name) turns the name into a box; Enter or leaving it saves, Escape doesn't,
+  // and empty gives the folder's name back. Kept by the server, under the project's repository.
+  const rename = () => {
+    if (!sec.renamable || $('.mini-prename', head)) return;
+    const input = doc.createElement('input');
+    input.className = 'mini-prename';
+    input.value = $('.mini-label', nameBtn).textContent;
+    input.placeholder = "Empty: the folder's name";
+    input.maxLength = 120;
+    input.setAttribute('aria-label', 'Project name (empty for the folder name)');
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const was = $('.mini-label', nameBtn).textContent, name = input.value.trim();
+      input.remove();
+      nameBtn.hidden = false;
+      nameBtn.focus();
+      if (!save || name === was) return;
+      if (name) set($('.mini-label', nameBtn), name); // the next poll brings the server's
+      const error = await renameProject(key, name);
+      if (error) { set($('.mini-label', nameBtn), was); jumpNote(error); return; }
+      restartPolling();
+      loadMiniClosed(true);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    nameBtn.hidden = true;
+    nameBtn.after(input);
+    input.focus();
+    input.select();
+  };
+  $('.mini-pedit', head).addEventListener('click', rename);
+  nameBtn.addEventListener('keydown', (e) => { if (e.key === 'F2') { e.preventDefault(); rename(); } });
   const live = () => sec.dataset.live === 'true';
   sec.isOpen = () => { const v = store.get(pkey); return v === null ? live() : v === '1'; };
   const body = doc.createElement('div');
   body.className = 'mini-pbody';
   sec.subs = {};
-  for (const k of ['busy', 'done', 'closed']) {
+  for (const k of MINI_PARTS) {
     const sub = doc.createElement('div');
     sub.className = 'mini-sub';
     sub.dataset.k = k;
@@ -1413,11 +1468,18 @@ function miniProject(key, name) {
     const skey = `dwarfwatch-mini-${k}:${key}`;
     sub.dataset.fold = '';
     sub.isOpen = () => store.get(skey) === '1';
+    if (k !== 'done') {
+      // a long list shows its newest MINI_NEWEST, and a row under them shows the rest (until reloaded)
+      sub.more = doc.createElement('button');
+      sub.more.type = 'button';
+      sub.more.className = 'mini-row mini-more';
+      sub.more.addEventListener('click', () => { sub.showAll = !sub.showAll; if (lastGroups) renderMini(lastGroups); });
+    }
     sub.chip = doc.createElement('button');
     sub.chip.type = 'button';
     sub.chip.className = 'mini-chip';
     sub.chip.addEventListener('click', () => {
-      if (!live()) { nameBtn.click(); return; }
+      if (!live() && sec.primary === k) { nameBtn.click(); return; }
       const open = !(sec.isOpen() && sub.isOpen());
       store.set(skey, open ? '1' : '0');
       if (open) store.set(pkey, '1');
@@ -1430,8 +1492,9 @@ function miniProject(key, name) {
     sec.dataset.open = String(open);
     nameBtn.setAttribute('aria-expanded', String(open));
     set(nameBtn.firstChild, open ? '▾' : '▸');
-    for (const k of ['done', 'closed']) {
-      const sub = sec.subs[k], subOpen = live() ? sub.isOpen() : open;
+    for (const k of MINI_PARTS.slice(1)) {
+      // with nothing running, the name opens its closed sessions (or archived, if that is all it has)
+      const sub = sec.subs[k], subOpen = !live() && sec.primary === k ? open : sub.isOpen();
       sub.dataset.open = String(subOpen);
       sub.chip.dataset.open = String(open && subOpen);
       sub.chip.setAttribute('aria-expanded', String(open && subOpen));
@@ -1444,26 +1507,28 @@ function miniProject(key, name) {
   return sec;
 }
 
-// The sessions that are not running (the latest 30, as in ＋ New session, archived ones left out), for
-// each project's closed ones: loaded while the mini view is on, again at most every 30 s (renderMini
-// asks on every poll), or at once when a session stops running.
-const miniClosed = { at: 0, busy: false, live: '', list: [], failed: false };
+// Every session that is not running, and apart from them the ones you archived, for each project's
+// closed and archived: loaded while the mini view is on, again at most every 30 s (renderMini asks on
+// every poll), or at once when a session stops running or is archived. The first load after the server
+// starts reads every transcript (about a second for a few hundred); after that it only reads changed ones.
+const miniClosed = { at: 0, busy: false, live: '', list: [], archived: [], failed: false };
 async function loadMiniClosed(now = false) {
   if (!miniList || !miniOn || miniClosed.busy) return;
   const live = [...sessionsById.keys()].sort().join(' ');
   if (!now && live === miniClosed.live && Date.now() - miniClosed.at < 30000) return;
   miniClosed.busy = true;
   miniClosed.live = live;
-  let sessions = null;
-  try { sessions = (await (await fetch('/api/recent', { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
+  const get = async (query) => (await (await fetch('/api/recent?' + query, { cache: 'no-store' })).json()).sessions || [];
+  let lists = null;
+  try { lists = await Promise.all([get('all=1'), get('all=1&archived=1')]); } catch { /* shown below */ }
   miniClosed.busy = false;
   miniClosed.at = Date.now();
-  miniClosed.failed = sessions === null;
-  if (sessions) miniClosed.list = sessions;
+  miniClosed.failed = lists === null;
+  if (lists) [miniClosed.list, miniClosed.archived] = lists;
   if (lastGroups) renderMini(lastGroups);
 }
 
-function miniClosedRow(s, now) {
+function miniClosedRow(s, now, archived = false) {
   let row = miniList.closedRows.get(s.id);
   if (!row) {
     row = miniList.ownerDocument.createElement('button');
@@ -1475,15 +1540,16 @@ function miniClosedRow(s, now) {
     row.addEventListener('click', () => {
       const c = row.session;
       if (!chatDock) setChatDock(true, false);
-      openChat(c.id, false, { name: c.name || c.prompt.slice(0, 60), cwd: c.cwd, missing: c.missing, archived: false });
+      openChat(c.id, false, { name: c.name || c.prompt.slice(0, 60), cwd: c.cwd, missing: c.missing, archived: row.archived });
     });
     miniList.closedRows.set(s.id, row);
   }
   row.session = s;
+  row.archived = archived;
   const name = s.name || s.prompt.slice(0, 60);
   set($('.m-name', row), name);
   set($('.m-age', row), fmtAge(now - s.at));
-  row.title = `${name}\n${s.cwd}\n${s.name ? 'Last asked: ' + s.prompt + '\n' : ''}` +
+  row.title = `${name}\n${s.cwd}\n${archived ? 'Archived (un-archive it in its chat)\n' : ''}${s.name ? 'Last asked: ' + s.prompt + '\n' : ''}` +
     (s.missing ? 'Its folder no longer exists: click to read it' : 'Click to read it, then Continue here picks up where it left off');
   return row;
 }
@@ -1526,20 +1592,23 @@ function renderMini(groups) {
   // the rest, by project
   const projects = new Map();
   const proj = (s) => {
-    const name = projectOf(s), key = name.toLowerCase();
+    // by its repository's path from the server (two with one folder name stay apart), else by name
+    const name = projectOf(s), key = s.projectKey || name.toLowerCase();
     let p = projects.get(key);
-    if (!p) projects.set(key, p = { key, name, ready: 0, busy: [], done: [], closed: [], at: 0 });
+    if (!p) projects.set(key, p = { key, name, renamable: !!s.projectKey, ready: 0, busy: [], done: [], closed: [], archived: [], at: 0 });
     return p;
   };
   for (const { s } of groups.ready) proj(s).ready++;
   for (const k of ['busy', 'done']) for (const { s } of groups[k]) proj(s)[k].push(liveRow(k, s));
   const closedSeen = new Set();
-  for (const s of miniClosed.list) {
-    if (sessionsById.has(s.id)) continue; // running again
-    closedSeen.add(s.id);
-    const p = proj(s);
-    p.closed.push(miniClosedRow(s, now));
-    p.at = Math.max(p.at, s.at);
+  for (const k of ['closed', 'archived']) {
+    for (const s of k === 'closed' ? miniClosed.list : miniClosed.archived) {
+      if (sessionsById.has(s.id) || closedSeen.has(s.id)) continue; // running again, or archived meanwhile
+      closedSeen.add(s.id);
+      const p = proj(s);
+      p[k].push(miniClosedRow(s, now, k === 'archived'));
+      p.at = Math.max(p.at, s.at);
+    }
   }
   // running ones first, then the finished, by name so they keep their place; then the rest, newest first
   const tier = (p) => (p.ready || p.busy.length ? 0 : p.done.length ? 1 : 2);
@@ -1548,21 +1617,33 @@ function renderMini(groups) {
   const paint = (p) => {
     const sec = miniProject(p.key, p.name);
     sec.dataset.live = String(tier(p) < 2);
+    sec.renamable = p.renamable; // a server from before project names sends no key to rename by
+    $('.mini-pedit', sec.head).hidden = !p.renamable;
+    set($('.mini-pname .mini-label', sec.head), p.name);
+    sec.primary = p.closed.length ? 'closed' : 'archived';
     sec.paint();
     const info = $('.mini-pinfo', sec.head);
     // what the line would otherwise hide: who is working while it is folded, or that it only needs you
     const onlyReady = p.ready && !p.busy.length && !p.done.length;
     info.dataset.tone = onlyReady ? 'ready' : 'busy';
     set(info, onlyReady ? `${p.ready} need${p.ready === 1 ? 's' : ''} you` : sec.dataset.open !== 'true' && p.busy.length ? `${p.busy.length} working` : '');
-    for (const k of ['busy', 'done', 'closed']) {
-      const sub = sec.subs[k];
+    for (const k of MINI_PARTS) {
+      const sub = sec.subs[k], word = { done: 'finished', closed: 'closed', archived: 'archived' }[k];
       sub.hidden = !p[k].length;
       if (sub.chip) {
         sub.chip.hidden = !p[k].length;
-        set(sub.chip, `${p[k].length} ${k === 'done' ? 'finished' : 'closed'}`);
-        sub.chip.title = (sub.chip.dataset.open === 'true' ? 'Hide' : 'Show') + ` ${p.name}'s ${k === 'done' ? 'finished' : 'closed'} sessions`;
+        set(sub.chip, `${p[k].length} ${word}`);
+        sub.chip.title = (sub.chip.dataset.open === 'true' ? 'Hide' : 'Show') + ` ${p.name}'s ${word} sessions`;
       }
-      placeInOrder($('.mini-rows', sub), p[k]);
+      let rows = p[k];
+      const older = rows.length - MINI_NEWEST;
+      if (sub.more && older >= 5) { // not worth a row for a few
+        set(sub.more, sub.showAll ? `Show only the newest ${MINI_NEWEST}` : `Show ${older} older`);
+        rows = [...sub.showAll ? rows : rows.slice(0, MINI_NEWEST), sub.more];
+      }
+      const box = $('.mini-rows', sub);
+      placeInOrder(box, rows);
+      while (box.children.length > rows.length) box.lastElementChild.remove(); // the older ones, put away again
     }
     return sec;
   };
@@ -1612,6 +1693,20 @@ function nextWaiting() {
     openInClaude(s.id);
     if (!overlayMode) showCard(s.id);
   } else jumpToSession(s.id);
+}
+
+// Names a project (by its key from the server); empty gives it its folder's name back. Returns an error, or ''.
+async function renameProject(key, name) {
+  try {
+    const res = await fetch('/api/session/project', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dwarfwatch': '1' }, body: JSON.stringify({ id: key, name }),
+    });
+    if (res.ok) return '';
+    const data = await res.json().catch(() => ({}));
+    return data.error || (res.status === 404 ? 'Restart Dwarfwatch to rename projects.' : `The server said no (${res.status}).`);
+  } catch {
+    return 'Could not reach the server.';
+  }
 }
 
 let jumpNoteEl = null;
