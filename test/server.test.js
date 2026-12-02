@@ -1632,6 +1632,44 @@ test('server: a project you rename keeps its name, by its repository, and empty 
   assert.equal(dw.projectOf(repo).name, 'Till app');
 });
 
+test('folder: a known folder\'s files and git changes, one file now and at HEAD, nothing outside it', async () => {
+  const repo = path.join(tmp, 'folder-repo');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  const git = (...args) => require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo, stdio: 'ignore' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(repo, 'src', 'app.js'), 'one\ntwo\n');
+  fs.writeFileSync(path.join(repo, 'gone.txt'), 'bye\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  fs.writeFileSync(path.join(repo, 'src', 'app.js'), 'one\nTWO\n');
+  fs.writeFileSync(path.join(repo, 'new.md'), '# new\n');
+  fs.rmSync(path.join(repo, 'gone.txt'));
+  fs.writeFileSync(path.join(tmp, 'secret.txt'), 'no');
+
+  assert.equal(await dw.folderOf(repo), null, 'not known until a session or project has it');
+  dw.projectOf(path.join(repo, 'src')); // a session in a subfolder: the folder shown is the checkout
+  const f = await dw.folderOf(path.join(repo, 'src'));
+  assert.equal(f.root, repo);
+  assert.equal(f.git, true);
+  assert.ok(f.files.includes('src/app.js') && f.files.includes('new.md'));
+  const byPath = Object.fromEntries(f.changes.map((c) => [c.path, c.status]));
+  assert.deepEqual(byPath, { 'src/app.js': 'modified', 'gone.txt': 'deleted', 'new.md': 'added' });
+
+  const app = await dw.folderFile(repo, 'src/app.js');
+  assert.equal(app.text, 'one\nTWO\n');
+  assert.equal(app.head, 'one\ntwo\n');
+  const gone = await dw.folderFile(repo, 'gone.txt');
+  assert.deepEqual([gone.text, gone.head], [null, 'bye\n']);
+  const added = await dw.folderFile(repo, 'new.md');
+  assert.deepEqual([added.text, added.head], ['# new\n', null]);
+  assert.equal(await dw.folderFile(repo, '../secret.txt'), null);
+  assert.equal(await dw.folderFile(repo, path.join(tmp, 'secret.txt')), null);
+  const stranger = path.join(tmp, 'folder-stranger');
+  fs.mkdirSync(stranger, { recursive: true });
+  fs.writeFileSync(path.join(stranger, 'secret.txt'), 'no');
+  assert.equal(await dw.folderFile(stranger, 'secret.txt'), null, 'not a known folder');
+});
+
 test('server: the projects to start a session in: one per repository, by name, with its folder as spelled', async () => {
   const repo = path.join(tmp, 'projects', 'Kiosk');
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true });

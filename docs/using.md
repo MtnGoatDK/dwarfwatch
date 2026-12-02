@@ -62,7 +62,7 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
 
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat** and **Ledger**. Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger** and **Folder** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -76,6 +76,24 @@ panel (usually the mine) takes the difference, so the list and the chat keep the
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
 The pop-out window (from the full page) keeps the simpler views: **☰** for just the list, **⛏** for the
 mine, **◧** for the list beside the mine.
+
+### The Folder panel
+
+**Folder** (open it from **▦**) shows a project's files as a tree. By default it follows the chat: the
+folder of the open chat's session (the git checkout it runs in, so a session in its own worktree shows that
+worktree), or of the last chat you had open. The list at its top picks a project instead (every project
+Dwarfwatch has seen a session in); **The chat's folder** goes back to following. **All** shows every file
+git knows (tracked, and new ones it doesn't ignore; outside git, a walk that skips folders such as
+`node_modules`, `bin` and `obj`), with a dot on folders that hold a change; **Changes** shows only what git
+says changed since the last commit, marked **M** (modified), **A** (added), **D** (deleted), **R** (renamed)
+or **!** (a conflict). **Find a file** lists the files whose path contains what you type.
+
+A click on a file opens it in a **File** panel, stacked with the mine: for a changed file, what changed
+since the last commit (**Changes**), or the file as it is (**File**). A deleted file shows how it was. Both
+panels follow along every few seconds while they are shown, so you can watch a session's edits land, and
+come back as they were when Dwarfwatch starts again. It's read-only for now, and files over 1 MB or binary
+files are not shown. The panel only opens folders Dwarfwatch knows from a session or a project, and only
+files inside them.
 
 The sessions list: **Needs you** is on top, and those sessions
 also show first under their project (turn that off with **Also under projects** on the Needs you heading;

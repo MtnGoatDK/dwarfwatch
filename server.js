@@ -1336,6 +1336,93 @@ async function knownProjects() {
   return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
+// --- the Folder panel ----------------------------------------------------------------
+// A folder's files, what git says changed in it, and one file as it is now and as it was at HEAD. Read only,
+// and only for a folder Dwarfwatch knows: a project's root, or the folder a session ran in. The folder shown
+// is the git checkout that holds it (a worktree's own, not the repository it was made from), else itself.
+const FOLDER_FILE_MAX = 1024 * 1024; // larger files are not sent
+const sameDir = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+function knownFolder(at) {
+  if (typeof at !== 'string' || !at || at.includes('\0')) return null;
+  const want = path.resolve(at);
+  for (const [cwd, p] of projectCache) {
+    if (sameDir(path.resolve(cwd), want) || (p.root && sameDir(p.root, want))) return want;
+  }
+  return null;
+}
+const gitOut = (cwd, args, maxBuffer = 32 * 1024 * 1024) => new Promise((resolve) => {
+  execFile('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer }, (err, out) => resolve(err ? null : out));
+});
+const folderTops = new Map(); // folder -> { top, git }, its checkout's root
+async function folderTop(dir) {
+  let t = folderTops.get(dir);
+  if (!t) {
+    const out = await gitOut(dir, ['rev-parse', '--show-toplevel']);
+    t = out && out.trim() ? { top: path.resolve(out.trim()), git: true } : { top: dir, git: false };
+    folderTops.set(dir, t);
+    if (folderTops.size > 100) folderTops.delete(folderTops.keys().next().value);
+  }
+  return t;
+}
+// a path relative to root, as the page sends it, to a full path inside root (links included), else null
+function insideFolder(root, rel) {
+  if (typeof rel !== 'string' || !rel || rel.includes('\0') || path.isAbsolute(rel)) return null;
+  const full = path.resolve(root, rel);
+  const under = (a, b) => sameDir(a, b) || (process.platform === 'win32' ? a.toLowerCase() : a).startsWith((process.platform === 'win32' ? b.toLowerCase() : b) + path.sep);
+  if (!under(full, root)) return null;
+  try { if (!under(fs.realpathSync.native(full), fs.realpathSync.native(root))) return null; } catch { /* not there (deleted): its path is checked */ }
+  return full;
+}
+// git status, as [{ path, status, from? }] with status added, modified, deleted, renamed or conflict; null outside git
+async function gitChanges(root) {
+  const out = await gitOut(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  if (out == null) return null;
+  const parts = out.split('\0'), changes = [];
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (e.length < 4) continue;
+    const x = e[0], y = e[1], file = e.slice(3);
+    const from = x === 'R' || x === 'C' ? parts[++i] || '' : '';
+    const status = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D') ? 'conflict'
+      : x === '?' || x === 'A' || x === 'C' ? 'added' : x === 'D' || y === 'D' ? 'deleted' : x === 'R' ? 'renamed' : 'modified';
+    changes.push(from ? { path: file, status, from } : { path: file, status });
+  }
+  return changes;
+}
+// { root, git, files, changes } for a known folder, or null
+async function folderOf(at) {
+  const dir = knownFolder(at);
+  if (!dir || !isDir(dir)) return null;
+  const { top, git } = await folderTop(dir);
+  const changes = git ? await gitChanges(top) : null;
+  return { root: top, name: path.basename(top) || top, git, files: filesOf(top), changes: changes || [] };
+}
+// One file: { path, size, text, head, binary, tooBig }: text as it is now (null when it is gone), head as it
+// was at HEAD (null when git doesn't have it there; from, for a renamed file, is where it was).
+async function folderFile(at, rel, from) {
+  const dir = knownFolder(at);
+  if (!dir) return null;
+  const { top, git } = await folderTop(dir);
+  const full = insideFolder(top, rel);
+  if (!full || (from && !insideFolder(top, from))) return null;
+  const out = { path: rel.replace(/\\/g, '/'), size: 0, text: null, head: null, binary: false, tooBig: false };
+  const isBinary = (t) => t.slice(0, 8000).includes('\0');
+  try {
+    const st = fs.statSync(full);
+    if (st.isFile()) {
+      out.size = st.size;
+      if (st.size > FOLDER_FILE_MAX) out.tooBig = true;
+      else { const t = fs.readFileSync(full, 'utf8'); if (isBinary(t)) out.binary = true; else out.text = t; }
+    }
+  } catch { /* gone */ }
+  if (git && !out.tooBig && !out.binary) {
+    const h = await gitOut(top, ['show', 'HEAD:' + (from || rel).replace(/\\/g, '/')], FOLDER_FILE_MAX * 2);
+    if (h != null) { if (isBinary(h)) out.binary = true; else out.head = h; }
+  }
+  if (out.binary) { out.text = null; out.head = null; }
+  return out;
+}
+
 // The folder a transcript's session ran in: its entries carry cwd; the latest one wins.
 function cwdOf(file) {
   const lines = tailLines(file, 256 * 1024);
@@ -2446,6 +2533,26 @@ const createServer = () => http.createServer((req, res) => {
     }, () => res.writeHead(500).end());
     return;
   }
+  if (url === '/api/folder' && req.method === 'GET') {
+    // ?at=<a project's root or a session's folder>
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    folderOf(q.get('at')).then((f) => {
+      if (!f) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Dwarfwatch does not know that folder.' })); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(f));
+    }, () => res.writeHead(500).end());
+    return;
+  }
+  if (url === '/api/folder/file' && req.method === 'GET') {
+    // ?at=<as above>&path=<relative to the folder shown>[&from=<where a renamed file was>]
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    folderFile(q.get('at'), q.get('path'), q.get('from') || '').then((f) => {
+      if (!f) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Not a file in a folder Dwarfwatch knows.' })); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(f));
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat' && req.method === 'GET') {
     // ?id=<session id>&v=<version the page has>; read-only, like /api/state
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -2647,6 +2754,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
-  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, updateProject, PROJECTS_FILE,
+  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

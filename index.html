@@ -209,6 +209,51 @@
     --dv-paneview-active-outline-color: #c8962c;
     --dv-icon-hover-background-color: #3a2e24;
   }
+  /* the Folder panel: a project's files as a tree, or just what git says changed */
+  .fv, .fl { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #17120e; color: #f3e9dc; font: 12.5px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .fv-head, .fl-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #2c231d; background: #1b1511; min-width: 0; }
+  .fv-pick { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid #4a3a2c; border-radius: 6px; background: #120e0b; color: #f3e9dc; font: inherit; color-scheme: dark; }
+  .fv-modes, .fl-modes { display: inline-flex; flex: none; }
+  .fv-modes .tv-btn, .fl-modes .tv-btn { padding: 2px 8px; font-size: 11.5px; border-radius: 0; }
+  .fv-modes .tv-btn:first-child, .fl-modes .tv-btn:first-child { border-radius: 6px 0 0 6px; }
+  .fv-modes .tv-btn:last-child, .fl-modes .tv-btn:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+  .fv-modes .tv-btn[aria-pressed="true"], .fl-modes .tv-btn[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; }
+  .fv-icon { flex: none; padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: #b3a594; font: 13px/1 system-ui, sans-serif; cursor: pointer; }
+  .fv-icon:hover, .fv-icon:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
+  .fv-filter { flex: none; margin: 6px 8px 2px; padding: 4px 8px; border: 1px solid #4a3a2c; border-radius: 6px; background: #120e0b; color: #f3e9dc; font: inherit; }
+  .fv-filter:focus { outline: none; border-color: #c8962c; }
+  .fv-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 8px; }
+  .fv-row {
+    display: flex; align-items: center; gap: 5px; width: 100%; box-sizing: border-box; padding: 2px 8px 2px calc(8px + var(--d, 0) * 14px);
+    border: 0; background: transparent; color: #e8dccb; font: inherit; text-align: left; cursor: pointer; white-space: nowrap;
+  }
+  .fv-row:hover { background: #241b14; }
+  .fv-row:focus-visible { outline: none; background: #2c231d; }
+  .fv-row[aria-selected="true"] { background: #3a2e24; box-shadow: inset 2px 0 0 #c8962c; }
+  .fv-fold { flex: none; width: 1em; color: #8a7d6e; font-size: 10px; text-align: center; }
+  .fv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fv-dir .fv-name { color: #d8c9b4; }
+  .fv-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #6b5f52; font-size: 11px; }
+  .fv-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #e8c27a; }
+  .fv-st { flex: none; margin-left: auto; padding-left: 6px; font: 600 11px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  .fv-row[data-st="modified"] .fv-name, .fv-st[data-st="modified"] { color: #e8c27a; }
+  .fv-row[data-st="added"] .fv-name, .fv-st[data-st="added"] { color: #3ddc97; }
+  .fv-row[data-st="deleted"] .fv-name { color: #f97066; text-decoration: line-through; }
+  .fv-st[data-st="deleted"], .fv-st[data-st="conflict"] { color: #f97066; }
+  .fv-row[data-st="renamed"] .fv-name, .fv-st[data-st="renamed"] { color: #6ea8fe; }
+  .fv-note { margin: 0; padding: 10px 12px; color: #8a7d6e; }
+  .fv-note[hidden] { display: none; }
+  /* the File panel: one file, as it is or what changed since the last commit */
+  .fl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ffe9b8; font-weight: 600; }
+  .fl-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b5f52; font-size: 11px; direction: rtl; text-align: left; }
+  .fl-stat { flex: none; font: 11px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #8a7d6e; }
+  .fl-body { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px 12px; }
+  .fl-body .ch-diff { margin: 0; font-size: 12px; }
+  .fl-code { display: flex; margin: 0; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #e8dccb; }
+  .fl-code pre { margin: 0; font: inherit; }
+  .fl-gutter { flex: none; padding-right: 10px; color: #6b5f52; text-align: right; user-select: none; }
+  .fl-text { flex: 1; min-width: 0; white-space: pre; }
+  .fl-note { margin: 0 0 8px; color: #8a7d6e; }
   /* the ▦ menu: which views are open, and the ready-made layouts */
   .dock-menu {
     position: fixed; z-index: 30; min-width: 210px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 8px;
@@ -2380,6 +2425,7 @@ function openChat(id, fromCard, meta) {
   showNewView(false);
   chatPanel.hidden = false;
   placeChat();
+  folderSoon();
   paintChatHead();
   renderControl(chat.control);
   if (fromCard && !chatDock && !pip && !overlayMode) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -4556,16 +4602,276 @@ async function tick(gen) {
   }
   if (gen === pollGen) schedulePoll(1000);
 }
+// --- the Folder and File panels (in the dock) ----------------------------------------
+// Folder: the files of the open chat's project (the git checkout its session runs in), or of a project you
+// pick, as a tree; or just what git says changed. A click on a file shows it in the File panel: what changed
+// since the last commit, or the file itself. Read only. Both follow along every few seconds while shown.
+const FOLDER_POLL_MS = 4000;
+const FOLDER_FILTER_MAX = 300;   // files listed for a filter
+const FV_STATUS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', conflict: '!' };
+const folder = { at: '', data: null, sig: '', tree: null, changed: null, opens: new Map(), mode: store.get('dwarfwatch-folder-mode') === 'changes' ? 'changes' : 'all',
+  pick: store.get('dwarfwatch-folder-pick') || '', filter: '', busy: false, error: '', seq: 0 };
+const file = { at: '', path: '', from: '', status: '', show: '', data: null, busy: false, seq: 0 };
+
+const folderView = (() => {
+  const el = make('section', 'fv');
+  el.setAttribute('aria-label', 'Folder');
+  el.innerHTML = '<div class="fv-head"><select class="fv-pick" aria-label="Which folder"></select>' +
+    '<span class="fv-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-mode="all" title="Every file">All</button>' +
+    '<button type="button" class="tv-btn" data-mode="changes" title="Only what git says changed since the last commit">Changes</button></span>' +
+    '<button type="button" class="fv-icon fv-refresh" title="Load it again" aria-label="Load it again">⟳</button></div>' +
+    '<input class="fv-filter" type="search" placeholder="Find a file" aria-label="Find a file" spellcheck="false">' +
+    '<p class="fv-note" hidden></p><div class="fv-tree" role="tree" aria-label="Files"></div>';
+  const pick = $('.fv-pick', el);
+  pick.addEventListener('change', () => { folder.pick = pick.value; store.set('dwarfwatch-folder-pick', folder.pick); loadFolder(true); });
+  pick.addEventListener('focus', () => loadFolderProjects());
+  for (const b of el.querySelectorAll('[data-mode]')) {
+    b.addEventListener('click', () => { folder.mode = b.dataset.mode; store.set('dwarfwatch-folder-mode', folder.mode); paintFolderModes(); renderFolder(); });
+  }
+  $('.fv-refresh', el).addEventListener('click', () => loadFolder(true));
+  $('.fv-filter', el).addEventListener('input', (e) => { folder.filter = e.target.value.trim().toLowerCase(); renderFolder(); });
+  return el;
+})();
+
+const fileView = (() => {
+  const el = make('section', 'fl');
+  el.setAttribute('aria-label', 'File');
+  el.innerHTML = '<div class="fl-head"><span class="fl-name"></span><span class="fl-path"></span><span class="fl-stat"></span>' +
+    '<span class="fl-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-show="diff" title="What changed since the last commit">Changes</button>' +
+    '<button type="button" class="tv-btn" data-show="file" title="The file as it is">File</button></span>' +
+    '<button type="button" class="fv-icon fl-refresh" title="Load it again" aria-label="Load it again">⟳</button></div><div class="fl-body"></div>';
+  for (const b of el.querySelectorAll('[data-show]')) b.addEventListener('click', () => { file.show = b.dataset.show; renderFile(); });
+  $('.fl-refresh', el).addEventListener('click', () => loadFile(true));
+  return el;
+})();
+
+// The folder to show: the one you picked, else the open chat's session folder (or the last chat's, or the
+// one shown before Dwarfwatch was last closed).
+function folderAt() {
+  if (folder.pick) return folder.pick;
+  const cwdOf = (id, meta) => (sessionsById.get(id) && sessionsById.get(id).cwd) || (meta && meta.cwd) || '';
+  return (chat.id ? cwdOf(chat.id, chat.meta) : lastChat ? cwdOf(lastChat.id, lastChat.meta) : '') || store.get('dwarfwatch-folder-last') || '';
+}
+const dockShown = (id) => !!(dock && dock.getPanel(id) && dock.getPanel(id).api.isVisible);
+
+async function loadFolderProjects() {
+  let list = [];
+  try { list = (await (await fetch('/api/projects', { cache: 'no-store' })).json()).projects || []; } catch { /* the select keeps what it has */ }
+  const pick = $('.fv-pick', folderView);
+  const follow = make('option', '', folder.data && !folder.pick ? `The chat's folder: ${folder.data.name}` : "The chat's folder");
+  follow.value = '';
+  const opts = [follow];
+  for (const p of list) { const o = make('option', '', p.name); o.value = p.root; o.title = p.root; opts.push(o); }
+  if (folder.pick && !list.some((p) => p.root === folder.pick)) { const o = make('option', '', folder.pick); o.value = folder.pick; opts.push(o); }
+  if (document.activeElement === pick && pick.options.length === opts.length) return; // open: leave it be
+  pick.replaceChildren(...opts);
+  pick.value = folder.pick;
+}
+
+async function loadFolder(force = false) {
+  if (!force && !dockShown('folder')) return;
+  const at = folderAt();
+  if (!at) { folder.at = ''; folder.data = null; folder.error = 'Open a chat, or pick a project above.'; renderFolder(); return; }
+  if (folder.busy && !force) return; // a poll skips while one is out; only the newest answer is drawn
+  const n = ++folder.seq;
+  folder.busy = true;
+  try {
+    const res = await fetch('/api/folder?at=' + encodeURIComponent(at), { cache: 'no-store' });
+    const d = await res.json();
+    if (n !== folder.seq) return;
+    if (!res.ok) { folder.error = d.error || 'Could not load the folder.'; folder.data = null; folder.sig = ''; renderFolder(); return; }
+    const sig = [d.root, d.files.length, d.files[0], d.files[d.files.length - 1], JSON.stringify(d.changes)].join('|');
+    folder.error = '';
+    if (force || sig !== folder.sig || at !== folder.at) {
+      const was = folder.data;
+      folder.at = at; folder.data = d; folder.sig = sig;
+      if (!folder.pick) store.set('dwarfwatch-folder-last', at);
+      buildFolderTree();
+      renderFolder();
+      if (!was || was.name !== d.name) loadFolderProjects();
+    }
+  } catch { if (n === folder.seq) { folder.error = 'Could not load the folder.'; renderFolder(); } } finally { if (n === folder.seq) folder.busy = false; }
+}
+const folderSoon = () => setTimeout(() => { if (!folder.pick) loadFolder(); }, 50);
+
+// The tree, once per load: dir -> { dirs: Map, files: [] }; the changed files by path; their folders.
+function buildFolderTree() {
+  const d = folder.data, root = { dirs: new Map(), files: [] };
+  folder.changed = new Map(d.changes.map((c) => [c.path, c]));
+  folder.changedDirs = new Set();
+  const add = (p) => {
+    const parts = p.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [] });
+      node = node.dirs.get(parts[i]);
+    }
+    node.files.push(p);
+  };
+  const seen = new Set(d.files);
+  for (const p of d.files) add(p);
+  for (const c of d.changes) {
+    if (!seen.has(c.path)) add(c.path); // gone from the index too (a staged delete)
+    const parts = c.path.split('/');
+    for (let i = 1; i < parts.length; i++) folder.changedDirs.add(parts.slice(0, i).join('/'));
+  }
+  folder.tree = root;
+}
+function paintFolderModes() {
+  for (const b of folderView.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === folder.mode));
+  const n = folder.data ? folder.data.changes.length : 0;
+  $('[data-mode="changes"]', folderView).textContent = n ? `Changes · ${n}` : 'Changes';
+}
+
+function renderFolder() {
+  paintFolderModes();
+  const box = $('.fv-tree', folderView), note = $('.fv-note', folderView);
+  const say = (t) => { note.hidden = !t; note.textContent = t || ''; };
+  if (!folder.data) { box.replaceChildren(); say(folder.error || 'Loading…'); return; }
+  const d = folder.data, keep = box.scrollTop;
+  const opens = folder.opens.get(d.root) || new Set();
+  folder.opens.set(d.root, opens);
+  const rows = [];
+  const fileRow = (p, depth, hint) => {
+    const c = folder.changed.get(p);
+    const b = make('button', 'fv-row');
+    b.type = 'button';
+    b.setAttribute('role', 'treeitem');
+    b.style.setProperty('--d', depth);
+    if (c) b.dataset.st = c.status;
+    if (file.path === p && file.at === folder.at) b.setAttribute('aria-selected', 'true');
+    b.append(make('span', 'fv-fold', ''), make('span', 'fv-name', p.slice(p.lastIndexOf('/') + 1)));
+    if (hint) b.append(make('span', 'fv-hint', hint));
+    if (c) { const st = make('span', 'fv-st', FV_STATUS[c.status] || '•'); st.dataset.st = c.status; b.append(st); }
+    b.title = p + (c ? `\n${c.status}${c.from ? ' from ' + c.from : ''}` : '');
+    b.addEventListener('click', () => openFile(folder.at, p, c ? c.from || '' : '', c ? c.status : ''));
+    rows.push(b);
+  };
+  if (folder.filter) {
+    const hits = [];
+    for (const p of d.files) { if (p.toLowerCase().includes(folder.filter)) { hits.push(p); if (hits.length >= FOLDER_FILTER_MAX) break; } }
+    for (const p of hits) fileRow(p, 0, p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+    say(hits.length ? (hits.length >= FOLDER_FILTER_MAX ? `The first ${FOLDER_FILTER_MAX} matches.` : '') : 'No file matches.');
+  } else {
+    const changesOnly = folder.mode === 'changes';
+    const walk = (node, dir, depth) => {
+      const dirs = [...node.dirs.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      for (const name of dirs) {
+        const p = dir ? dir + '/' + name : name;
+        if (changesOnly && !folder.changedDirs.has(p)) continue;
+        const open = changesOnly || opens.has(p);
+        const b = make('button', 'fv-row fv-dir');
+        b.type = 'button';
+        b.setAttribute('role', 'treeitem');
+        b.setAttribute('aria-expanded', String(open));
+        b.style.setProperty('--d', depth);
+        b.append(make('span', 'fv-fold', open ? '▾' : '▸'), make('span', 'fv-name', name));
+        if (!changesOnly && folder.changedDirs.has(p)) { const dot = make('span', 'fv-dot'); dot.title = 'Something in it changed'; b.append(dot); }
+        b.title = p;
+        if (!changesOnly) b.addEventListener('click', () => { if (opens.has(p)) opens.delete(p); else opens.add(p); renderFolder(); });
+        rows.push(b);
+        if (open) walk(node.dirs.get(name), p, depth + 1);
+      }
+      const files = node.files.filter((f) => !changesOnly || folder.changed.has(f)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      for (const f of files) fileRow(f, depth, '');
+    };
+    walk(folder.tree, '', 0);
+    say(!rows.length ? (changesOnly ? (d.git ? 'Nothing changed since the last commit.' : 'Not a git repository: nothing to compare with.') : 'No files.') : '');
+  }
+  box.replaceChildren(...rows);
+  box.scrollTop = keep;
+}
+
+// A file in the File panel (made for it, stacked with the mine), remembered for the next start.
+function openFile(at, p, from, status) {
+  Object.assign(file, { at, path: p, from, status, show: status && status !== 'added' ? 'diff' : 'file', data: null });
+  store.set('dwarfwatch-file-open', JSON.stringify({ at, path: p, from, status }));
+  const panel = addDockPanel('file');
+  if (panel) panel.api.setTitle(p.slice(p.lastIndexOf('/') + 1));
+  renderFile();
+  loadFile(true);
+  for (const b of folderView.querySelectorAll('.fv-row[aria-selected]')) b.removeAttribute('aria-selected');
+  renderFolder();
+}
+function restoreFile() {
+  let f = null;
+  try { f = JSON.parse(store.get('dwarfwatch-file-open') || 'null'); } catch { /* none */ }
+  if (!f || !f.at || !f.path) return false;
+  Object.assign(file, { at: f.at, path: f.path, from: f.from || '', status: f.status || '', show: f.status && f.status !== 'added' ? 'diff' : 'file', data: null });
+  const panel = dock.getPanel('file');
+  if (panel) panel.api.setTitle(f.path.slice(f.path.lastIndexOf('/') + 1));
+  return true;
+}
+// A poll skips while one is out; a click doesn't, and only the newest answer is drawn.
+async function loadFile(force = false) {
+  if (!file.path || (!force && (!dockShown('file') || file.busy))) return;
+  const n = ++file.seq;
+  file.busy = true;
+  let d = null;
+  try {
+    const q = new URLSearchParams({ at: file.at, path: file.path });
+    if (file.from) q.set('from', file.from);
+    const res = await fetch('/api/folder/file?' + q, { cache: 'no-store' });
+    d = await res.json();
+    if (!res.ok) d = { error: d.error || 'Could not load the file.' };
+  } catch { d = { error: 'Could not load the file.' }; }
+  if (n !== file.seq) return; // a newer one is out
+  file.busy = false;
+  if (!force && file.data && file.data.text === d.text && file.data.head === d.head && !d.error) return;
+  file.data = d;
+  renderFile();
+}
+function renderFile() {
+  const body = $('.fl-body', fileView), d = file.data, keep = body.scrollTop;
+  set($('.fl-name', fileView), file.path ? file.path.slice(file.path.lastIndexOf('/') + 1) : 'No file');
+  set($('.fl-path', fileView), file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '');
+  $('.fl-path', fileView).title = file.path;
+  const stat = $('.fl-stat', fileView);
+  set(stat, '');
+  const modes = $('.fl-modes', fileView);
+  const changed = !!(d && !d.error && d.head !== d.text && (d.head != null || d.text != null) && (d.head != null || file.status));
+  modes.hidden = !changed;
+  if (d && !changed && file.show === 'diff') file.show = 'file'; // (not while it loads)
+  for (const b of modes.querySelectorAll('[data-show]')) b.setAttribute('aria-pressed', String(b.dataset.show === file.show));
+  body.replaceChildren();
+  const note = (t) => body.append(make('p', 'fl-note', t));
+  if (!file.path) { note('Pick a file in the Folder panel.'); return; }
+  if (!d) { note('Loading…'); return; }
+  if (d.error) { note(d.error); return; }
+  if (d.tooBig) { note(`Too big to show here (${(d.size / 1024 / 1024).toFixed(1)} MB).`); return; }
+  if (d.binary) { note('A binary file: nothing to show as text.'); return; }
+  if (file.show === 'diff') {
+    const hunks = hunksOf(d.head || '', d.text || '', 1);
+    const st = patchStats(hunks);
+    set(stat, `+${st.added} −${st.removed}`);
+    if (d.text == null) note('Deleted since the last commit.');
+    else if (d.head == null) note('New: not in the last commit.');
+    if (!hunks.length) note('No changes since the last commit.');
+    else renderPatch(body, hunks);
+  } else {
+    const text = d.text != null ? d.text : d.head;
+    if (text == null) { note('Not there.'); return; }
+    if (d.text == null) note('Deleted since the last commit: this is how it was.');
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    const code = make('div', 'fl-code');
+    code.append(make('pre', 'fl-gutter', lines.map((_, i) => i + 1).join('\n')), make('pre', 'fl-text', lines.join('\n')));
+    body.append(code);
+  }
+  body.scrollTop = keep;
+}
+setInterval(() => { loadFolder(); loadFile(); }, FOLDER_POLL_MS);
+
 // --- the dock (overlay app and ?overlay=1) ---------------------------------------------
 // The views as panels you can move, stack as tabs, split and close, like an editor's tool windows; built on
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger' };
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: 'File' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
-const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel })[id];
+const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
 function initDock() {
@@ -4602,11 +4908,13 @@ function initDock() {
     if (!dockQuiet) {
       if (p.id === 'chat') { rememberChatSpot(p); if (!chatPanel.hidden) closeChat(); }
       if (p.id === 'ledger') closeLedger(true);
+      if (p.id === 'file') { file.path = ''; file.data = null; store.set('dwarfwatch-file-open', ''); renderFolder(); }
     }
     dockPanes.delete(p.id);
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
+  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); }); // shown again: at once, not at the next poll
   // a panel closing gives its room to the widest one (the mine, mostly) instead of evening out the rest
   let before = null;
   dock.onWillMutateLayout((e) => { before = e.kind === 'remove' ? groupWidths() : null; });
@@ -4633,6 +4941,9 @@ function applyLayout(layout, fallback = 'mine') {
     else if (!c && !chatPanel.hidden && chatDock) addDockPanel('chat');
   });
   if (dock.getPanel('ledger')) { if (ledgerPanel.hidden) openLedger(); } else closeLedger(true);
+  if (dock.getPanel('file') && !file.path && !restoreFile()) quietly(() => dock.getPanel('file').api.close());
+  loadFolder(true);
+  loadFile(true);
   syncDock();
   placeChat(); // a chat over the mine goes back there
   saveDock();
@@ -4687,11 +4998,14 @@ function addDockPanel(id) {
   if (id === 'list' && mine) position = { referencePanel: mine, direction: 'left' };
   else if (id === 'mine' && list) position = { referencePanel: list, direction: 'right' };
   else if (id === 'ledger' && mine) position = { referencePanel: mine, direction: 'within' };
+  else if (id === 'folder' && list) position = { referencePanel: list, direction: 'within' };
+  else if (id === 'folder' && mine) position = { referencePanel: mine, direction: 'left' };
+  else if (id === 'file' && mine) position = { referencePanel: mine, direction: 'within' };
   else if (id === 'chat' && dock.panels.length) position = chatSpot();
   const widths = groupWidths();
   const p = dock.addPanel({ id, component: id, title: DOCK_TITLES[id], ...position ? { position } : {} });
   keepWidths(widths); // its room comes from the widest panel
-  const width = id === 'list' && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_APP_W : 0;
+  const width = (id === 'list' || (id === 'folder' && !list)) && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_APP_W : 0;
   if (width) { try { p.group.api.setSize({ width }); } catch { /* not beside anything */ } }
   return p;
 }
@@ -4766,6 +5080,7 @@ function toggleDockMenu() {
     item('Sessions', !!dock.getPanel('list'), () => toggleView('list')),
     item('Chat', !chatPanel.hidden, () => (!chatPanel.hidden ? closeChat() : reopenChat())),
     item('Ledger', !ledgerPanel.hidden, () => (ledgerPanel.hidden ? openLedger() : closeLedger(true))),
+    item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
     item('Sessions alone', null, () => applyPreset('list')),
