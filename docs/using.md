@@ -133,7 +133,8 @@ mine and keeps the window's size, until the mine is down to 200px; only then doe
 ## Typing into sessions
 
 **＋ New session** (in the page header and the overlay bar) starts Claude in a folder you pick, with a
-model and a first message, or continues a session that is not running anywhere else: the latest 30, or
+model and a first message (**Project** lists every project Dwarfwatch has seen a session in, by name, and
+fills in its repository's folder), or continues a session that is not running anywhere else: the latest 30, or
 **All** of them, newest first or grouped **By project** (the project with the newest session first). A click
 on one opens its conversation first; **Continue here** under it picks the session up (one whose folder no
 longer exists can only be read). Dwarfwatch runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:

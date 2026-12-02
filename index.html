@@ -742,6 +742,7 @@
   .ch-new h3 { margin: 0 0 10px; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .ch-newform { display: grid; gap: 10px; }
   .ch-field { display: grid; gap: 4px; color: #b3a594; }
+  .ch-field[hidden] { display: none; }
   .ch-field input, .ch-field select, .ch-field textarea {
     width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 7px; border: 1px solid #4a3a2c;
     background: #120e0b; color: #f3e9dc; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -2972,6 +2973,39 @@ function openNewSession() {
   const list = make('datalist');
   list.id = 'ch-folders';
   folder.setAttribute('list', list.id);
+  // every project Dwarfwatch knows, by name: picking one fills in its repository's folder
+  const project = make('select');
+  project.setAttribute('aria-label', 'Project');
+  const projectField = make('label', 'ch-field');
+  projectField.append(make('span', '', 'Project'), project);
+  projectField.hidden = true;
+  const sameFolder = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+  const matchProject = () => {
+    const o = [...project.options].find((x) => x.value && sameFolder(x.value, folder.value.trim()));
+    project.value = o ? o.value : '';
+  };
+  project.addEventListener('change', () => {
+    if (!project.value) return;
+    folder.value = project.value;
+    text.focus();
+  });
+  folder.addEventListener('input', matchProject);
+  (async () => {
+    let projects = [];
+    try { projects = (await (await fetch('/api/projects', { cache: 'no-store' })).json()).projects || []; } catch { /* the folder box still works */ }
+    if (!form.isConnected || !projects.length) return;
+    const none = make('option', '', 'Pick a project, or type a folder below');
+    none.value = '';
+    project.append(none);
+    for (const p of projects) {
+      const o = make('option', '', p.name);
+      o.value = p.root;
+      o.title = p.root;
+      project.append(o);
+    }
+    projectField.hidden = false;
+    matchProject();
+  })();
   const model = make('select');
   for (const [v, label] of NEW_MODELS) { const o = make('option', '', label); o.value = v; model.append(o); }
   model.value = store.get('dwarfwatch-new-model') || '';
@@ -3032,7 +3066,7 @@ function openNewSession() {
     cliNote.append(words, again);
   };
   checkCli(false);
-  form.append(make('h3', '', 'Start a new session'), cliNote, field('Folder', folder), list, worktree, row, modeHelp, field('First message', text), attach,
+  form.append(make('h3', '', 'Start a new session'), cliNote, projectField, field('Folder', folder), list, worktree, row, modeHelp, field('First message', text), attach,
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
     error, start);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });

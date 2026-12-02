@@ -1631,3 +1631,22 @@ test('server: a project you rename keeps its name, by its repository, and empty 
   assert.equal(dw.projectOf(repo).color, '');
   assert.equal(dw.projectOf(repo).name, 'Till app');
 });
+
+test('server: the projects to start a session in: one per repository, by name, with its folder as spelled', async () => {
+  const repo = path.join(tmp, 'projects', 'Kiosk');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'app'), { recursive: true });
+  // a closed session in a subfolder of the repository, found through its transcript
+  const dir = path.join(CLAUDE, 'projects', 'C--kiosk-app');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '0000000a-0000-4000-8000-000000000000.jsonl'), JSON.stringify({ ...user('fix the kiosk'), cwd: path.join(repo, 'app') }) + '\n');
+  dw.projectOf(repo); // a running one in the repository itself: the same project
+  dw.projectOf(path.join(tmp, 'gone', 'kiosk-old')); // its folder is gone: not offered
+  const list = await dw.knownProjects();
+  const kiosk = list.filter((p) => p.root === repo);
+  assert.equal(kiosk.length, 1);
+  assert.equal(kiosk[0].name, 'Kiosk');
+  assert.ok(!list.some((p) => p.name === 'kiosk-old'));
+  const names = list.map((p) => p.name);
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
+});

@@ -1287,7 +1287,7 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 // from, a subfolder as the repository it is in), else the folder itself. Its key is that folder's path
 // (in lower case on Windows, where paths are), its name the folder's name unless you gave it another
 // (projectNames, under "project names and colours" below), and its colour if you gave it one.
-const projectCache = new Map(); // cwd -> { key, auto }
+const projectCache = new Map(); // cwd -> { key, root, auto }
 function projectRoot(cwd) {
   for (let dir = path.resolve(cwd); ;) {
     const git = path.join(dir, '.git');
@@ -1313,14 +1313,28 @@ function projectOf(cwd) {
   let p = projectCache.get(cwd);
   if (!p) {
     const root = projectRoot(cwd);
-    p = { key: process.platform === 'win32' ? root.toLowerCase() : root, auto: path.basename(root) || root };
+    p = { key: process.platform === 'win32' ? root.toLowerCase() : root, root, auto: path.basename(root) || root };
     projectCache.set(cwd, p);
   }
   const own = projectNames[p.key] || {};
   const color = PROJECT_COLORS.includes(own.color) ? own.color : '';
-  return { key: p.key, name: typeof own.name === 'string' && own.name ? own.name : p.auto, auto: p.auto, color };
+  return { key: p.key, root: p.root, name: typeof own.name === 'string' && own.name ? own.name : p.auto, auto: p.auto, color };
 }
 const projectName = (cwd) => projectOf(cwd).name;
+
+// Every project Dwarfwatch has seen a session in (running, closed or archived) whose folder is still
+// there, by name: for picking one when you start a new session. root is the repository's folder as
+// it is spelled on disk.
+async function knownProjects() {
+  await recentSessions(Infinity);
+  await recentSessions(Infinity, { archived: true });
+  const byKey = new Map();
+  for (const cwd of projectCache.keys()) {
+    const p = projectOf(cwd);
+    if (p.key && !byKey.has(p.key) && isDir(p.root)) byKey.set(p.key, { key: p.key, root: p.root, name: p.name, color: p.color });
+  }
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
 
 // The folder a transcript's session ran in: its entries carry cwd; the latest one wins.
 function cwdOf(file) {
@@ -2424,6 +2438,13 @@ const createServer = () => http.createServer((req, res) => {
     }, () => res.writeHead(500).end());
     return;
   }
+  if (url === '/api/projects' && req.method === 'GET') {
+    knownProjects().then((list) => {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ projects: list }));
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat' && req.method === 'GET') {
     // ?id=<session id>&v=<version the page has>; read-only, like /api/state
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -2625,6 +2646,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
-  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, updateProject, PROJECTS_FILE,
+  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
