@@ -12,7 +12,8 @@ for you (their dwarf climbs up to the surface with a green "!").
 
 - **Shows every session** as a dwarf whose animation follows what it is doing, with its model as a
   pickaxe, its context and pull requests on the tunnel sign, and subagents as gnomes.
-- **Reads the conversation** of any session in a chat panel, with edits as diffs.
+- **Reads the conversation** of any session in a chat panel, with edits as diffs and each tool call's
+  output a click away.
 - **Runs sessions for you:** start or continue Claude in a folder and type into it, answer its permission
   prompts and questions, and pick the model, effort and permission mode. They survive a restart.
 - **Takes you to whoever needs you:** Win+Shift+D brings up the session that has waited longest, and the

@@ -453,6 +453,31 @@ test('diffs: a finished Edit or Write keeps its patch, and the chat line says ho
   assert.ok(!sent.includes('originalFile') && !sent.includes('+d'), 'the chat itself carries only the counts');
 });
 
+test('output: a finished tool call keeps what it returned, without colour codes, and long output keeps both ends', () => {
+  assert.deepEqual(dw.outputOf('\x1b[31mFAIL\x1b[0m a.test\r\n1 failed\n\n'), { text: 'FAIL a.test\n1 failed', lines: 2, cut: 0 });
+  assert.deepEqual(dw.outputOf([text('found 2'), { type: 'image', source: {} }]), { text: 'found 2\n(an image)', lines: 2, cut: 0 });
+  assert.equal(dw.outputOf(''), null);
+  assert.equal(dw.outputOf('  \n'), null);
+  assert.equal(dw.outputOf(undefined), null);
+  const long = dw.outputOf('start\n' + 'x'.repeat(40000) + '\nthe end');
+  assert.ok(long.cut > 0 && long.text.startsWith('start\n') && long.text.endsWith('\nthe end'), 'its start and its end');
+  assert.ok(long.text.length < 17000);
+  assert.equal(long.lines, 3, 'counted in full');
+
+  const c = dw.freshChat();
+  for (const e of [
+    assistant([toolUse('b1', 'Bash', { command: 'npm test' }), toolUse('b2', 'Bash', { command: 'false' }), toolUse('b3', 'Glob', { pattern: '*.x' })], { id: 'm1' }),
+    user([{ type: 'tool_result', tool_use_id: 'b1', content: 'ok 12 tests' }]),
+    user([{ type: 'tool_result', tool_use_id: 'b2', content: [text('Exit code 1')], is_error: true }]),
+    user([{ type: 'tool_result', tool_use_id: 'b3', content: '' }]),
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  const [ran, failed, empty] = c.messages;
+  assert.deepEqual([ran.state, ran.out, c.outputs.get(ran.n).text], ['ok', 1, 'ok 12 tests']);
+  assert.deepEqual([failed.state, failed.out, c.outputs.get(failed.n).text], ['error', 1, 'Exit code 1'], 'an error says why');
+  assert.equal(empty.out, undefined, 'nothing to open');
+  assert.ok(!JSON.stringify(c.messages).includes('12 tests'), 'the chat itself carries only the line count');
+});
+
 test('http: the Claude CLI is checked before a session starts, and its problems are said plainly', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -728,6 +753,22 @@ test('http: guards, the page and the state of a live session', async () => {
     assert.equal((await request(port, { url: '/api/chat?id=not-running' })).status, 404, 'only running sessions');
     assert.equal((await request(port, { url: '/api/chat?id=' + encodeURIComponent('../../x') })).status, 404);
     assert.equal((await request(port, { url: '/api/chat?id=live-1', host: 'evil.test' })).status, 403, 'foreign Host');
+
+    // a tool call's output is served when you open it, for the chat's current generation only
+    fs.appendFileSync(path.join(folder, 'live-1.jsonl'), jsonl([
+      assistant([toolUse('t2', 'Bash', { command: 'npm test' })], { id: 'msg_2', sec: 1 }),
+      user([{ type: 'tool_result', tool_use_id: 't2', content: 'ok 12 tests' }], { sec: 2 }),
+    ]));
+    const c2 = JSON.parse((await request(port, { url: '/api/chat?id=live-1' })).body);
+    const ran = c2.messages.find((m) => m.kind === 'tool' && m.id === 't2');
+    assert.equal(ran.out, 1);
+    const output = (q, host) => request(port, { url: '/api/chat/output?id=live-1&' + q, host });
+    const got = await output(`g=${c2.gen}&n=${ran.n}`);
+    assert.equal(got.status, 200);
+    assert.deepEqual(JSON.parse(got.body), { text: 'ok 12 tests', cut: 0 });
+    assert.equal((await output(`g=${c2.gen + 1}&n=${ran.n}`)).status, 404, 'another generation');
+    assert.equal((await output(`g=${c2.gen}&n=0`)).status, 404, 'a message with no output');
+    assert.equal((await output(`g=${c2.gen}&n=${ran.n}`, 'evil.test')).status, 403, 'foreign Host');
 
     const settings = { method: 'POST', url: '/api/settings', headers: { 'X-Dwarfwatch': '1' } };
     const ok = await request(port, { ...settings, body: JSON.stringify({ schedule: { days: [1, 2], windows: [['08:00', '16:00']] } }) });

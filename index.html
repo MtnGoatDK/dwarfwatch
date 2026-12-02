@@ -446,6 +446,12 @@
   .ch-edit > .ch-tool:hover, .ch-edit > .ch-tool:focus-visible { background: #221a14; outline: none; }
   .ch-edit > .ch-tool .ch-fold { order: 9; }
   .ch-edit[data-open="true"] > .ch-tool .ch-fold::after { content: "▾"; }
+  .ch-out {
+    margin: 4px 0 2px; padding: 6px 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    border: 1px solid #3a2e24; border-radius: 6px; background: #120e0b; color: #d8c9b4;
+    font: .8em/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  .ch-out[data-state="error"] { border-color: #6b302b; color: #f5b5ae; }
   .ch-dstat { flex: none; font-variant-numeric: tabular-nums; }
   .ch-dstat .add { color: #3ddc97; } .ch-dstat .del { color: #f97066; margin-left: 4px; }
   .ch-dfile { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; color: #b3a594; font-size: .85em; min-width: 0; }
@@ -2373,15 +2379,40 @@ function toolEl(t) {
   row.dataset.state = t.state;
   row.append(make('b', '', t.tool), make('span', 'ch-detail', t.detail));
   row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
-  return t.change ? editEl(t, row) : row;
+  return t.change ? editEl(t, row) : t.out ? outputEl(t, row) : row;
 }
 
-// A finished Edit or Write: its line shows the lines added and removed, and opens into the diff (fetched
-// once, then kept for as long as the chat is the same; open ones stay open when the chat is redrawn).
+// A finished Edit or Write: its line shows the lines added and removed, and opens into the diff.
 function editEl(t, row) {
-  const box = make('div', 'ch-edit'), key = 'p' + t.n;
-  row.append(statEl(t.change), make('span', 'ch-fold'));
-  row.title += '\nClick to see the change';
+  row.append(statEl(t.change));
+  return foldEl(t, row, 'p', 'patch', 'Click to see the change', (box, patch) => {
+    if (patch.error) { box.append(make('div', 'ch-dnote', 'Could not load the change.')); return; }
+    if (patch.file) { const f = make('div', 'ch-dfile'); f.append(make('b', '', patch.file)); if (patch.created) f.append(make('span', '', 'new file')); box.append(f); }
+    renderPatch(box, patch.hunks);
+    if (patch.cut) box.append(make('div', 'ch-dnote', 'The rest of this change is too long to show here.'));
+  });
+}
+
+// Any other finished tool call that returned something: its line opens into what it returned (a command's
+// output, the error it failed with), as plain text.
+function outputEl(t, row) {
+  return foldEl(t, row, 'o', 'output', `Click to see what it returned (${plural(t.out, 'line')})`, (box, out) => {
+    if (out.error) { box.append(make('div', 'ch-dnote', 'Could not load the output.')); return; }
+    const pre = make('pre', 'ch-out');
+    pre.dataset.state = t.state;
+    pre.textContent = out.text;
+    box.append(pre);
+    if (out.cut) box.append(make('div', 'ch-dnote', `${fmtBig(out.cut)} characters in the middle are left out.`));
+  });
+}
+
+// A tool call's line that opens into more, fetched from /api/chat/<what> once, then kept for as long as the
+// chat is the same (in chat.patches, by kind, generation and number); open ones stay open when the chat is
+// redrawn.
+function foldEl(t, row, kind, what, hint, draw) {
+  const box = make('div', 'ch-edit'), key = kind + t.n;
+  row.append(make('span', 'ch-fold'));
+  row.title += '\n' + hint;
   row.tabIndex = 0;
   row.setAttribute('role', 'button');
   box.append(row);
@@ -2391,21 +2422,18 @@ function editEl(t, row) {
     row.setAttribute('aria-expanded', String(open));
     for (const el of [...box.children].slice(1)) el.remove();
     if (!open) return;
-    const at = chat.gen + ':' + t.n;
-    let patch = chat.patches.get(at);
-    if (!patch) {
+    const at = kind + chat.gen + ':' + t.n;
+    let got = chat.patches.get(at);
+    if (!got) {
       try {
-        const res = await fetch(`/api/chat/patch?id=${encodeURIComponent(chat.id)}&g=${chat.gen}&n=${t.n}`, { cache: 'no-store' });
-        patch = res.ok ? await res.json() : { error: true };
-      } catch { patch = { error: true }; }
-      if (!patch.error) chat.patches.set(at, patch);
+        const res = await fetch(`/api/chat/${what}?id=${encodeURIComponent(chat.id)}&g=${chat.gen}&n=${t.n}`, { cache: 'no-store' });
+        got = res.ok ? await res.json() : { error: true };
+      } catch { got = { error: true }; }
+      if (!got.error) chat.patches.set(at, got);
       if (!chat.open.has(key) || !box.isConnected) return;
     }
     for (const el of [...box.children].slice(1)) el.remove();
-    if (patch.error) { box.append(make('div', 'ch-dnote', 'Could not load the change.')); return; }
-    if (patch.file) { const f = make('div', 'ch-dfile'); f.append(make('b', '', patch.file)); if (patch.created) f.append(make('span', '', 'new file')); box.append(f); }
-    renderPatch(box, patch.hunks);
-    if (patch.cut) box.append(make('div', 'ch-dnote', 'The rest of this change is too long to show here.'));
+    draw(box, got);
   };
   const toggle = () => { if (chat.open.has(key)) chat.open.delete(key); else chat.open.add(key); paint(); };
   row.addEventListener('click', toggle);

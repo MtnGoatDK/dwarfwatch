@@ -86,7 +86,9 @@ closed.) If another app already has the key when Dwarfwatch starts, the overlay 
 
 **Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
 replies and a line per tool call, kept up to date while it works. A finished Edit or Write shows how many
-lines it added and removed; a click on it opens the change as a diff. Sessions you start or continue from
+lines it added and removed; a click on it opens the change as a diff. A click on any other finished call
+opens what it returned: a command's output, what a search found, the error it failed with (in red). Colour
+codes are taken out, and very long output keeps its start and its end. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
 desktop-app sessions get an **Open in Claude** button to reply there.
 

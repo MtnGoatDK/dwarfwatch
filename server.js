@@ -324,7 +324,9 @@ const chats = new Map(); // transcript file -> chat
 let chatGens = 0;
 // images: message number -> that message's images ({ type, data }, data base64 or '' when the transcript has
 // none), served one by one by /api/chat/image so the chat itself stays small.
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map() });
+// patches and outputs: message number -> a finished tool call's diff or what it returned, served by
+// /api/chat/patch and /api/chat/output when you open the call, likewise.
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map(), outputs: new Map() });
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
 // A slash command you typed: the entry starts with its tags (the command's message may come before or after
 // its name; Dwarfwatch's own /model and /effort changes write it after). Only at the start, so a prompt that
@@ -356,6 +358,7 @@ function chatIngest(c, line) {
         if (old.kind === 'tool') c.tools.delete(old.id);
         c.images.delete(old.n);
         c.patches.delete(old.n);
+        c.outputs.delete(old.n);
       }
     }
   };
@@ -388,6 +391,9 @@ function chatIngest(c, line) {
         // an Edit or Write that went through: its patch, fetched when you open it (/api/chat/patch)
         const patch = call && !b.is_error && patchOf(d.toolUseResult);
         if (patch && c.messages.includes(call)) { call.change = patch.stats; c.patches.set(call.n, patch); }
+        // anything else: what it returned (a command's output, an error), likewise fetched when you open it
+        const out = call && !patch && outputOf(b.content);
+        if (out && c.messages.includes(call)) { call.out = out.lines; c.outputs.set(call.n, out); }
       } else if (b.type === 'text' && typeof b.text === 'string') {
         texts.push(b.text);
       } else if (b.type === 'image') {
@@ -508,6 +514,34 @@ function patchOf(r) {
     left -= h.lines.length;
   }
   return { file: typeof r.filePath === 'string' ? r.filePath : '', created: r.type === 'create', hunks: hunks.filter((h) => h.lines.length), cut, stats: { added, removed } };
+}
+
+// What a tool call returned, from its tool_result's content (a string, or text and image blocks), as
+// { text, lines, cut }, or null when it returned nothing. Colour codes are taken out. A long one keeps its
+// start and its end (where a command's errors and summary usually are), OUTPUT_MAX characters in all.
+const OUTPUT_MAX = 16 * 1024, OUTPUT_HEAD = 4 * 1024;
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+function outputOf(content) {
+  const parts = typeof content === 'string' ? [content]
+    : Array.isArray(content) ? content.map((b) => (!b || typeof b !== 'object' ? ''
+      : b.type === 'text' && typeof b.text === 'string' ? b.text : b.type === 'image' ? '(an image)' : '')) : [];
+  let text = parts.filter(Boolean).join('\n').replace(ANSI, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  if (!text.trim()) return null;
+  const lines = text.split('\n').length;
+  let cut = 0;
+  if (text.length > OUTPUT_MAX) {
+    cut = text.length - OUTPUT_MAX;
+    text = text.slice(0, OUTPUT_HEAD) + `\n\n… ${cut} characters left out …\n\n` + text.slice(text.length - (OUTPUT_MAX - OUTPUT_HEAD));
+  }
+  return { text, lines, cut };
+}
+
+// One tool call's output, as { text, cut }, or null; gen must be the chat's current one.
+async function chatOutput(sessionId, gen, n) {
+  const file = chatFileOf(sessionId);
+  const c = file && (chats.get(file) || await readChat(file));
+  const o = c && c.gen === gen && c.outputs.get(n);
+  return o ? { text: o.text, cut: o.cut } : null;
 }
 
 // One tool call's patch, as { file, created, hunks, cut }, or null; gen must be the chat's current one.
@@ -2006,6 +2040,16 @@ const createServer = () => http.createServer((req, res) => {
     }, () => res.writeHead(500).end());
     return;
   }
+  if (url === '/api/chat/output' && req.method === 'GET') {
+    // ?id=<session>&g=<chat gen>&n=<message>: what a finished tool call returned, when you open it in the chat
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    chatOutput(String(q.get('id') || ''), Number(q.get('g')), Number(q.get('n'))).then((out) => {
+      if (!out) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat/image' && req.method === 'GET') {
     // ?id=<session>&g=<chat gen>&n=<message>&i=<image>, for the chat panel's <img>; not for other sites
     const site = req.headers['sec-fetch-site'];
@@ -2155,7 +2199,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
