@@ -53,6 +53,13 @@ does, and keeps the commands in its answer (name, description, argument hint, al
 suggestions, served by `/api/chat/commands` when you first type a **/**. Nothing else from that answer is
 kept (it also names the logged-in account). A CLI that doesn't answer it just means no suggestions.
 
+The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
+it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
+send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after
+the first turn, not in plan mode or near a rate limit, less often when they go unused). The flag is passed
+only to Claude Code 2.1.314 and later, the version it was tried with, since an older CLI that doesn't know
+it would refuse to start.
+
 The **@** suggestions come from `/api/chat/files`: `git ls-files --cached --others --exclude-standard` in a
 repository, else a walk of the folder that skips dependency and build folders, kept for 15 seconds. The
 `@path` itself is Claude Code's own: the CLI attaches the file to the message.

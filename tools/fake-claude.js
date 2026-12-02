@@ -5,15 +5,15 @@
 // AskUserQuestion instead, one starting with "elicit" passes on an MCP server's form question (elicitation),
 // one starting with "plan" presents a plan with ExitPlanMode, one starting with
 // "edit" asks to Edit a.txt, one starting with "logout" fails
-// like a logged-out CLI); an answer ends the turn; an interrupt stops it; /effort is
+// like a logged-out CLI); an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
 const fs = require('fs');
 
 // `claude --version` and `claude auth status`, as Dwarfwatch checks the CLI before starting a session;
-// FAKE_CLAUDE_LOGGED_OUT=1 plays a CLI that isn't logged in.
-if (process.argv[2] === '--version') { process.stdout.write('2.1.0 (Claude Code)\n'); return; }
+// FAKE_CLAUDE_LOGGED_OUT=1 plays a CLI that isn't logged in, FAKE_CLAUDE_VERSION another version.
+if (process.argv[2] === '--version') { process.stdout.write((process.env.FAKE_CLAUDE_VERSION || '2.1.0') + ' (Claude Code)\n'); return; }
 if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
   const out = !process.env.FAKE_CLAUDE_LOGGED_OUT;
   process.stdout.write(JSON.stringify({ loggedIn: out, authMethod: out ? 'claude.ai' : 'none', email: out ? 'someone@example.com' : undefined }, null, 2) + '\n');
@@ -124,6 +124,10 @@ process.stdin.on('data', (chunk) => {
         if (u.type === 'setMode') out({ type: 'system', subtype: 'status', status: null, permissionMode: u.mode });
       }
       out({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
+      // --prompt-suggestions: a guess at your next message, a moment after the turn, as the real CLI sends it
+      if (argAfter('--prompt-suggestions') === 'true') {
+        setTimeout(() => out({ type: 'prompt_suggestion', suggestion: 'now read  it\nback', uuid: 'u-' + next, session_id: 'fake' }), 20);
+      }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_model') {
       model = 'claude-' + m.request.model + '-5-5';
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { model } } });

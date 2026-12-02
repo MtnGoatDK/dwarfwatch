@@ -147,6 +147,9 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End** stops the session (continue it later from the same panel or from New session);
+- after a turn, Claude often suggests what you might say next: it shows greyed in the empty box, and
+  **Tab** puts it in the box to change or send (it is never sent by itself). Not every turn gets one (never
+  the first, and fewer when you keep ignoring them). It needs Claude Code 2.1.314 or later;
 - a **/** at the start of the box lists the commands you can type, skills too, with what each does and
   takes, narrowed as you type (by name or alias): the arrow keys pick, **Tab** or **Enter** puts it in the
   box, **Escape** closes the list. The list is the session's own, as the CLI reports it, so commands that

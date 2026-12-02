@@ -838,6 +838,43 @@ test('http: guards, the page and the state of a live session', async () => {
 
 // --- running sessions from the chat ------------------------------------------------------------------
 
+test('http: a new enough CLI suggests your next message after a turn, until you send one', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const cwd = path.join(tmp, 'drive-suggest');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_VERSION = '2.1.314';
+  await dw.checkCli(true);
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'make a file' })).body);
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
+    assert.equal(c.suggestion, '', 'none while it works');
+    const args = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.args && m.args.includes(id)).pop().args;
+    const at = args.indexOf('--prompt-suggestions');
+    assert.ok(at > 0 && args[at + 1] === 'true', 'passes --prompt-suggestions true');
+    await post('answer', { id, request: c.pending[0].id, decision: 'allow' });
+    c = await until(id, (x) => x.suggestion, 'the suggestion');
+    assert.equal(c.suggestion, 'now read it back', 'on one line');
+    assert.equal((await post('send', { id, text: 'again' })).status, 200);
+    c = await control(id);
+    assert.equal(c.suggestion, '', 'gone once you send something');
+  } finally {
+    delete process.env.FAKE_CLAUDE_VERSION;
+    await dw.checkCli(true);
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: start a session, answer its permission prompt, stop it and end it', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -908,6 +945,7 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     for (const flag of ['-p', '--input-format', 'stream-json', '--output-format', '--permission-prompt-tool', 'stdio', '--session-id', id, '--model', 'haiku']) {
       assert.ok(args.includes(flag), 'passes ' + flag);
     }
+    assert.ok(!args.includes('--prompt-suggestions'), 'not to a CLI older than the one it was seen working in');
     // first it asks what can be typed with a / (for the chat's suggestions), then your message goes in
     assert.deepEqual(logged()[1].request, { subtype: 'initialize' });
     assert.deepEqual(logged()[2], { type: 'user', message: { role: 'user', content: 'make a file' } });

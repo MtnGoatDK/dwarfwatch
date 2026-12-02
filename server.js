@@ -716,6 +716,17 @@ const CLI_LOGGED_OUT = "The Claude CLI isn't logged in. Run `claude auth login` 
 const SHELL_NOT_FOUND = /is not recognized as an internal or external command|command not found|No such file or directory/i;
 const NOT_LOGGED_IN = /not logged in|please run \/login/i;
 let cliCheck = null; // { at, promise }
+let cliVersion = '';  // from the last check, for flags only newer CLIs take
+// --prompt-suggestions: after a turn the CLI sends { type: 'prompt_suggestion', suggestion } with a guess at
+// your next message, which the chat shows in the empty box. Seen working in 2.1.314; an older CLI may not
+// know the flag and would refuse to start, so it is passed from that version on.
+const SUGGEST_FROM = '2.1.314';
+const atLeast = (v, min) => {
+  const a = String(v).split('.').map(Number), b = min.split('.').map(Number);
+  if (a.length !== 3 || a.some((n) => !Number.isInteger(n))) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return true;
+};
 
 function runCli(args) {
   return new Promise((resolve) => {
@@ -740,6 +751,7 @@ function checkCli(fresh) {
   const promise = (async () => {
     const v = await runCli('--version');
     const version = v.code === 0 ? (/\d+\.\d+\.\d+/.exec(v.out) || [''])[0] : '';
+    cliVersion = version;
     if (!version) return { found: false, version: '', loggedIn: false };
     const a = await runCli('auth status');
     let loggedIn = null;
@@ -778,6 +790,8 @@ function controlOf(sessionId) {
     model: d.model || d.asked || '',
     effort: d.effort, // what was asked for, '' for your default
     mode: d.mode,
+    // the CLI's guess at your next message, while nothing is going on
+    suggestion: d.busy || d.ended || d.pending.size ? '' : d.suggestion,
   };
 }
 
@@ -821,6 +835,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
   if (mode) args.push('--permission-mode', mode);
+  if (atLeast(cliVersion, SUGGEST_FROM)) args.push('--prompt-suggestions', 'true');
   // its own process group outside Windows, so killTree can end the shell and the CLI together
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -828,6 +843,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     model: '', effort: effort || '', mode: mode || '', calls: new Map(), // calls: our control requests awaiting an answer
     asked: model || '', // the model as picked (an alias), for resuming it; model is what the CLI reports
     interrupted: false, // a restart of Dwarfwatch cut its last turn off; cleared by the next message
+    suggestion: '', // the CLI's guess at your next message; cleared by the next message
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -920,6 +936,9 @@ function driverLine(d, line) {
     // a failed turn (not logged in, an API error) says why in its result; a stopped one needs no message
     d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
     if (NOT_LOGGED_IN.test(d.error)) { d.error = CLI_LOGGED_OUT; cliCheck = null; }
+  } else if (m.type === 'prompt_suggestion' && typeof m.suggestion === 'string' && !d.busy) {
+    // a second or so after the turn's result; one that comes after you have sent something is too late
+    d.suggestion = clip(m.suggestion, 500);
   }
 }
 
@@ -987,6 +1006,7 @@ function writeMessage(d, text, images) {
   d.busy = true;
   d.error = '';
   d.interrupted = false;
+  d.suggestion = '';
   keepDriven(d);
 }
 
@@ -1418,8 +1438,10 @@ function forgetDriven(id) {
   if (driven.delete(id)) saveDriven();
 }
 
-// Called once the port is ours: when it is not, another Dwarfwatch runs these sessions.
-function resumeDriven() {
+// Called once the port is ours: when it is not, another Dwarfwatch runs these sessions. The CLI is checked
+// first, for the flags its version takes.
+async function resumeDriven() {
+  await checkCli();
   const saved = readJson(drivenFile());
   state('', 0); // which sessions are open elsewhere now (in the Claude app, a terminal)
   for (const e of Array.isArray(saved) ? saved : []) {

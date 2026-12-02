@@ -1974,6 +1974,14 @@ const chatPanel = (() => {
   box.setAttribute('aria-controls', 'ch-cmds');
   box.addEventListener('keydown', (e) => {
     if (cmdKey(e)) return; // the command suggestions took it
+    // Tab in the empty box takes Claude's suggested reply (shown greyed in it), to change or send
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !box.value && box.dataset.suggestion) {
+      e.preventDefault();
+      box.value = box.dataset.suggestion;
+      fitBox(box);
+      box.setSelectionRange(box.value.length, box.value.length);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
   });
   box.addEventListener('input', () => { fitBox(box); suggestCommands(); });
@@ -2607,6 +2615,14 @@ function renderControl(c) {
   $('.ch-resume', chatPanel).hidden = !cutOff;
 
   $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);
+  // Claude's guess at your reply, greyed in the empty box until you type; Tab takes it
+  const box = $('.ch-compose textarea', chatPanel), suggestion = (driven && c.canSend && c.suggestion) || '';
+  if (suggestion !== (box.dataset.suggestion || '')) {
+    if (suggestion) box.dataset.suggestion = suggestion; else delete box.dataset.suggestion;
+    box.placeholder = suggestion || 'Reply to Claude…';
+    box.title = suggestion ? 'Tab takes the suggestion · Enter sends, Shift+Enter starts a new line' : 'Enter sends, Shift+Enter starts a new line';
+    if (!box.value) fitBox(box);
+  }
   renderOpts(driven && c.canSend ? c : null);
   const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
   foot.hidden = driven && c.canSend;
