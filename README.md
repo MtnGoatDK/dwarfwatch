@@ -14,8 +14,10 @@ for you (their dwarf climbs up to the surface with a green "!").
   pickaxe, its context and pull requests on the tunnel sign, and subagents as gnomes.
 - **Reads the conversation** of any session in a chat panel, finished ones too, with edits as diffs, each
   tool call's output a click away and Claude's task list.
-- **Runs sessions for you:** start or continue Claude in a folder and type into it, answer its permission
-  prompts and questions, and pick the model, effort and permission mode. They survive a restart.
+- **Runs sessions for you:** start or continue Claude in a folder (in its own worktree if you like) and
+  type into it with / commands and @ files suggested, answer its permission prompts, plans and questions,
+  and pick the model, effort and permission mode. Fork a session, or rewind a copy to edit a message. They
+  survive a restart.
 - **Takes you to whoever needs you:** Win+Shift+D brings up the session that has waited longest, and the
   taskbar button counts how many are waiting.
 - **Keeps a ledger** of tokens and cost per project and session, and estimates your 5-hour and weekly

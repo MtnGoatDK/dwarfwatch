@@ -420,6 +420,8 @@ function chatIngest(c, line) {
   };
 
   if (d.type === 'assistant' && m) {
+    // the latest reply: a prompt after it can be rewound to it (resumed up to this entry in a copy)
+    if (typeof d.uuid === 'string' && UUID.test(d.uuid) && !d.isSidechain) c.lastReply = d.uuid;
     for (const b of blocks) {
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         push({ kind: 'assistant', text: cut(b.text.trim()), at });
@@ -469,7 +471,7 @@ function chatIngest(c, line) {
     const text = texts.join('\n\n').trim();
     if (images.length && human && !results) { // your prompt with pictures (pasted, dropped, or from the Claude app)
       for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped';
-      const msg = { kind: 'user', text: cut(text), images: images.length, at };
+      const msg = { kind: 'user', text: cut(text), images: images.length, at, ...(c.lastReply ? { rewind: c.lastReply } : {}) };
       push(msg);
       if (c.messages.includes(msg)) c.images.set(msg.n, images);
       return;
@@ -481,12 +483,14 @@ function chatIngest(c, line) {
       return;
     }
     const command = COMMAND.exec(text);
-    if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at }); return; }
+    if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at, ...(c.lastReply ? { rewind: c.lastReply } : {}) }); return; }
     const printed = COMMAND_OUT.exec(text);
     if (printed) { const note = clip(printed[1].replace(/`/g, ''), 200); if (note) push({ kind: 'note', text: note, at }); return; }
     if (NOT_A_PROMPT.test(text)) return; // other command output, shell mode
     if (human) for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped'; // never got a result
-    push({ kind: human ? 'user' : 'event', text: cut(text), at }); // event: a turn started by something else (a task notification)
+    // event: a turn started by something else (a task notification). rewind: the reply before your prompt,
+    // for starting a copy of the session from just before it
+    push({ kind: human ? 'user' : 'event', text: cut(text), at, ...(human && c.lastReply ? { rewind: c.lastReply } : {}) });
   }
 }
 
@@ -806,10 +810,12 @@ function inputPreview(input) {
   return String(pick).slice(0, 4000);
 }
 
-function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree }) {
+function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree, from, at }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
-    resume ? '--resume' : '--session-id', id];
+    // a fork: session `from` copied under the new id, up to the reply `at` when rewound
+    ...(from ? ['--resume', from, '--fork-session', '--session-id', id, ...(at ? ['--resume-session-at', at] : [])]
+      : [resume ? '--resume' : '--session-id', id])];
   // its own git worktree: the CLI makes <repo>/.claude/worktrees/<name> on a new branch worktree-<name>
   if (worktree && !resume) args.push('--worktree', worktreeName(id));
   if (model) args.push('--model', model);
@@ -1121,6 +1127,20 @@ function driveStart(body) {
   if (body.resume !== undefined) {
     const id = String(body.resume);
     if (!UUID.test(id)) return { error: 'Not a session id.' };
+    if (body.fork === true) {
+      // a copy under a new id (the session itself is left as it is, so it may even be running): all of it,
+      // or rewound, up to the reply at (an entry's uuid in its transcript)
+      const at = body.at === undefined ? '' : String(body.at);
+      if (at && !UUID.test(at)) return { error: 'Not a message id.' };
+      const file = transcriptPath(id, (drivers.get(id) || {}).cwd || '');
+      const cwd = file && cwdOf(file);
+      if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
+      const copy = require('crypto').randomUUID();
+      const was = nameOf(id) || transcriptTitle(file) || 'session';
+      setSessionName(copy, shortName((at ? 'Rewound: ' : 'Fork of ') + was), 'fork');
+      startDriver({ id: copy, cwd, model, effort, mode, resume: true, from: id, at, text, images });
+      return { id: copy, cwd, name: nameOf(copy) };
+    }
     if (liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) return { error: 'That session is already running.' };
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);

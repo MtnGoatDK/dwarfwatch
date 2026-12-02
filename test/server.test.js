@@ -1283,6 +1283,27 @@ test('files: listed from git or a walk, and ranked by what was typed after @', (
   assert.deepEqual(dw.filesOf(repo).sort(), ['.gitignore', 'keep.js']);
 });
 
+test('chat: thinking with text is shown, empty thinking is not; your prompts can be rewound to the reply before', () => {
+  const c = dw.freshChat();
+  const reply = (uuid, content) => ({ ...assistant(content, { id: uuid }), uuid });
+  for (const e of [
+    { ...user('first'), uuid: '00000000-0000-4000-8000-0000000000a1' },
+    reply('00000000-0000-4000-8000-0000000000b1', [{ type: 'thinking', thinking: '', signature: 'x' }, text('one')]),
+    { ...user('second'), uuid: '00000000-0000-4000-8000-0000000000a2' },
+    reply('00000000-0000-4000-8000-0000000000b2', [{ type: 'thinking', thinking: 'Let me **check** the build.' }, text('two')]),
+    { ...user([{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }]), uuid: '00000000-0000-4000-8000-0000000000a3' },
+    { ...user('<command-name>/compact</command-name>'), uuid: '00000000-0000-4000-8000-0000000000a4' },
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  assert.deepEqual(c.messages.map((m) => [m.kind, m.text, m.rewind || null]), [
+    ['user', 'first', null], // nothing before it to go back to
+    ['assistant', 'one', null],
+    ['user', 'second', '00000000-0000-4000-8000-0000000000b1'],
+    ['thinking', 'Let me **check** the build.', null],
+    ['assistant', 'two', null],
+    ['user', '/compact', '00000000-0000-4000-8000-0000000000b2'],
+  ]);
+});
+
 test('http: rename and archive any session; your name wins, archived ones leave the list to continue', async () => {
   const dir = path.join(CLAUDE, 'projects', 'C--work-archive');
   fs.mkdirSync(dir, { recursive: true });
@@ -1359,6 +1380,53 @@ test('http: an MCP server asking for input (elicitation) is shown as a form and 
     assert.equal((await post('answer', { id, request: c.pending[0].id, decision: 'deny' })).status, 200);
     await until(id, (x) => !x.busy, 'the turn to end');
     assert.deepEqual(lastAnswer().response.response, { action: 'decline' });
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: fork a session, or rewind a copy to the reply before one of your messages; @ files of a running one', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const argsOf = async (id) => {
+    for (let i = 0; i < 100; i++) {
+      const log = fs.existsSync(FAKE_LOG) ? fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+      const hit = log.filter((m) => m.args && m.args.includes(id)).pop();
+      if (hit) return hit.args;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('the CLI did not start');
+  };
+  const cwd = path.join(tmp, 'drive-fork');
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'notes.md'), 'x');
+  const src = '0000000b-0000-4000-8000-00000000b1b1', at = '0000000b-0000-4000-8000-0000000000c1';
+  const folder = path.join(CLAUDE, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, src + '.jsonl'), jsonl([{ ...user('build it'), cwd }, { type: 'custom-title', customTitle: 'Build it', sessionId: src }]));
+  try {
+    const fork = JSON.parse((await post('start', { resume: src, fork: true })).body);
+    assert.notEqual(fork.id, src);
+    assert.equal(fork.name, 'Fork of Build it');
+    let args = await argsOf(fork.id);
+    assert.deepEqual(args.slice(args.indexOf('--resume'), args.indexOf('--resume') + 5), ['--resume', src, '--fork-session', '--session-id', fork.id]);
+    assert.ok(!args.includes('--resume-session-at'));
+
+    const back = JSON.parse((await post('start', { resume: src, fork: true, at })).body);
+    assert.equal(back.name, 'Rewound: Build it');
+    args = await argsOf(back.id);
+    assert.equal(args[args.indexOf('--resume-session-at') + 1], at);
+    assert.equal((await post('start', { resume: src, fork: true, at: 'nope' })).status, 409);
+
+    // the folder's files, for @ in a session Dwarfwatch runs
+    const files = JSON.parse((await request(port, { url: `/api/chat/files?id=${fork.id}&q=note`, host })).body).files;
+    assert.deepEqual(files, ['notes.md']);
+    assert.equal((await request(port, { url: `/api/chat/files?id=${src}&q=x`, host })).status, 404, 'only of sessions it runs');
   } finally {
     dw.endAllDrivers();
     server.close();

@@ -62,6 +62,11 @@ control request with the form's schema (only the form kind is shown; anything el
 The answer is checked against the schema and sent back as `{ action: 'accept', content }`, or
 `{ action: 'decline' }`.
 
+**Fork** and **Rewind** start the CLI with `--resume <session> --fork-session --session-id <new id>`, and for
+a rewind also `--resume-session-at <the reply before your message>` (the CLI's resume-at option, which its
+help doesn't list). The session itself is not touched. Names you give, and archived sessions, are kept in
+`session-names.json` and `archived-sessions.json` next to the roster.
+
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and
 `claude auth status`, both local, kept for a minute. Only whether it was found, its version and whether
 it is logged in are kept; the account that `auth status` also prints is never stored or sent on.

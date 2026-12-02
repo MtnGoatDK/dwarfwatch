@@ -387,6 +387,14 @@
   .ch-sep { display: flex; align-items: center; gap: 10px; color: #8a7d6e; font-size: .78em; }
   .ch-sep::before, .ch-sep::after { content: ""; flex: 1; height: 1px; background: #33281f; }
   .ch-user { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  /* Rewind under your message: only while you point at it (or tab to it) */
+  .ch-rewind {
+    padding: 0 6px; border: 0; border-radius: 5px; background: transparent; color: #8a7d6e; font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    cursor: pointer; opacity: 0;
+  }
+  .ch-user:hover .ch-rewind, .ch-rewind:focus-visible { opacity: 1; }
+  .ch-rewind:hover, .ch-rewind:focus-visible { color: #ffe9b8; background: #2a2018; outline: none; }
+  .ch-rewind:disabled { opacity: .5; cursor: default; }
   .ch-bubble {
     padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: #3d3024; color: #fff3dc;
     white-space: pre-wrap; overflow-wrap: anywhere;
@@ -1513,6 +1521,7 @@ const chatPanel = (() => {
     '<div class="tv-head"><div class="ch-title"><h2></h2><span class="ch-state"></span></div>' +
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-btn ch-size">Aa</button>' +
+    '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
@@ -1569,6 +1578,7 @@ const chatPanel = (() => {
   });
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  $('.ch-fork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
@@ -1790,6 +1800,7 @@ function paintChatHead() {
   set(st, { busy: 'Working', done: c && c.driven ? 'Waiting for you' : 'Finished', ready: 'Needs your input', ended: 'Ended' }[state]);
   $('.ch-open', chatPanel).hidden = !(s && s.openable);
   $('.ch-end', chatPanel).hidden = !(c && c.driven && !c.ended);
+  $('.ch-fork', chatPanel).hidden = !(chat.version !== null && chat.version >= 0); // once there is a transcript to copy
 }
 
 // One fetch at a time per session; a fetch still running for a session you have left does not hold up the
@@ -2137,6 +2148,25 @@ async function continueSession(id) {
   if (out.error) { chatError(out.error); return; }
   const parts = String(out.cwd || '').split(/[\\/]/).filter(Boolean);
   openChat(out.id, false, { name: out.name || parts.pop() || 'Session', cwd: out.cwd });
+}
+
+// A copy of the open session, run here under a new id (the session itself is left as it is): all of it
+// (Fork), or up to the reply before one of your messages (Rewind), that message then put in the box to
+// change and send.
+async function forkSession({ at, text } = {}, btn) {
+  if (!chat.id) return;
+  if (btn) btn.disabled = true;
+  const out = await sessionAction('start', { resume: chat.id, fork: true, ...(at ? { at } : {}) });
+  if (btn) btn.disabled = false;
+  if (out.error) { chatError(out.error); return; }
+  const parts = String(out.cwd || '').split(/[\\/]/).filter(Boolean);
+  openChat(out.id, false, { name: out.name || parts.pop() || 'Session', cwd: out.cwd });
+  if (text) {
+    const box = $('.ch-compose textarea', chatPanel);
+    box.value = text;
+    fitBox(box);
+    box.focus(); // shown once the chat knows it is ours, a moment later
+  }
 }
 
 // An error from something you just did, under the status line, until the next thing works.
@@ -2496,6 +2526,7 @@ function openNewSession() {
   set($('.ch-state', chatPanel), '');
   $('.ch-open', chatPanel).hidden = true;
   $('.ch-end', chatPanel).hidden = true;
+  $('.ch-fork', chatPanel).hidden = true;
   chatPanel.setAttribute('aria-label', 'New session');
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();
@@ -2751,6 +2782,13 @@ function messageEl(m, label) {
       wrap.append(row);
     }
     if (m.text) wrap.append(make('div', 'ch-bubble', m.text));
+    if (m.rewind) { // start a copy from just before this message, with it in the box to change and send
+      const back = make('button', 'ch-rewind', '↶ Rewind');
+      back.type = 'button';
+      back.title = 'Start a copy of this session from just before this message, with the message in the box to change and send. This session stays as it is.';
+      back.addEventListener('click', () => forkSession({ at: m.rewind, text: m.text }, back));
+      wrap.append(back);
+    }
     if (m.at) wrap.append(make('div', 'ch-time', fmtWhen(m.at)));
     return wrap;
   }

@@ -101,6 +101,11 @@ Claude app's and Dwarfwatch's own; an empty one gives theirs back. A finished se
 to Continue here: it leaves the list of sessions to continue, and **Archived** in that list shows them (with
 **Unarchive**).
 
+**Fork** in the title bar starts a copy of the session, run here, with all of it so far; **↶ Rewind**, under
+any of your messages but the first (point at it), starts a copy from just before that message and puts the
+message in the box to change and send. Either way the session itself is left as it is, so it also works on
+one that is running elsewhere. The copy is named "Fork of …" or "Rewound: …"; rename it as you like.
+
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
