@@ -27,6 +27,7 @@ function show(n) {
   const attrs = ['href', 'target', 'rel', 'title'].filter((k) => n[k] !== undefined).map((k) => `${k}=${n[k]}`);
   if (n.dataset.level) attrs.push('level=' + n.dataset.level);
   if (n.style.marginLeft) attrs.push('indent=' + n.style.marginLeft);
+  if (n.style.textAlign) attrs.push('align=' + n.style.textAlign);
   return n.tag + (n.className ? '.' + n.className : '') + (attrs.length ? `[${attrs.join(' ')}]` : '') +
     (n.children.length ? '(' + n.children.map(show).join(' ') + ')' : '');
 }
@@ -140,8 +141,13 @@ test('markdown: lists and tables', () => {
     'div.ch-ul(div.ch-li(span.ch-mark("•") div.ch-li-body("a" br "wrapped")) div.ch-li(span.ch-mark("•") div.ch-li-body("b")) ' +
     'div.ch-li[indent=2.8em](span.ch-mark("•") div.ch-li-body("deep")) div.ch-li(span.ch-mark("1.") div.ch-li-body("one")))',
   ]);
-  assert.deepEqual(md('| A | B |\n|---|:-:|\n| `x` | 2 |'), ['div.ch-table(table(tr(th("A") th("B")) tr(td(code("x")) td("2"))))']);
-  assert.deepEqual(md('| no | head |'), ['div.ch-table(table(tr(td("no") td("head"))))']);
+  assert.deepEqual(md('| A | B |\n|---|:-:|\n| `x` | 2 |'), ['div.ch-table(table(thead(tr(th("A") th[align=center]("B"))) tbody(tr(td(code("x")) td[align=center]("2")))))']);
+  assert.deepEqual(md('| no | head |'), ['div.ch-table(table(tbody(tr(td("no") td("head")))))']);
+  // a column of numbers goes right unless the |---| line says otherwise
+  assert.deepEqual(md('| What | Count | Time |\n|---|---|:--|\n| a | 14,821 | 47 s |\n| b | **0** | 1,814 s |'),
+    ['div.ch-table(table(thead(tr(th("What") th[align=right]("Count") th("Time"))) tbody(tr(td("a") td[align=right]("14,821") td("47 s")) tr(td("b") td[align=right](b("0")) td("1,814 s")))))']);
+  assert.deepEqual(md('| What | Note |\n|---|---|\n| a | 20, including 2208 |'),
+    ['div.ch-table(table(thead(tr(th("What") th("Note"))) tbody(tr(td("a") td("20, including 2208")))))']);
 });
 
 test('markdown: inline, and nothing runs', () => {

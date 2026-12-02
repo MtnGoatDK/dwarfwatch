@@ -253,20 +253,40 @@
     }
   }
 
+  // A column of numbers ("14,086", "27 s", "-3.5%", "**0**") reads best right-aligned, digits under digits.
+  const MD_NUM = /^[-+~≈<>]?[$€£]?\d[\d,.]*\s?(%|[a-zA-Zµ]{1,3})?$/;
+
   function mdTable(doc, rows) {
     const cells = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
     const head = rows.length > 1 && /^[\s|:-]+$/.test(rows[1]);
-    const wrap = elIn(doc, 'div', 'ch-table'), table = elIn(doc, 'table');
-    rows.forEach((r, k) => {
-      if (head && k === 1) return; // the |---|---| line
-      const tr = elIn(doc, 'tr');
-      for (const c of cells(r)) {
-        const cell = elIn(doc, head && k === 0 ? 'th' : 'td');
-        inline(cell, c);
-        tr.append(cell);
-      }
-      table.append(tr);
+    const body = rows.filter((r, k) => !head || k > 1).map(cells);
+    // the |:--|:-:|--:| line says how each column aligns; a column without one and only numbers goes right
+    const align = (head ? cells(rows[1]) : []).map((s) => (/^:-+:$/.test(s) ? 'center' : /^-+:$/.test(s) ? 'right' : /^:-+$/.test(s) ? 'left' : ''));
+    const width = Math.max(...body.map((r) => r.length), head ? cells(rows[0]).length : 0);
+    for (let c = 0; c < width; c++) {
+      const col = body.map((r) => (r[c] || '').replace(/\*\*|__/g, '')).filter(Boolean);
+      if (!align[c] && col.length && col.every((v) => MD_NUM.test(v))) align[c] = 'right';
+    }
+    const fill = (tr, row, tag) => row.forEach((c, k) => {
+      const cell = elIn(doc, tag);
+      if (align[k] && align[k] !== 'left') cell.style.textAlign = align[k];
+      inline(cell, c);
+      tr.append(cell);
     });
+    const wrap = elIn(doc, 'div', 'ch-table'), table = elIn(doc, 'table');
+    if (head) {
+      const thead = elIn(doc, 'thead'), tr = elIn(doc, 'tr');
+      fill(tr, cells(rows[0]), 'th');
+      thead.append(tr);
+      table.append(thead);
+    }
+    const tbody = elIn(doc, 'tbody');
+    for (const r of body) {
+      const tr = elIn(doc, 'tr');
+      fill(tr, r, 'td');
+      tbody.append(tr);
+    }
+    table.append(tbody);
     wrap.append(table);
     return wrap;
   }

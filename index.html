@@ -413,10 +413,20 @@
   .ch-list code { font: .88em/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
   .ch-list :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: #2c231d; color: #f5d9a8; }
   .ch-list pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: #0e0b08; border: 1px solid #2c231d; overflow: auto; }
-  .ch-table { overflow: auto; }
-  .ch-table table { border-collapse: collapse; font-size: .92em; }
-  .ch-table th, .ch-table td { border: 1px solid #3a2e24; padding: 4px 10px; text-align: left; vertical-align: top; }
-  .ch-table th { background: #241b14; color: #ffe9b8; }
+  /* tables: a rounded card, rows divided by hairlines only, numbers in even columns */
+  .ch-table { width: fit-content; max-width: 100%; overflow: auto; border: 1px solid #3a2e24; border-radius: 10px; background: #1b1511; }
+  .ch-table table { border-collapse: separate; border-spacing: 0; font-size: .92em; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+  .ch-table th, .ch-table td { padding: 8px 14px; text-align: left; vertical-align: top; }
+  .ch-table th {
+    background: #241b14; color: #c8962c; border-bottom: 1px solid #4a3a2c;
+    font-size: .8em; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; vertical-align: bottom;
+  }
+  .ch-table td { border-top: 1px solid #2c231d; min-width: 5em; }
+  .ch-table tbody tr:first-child td { border-top: 0; }
+  .ch-table tbody tr:nth-child(even) td { background: #1f1813; }
+  .ch-table tbody tr:hover td { background: #2a2018; }
+  .ch-table td:first-child { color: #cbbca7; }
+  .ch-table td b { color: #ffe9b8; }
   .ch-note { align-self: center; max-width: 90%; color: #8a7d6e; font-style: italic; font-size: .85em; text-align: center; overflow-wrap: anywhere; }
   /* tool calls: one quiet line each; a run of them folds into one line you can open */
   .ch-tool, .ch-tools > summary {
