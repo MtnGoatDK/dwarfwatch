@@ -148,6 +148,14 @@
     return [...starts, ...within].slice(0, max);
   }
 
+  // The @ mention being typed at the caret ("look at @src/ma|"): { start, query } with start at the @, or
+  // null. The @ must start the box or follow a space, so an e-mail address is not one.
+  function mentionAt(text, caret) {
+    const before = String(text).slice(0, caret);
+    const m = /(^|\s)@([^\s@]*)$/.exec(before);
+    return m ? { start: before.length - m[2].length - 1, query: m[2] } : null;
+  }
+
   // --- the chat ----------------------------------------------------------------------
 
   const CHAT_GAP_MS = 20 * 60 * 1000; // a pause this long gets a time line
@@ -617,7 +625,7 @@
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
     resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-    MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches,
+    MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt,
     CHAT_GAP_MS, chatUnits, renderMarkdown,
     diffLines: (a, b) => { const id = numbering(); return diff(a.map(id), b.map(id)); },
     linesOf, hunksOf, patchStats, wordSpans, renderPatch, DIFF_SHOW_MAX,

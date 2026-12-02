@@ -53,6 +53,10 @@ does, and keeps the commands in its answer (name, description, argument hint, al
 suggestions, served by `/api/chat/commands` when you first type a **/**. Nothing else from that answer is
 kept (it also names the logged-in account). A CLI that doesn't answer it just means no suggestions.
 
+The **@** suggestions come from `/api/chat/files`: `git ls-files --cached --others --exclude-standard` in a
+repository, else a walk of the folder that skips dependency and build folders, kept for 15 seconds. The
+`@path` itself is Claude Code's own: the CLI attaches the file to the message.
+
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and
 `claude auth status`, both local, kept for a minute. Only whether it was found, its version and whether
 it is logged in are kept; the account that `auth status` also prints is never stored or sent on.

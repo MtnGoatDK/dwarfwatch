@@ -1256,6 +1256,32 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
   }
 });
 
+test('files: listed from git or a walk, and ranked by what was typed after @', () => {
+  const files = ['src/main.js', 'src/lib/mainframe.txt', 'README.md', 'docs/domain.md', 'test/main.test.js'];
+  assert.deepEqual(dw.rankFiles(files, 'main'), ['src/main.js', 'test/main.test.js', 'src/lib/mainframe.txt', 'docs/domain.md'],
+    'the name starting with it first, shorter first; then the name containing it');
+  assert.deepEqual(dw.rankFiles(files, 'SRC/'), ['src/main.js', 'src/lib/mainframe.txt'], 'a path, without case');
+  assert.deepEqual(dw.rankFiles(files, 'src\\lib'), ['src/lib/mainframe.txt'], 'backslashes as typed on Windows');
+  assert.deepEqual(dw.rankFiles(files, '', 2), ['README.md', 'src/main.js']);
+  assert.deepEqual(dw.rankFiles(files, 'zzz'), []);
+
+  // a plain folder is walked, leaving out dependencies and build output
+  const dir = path.join(tmp, 'files-walk');
+  for (const f of ['a.txt', 'sub/b.txt', 'node_modules/x/c.js', 'bin/d.dll']) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), 'x');
+  }
+  assert.deepEqual(dw.filesOf(dir).sort(), ['a.txt', 'sub/b.txt']);
+  // a repository: git's list, without what .gitignore leaves out
+  const repo = path.join(tmp, 'files-repo');
+  fs.mkdirSync(path.join(repo, 'out'), { recursive: true });
+  require('child_process').execFileSync('git', ['init', '-q'], { cwd: repo });
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'out/\n');
+  fs.writeFileSync(path.join(repo, 'keep.js'), 'x');
+  fs.writeFileSync(path.join(repo, 'out', 'gone.js'), 'x');
+  assert.deepEqual(dw.filesOf(repo).sort(), ['.gitignore', 'keep.js']);
+});
+
 test('http: a plan (ExitPlanMode) is shown to approve with the mode to carry on in, or sent back with changes', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

@@ -25,6 +25,14 @@ test('commands: suggested while typing one, names first, then aliases and what o
   assert.equal(DW.commandMatches(null, '/c'), null);
 });
 
+test('mentions: the @ word at the caret, at the start or after a space', () => {
+  assert.deepEqual(DW.mentionAt('look at @src/ma', 15), { start: 8, query: 'src/ma' });
+  assert.deepEqual(DW.mentionAt('@', 1), { start: 0, query: '' });
+  assert.deepEqual(DW.mentionAt('see @a.js and @b', 9), { start: 4, query: 'a.js' }, 'the one the caret is in');
+  assert.equal(DW.mentionAt('mail me@example.com', 19), null, 'an e-mail address');
+  assert.equal(DW.mentionAt('@a.js done', 10), null, 'past it');
+});
+
 // --- a stand-in for the DOM: just what the Markdown renderer uses ---------------------------------
 function fakeDocument() {
   const doc = {

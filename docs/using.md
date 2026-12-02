@@ -124,6 +124,9 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
   takes, narrowed as you type (by name or alias): the arrow keys pick, **Tab** or **Enter** puts it in the
   box, **Escape** closes the list. The list is the session's own, as the CLI reports it, so commands that
   only work in a terminal are not in it;
+- an **@** (at the start or after a space) lists the files in the session's folder as you type a name or
+  path (git's list in a repository, so ignored files stay out); picking one puts `@path` in the box (quoted
+  when it has a space), which Claude Code attaches to your message;
 - like the bar under the Claude app's message box, three pickers above it choose the **model** (Opus,
   Sonnet, Haiku, Fable), the **effort** (low to max) and the **permission mode** (Ask, Accept edits, Auto,
   Plan, Don't ask), also when starting; they can be changed while the session runs (an effort change is

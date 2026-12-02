@@ -980,6 +980,55 @@ function commandsOf(list) {
   }));
 }
 
+// The files of a session's folder, for the chat's @ suggestions: relative paths with forward slashes. In a
+// git repository git's own list (tracked and untracked, without what .gitignore leaves out); elsewhere a
+// walk that skips dependency and build folders. At most FILES_MAX, kept FILES_TTL_MS per folder.
+const FILES_MAX = 20000, FILES_TTL_MS = 15 * 1000;
+const FILES_SKIP = new Set(['.git', 'node_modules', 'bin', 'obj', 'dist', 'build', '.vs', '.idea', '__pycache__', '.venv', 'venv', 'target']);
+const fileLists = new Map(); // folder -> { at, files }
+function filesOf(cwd) {
+  const hit = fileLists.get(cwd);
+  if (hit && Date.now() - hit.at < FILES_TTL_MS) return hit.files;
+  let files = null;
+  try {
+    const out = require('child_process').execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 * 1024 });
+    files = [...new Set(out.split('\0').filter(Boolean))].slice(0, FILES_MAX);
+  } catch { /* not a repository (or no git): walk it */ }
+  if (!files) {
+    files = [];
+    const walk = (dir, rel, depth) => {
+      let entries = [];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (files.length >= FILES_MAX) return;
+        const r = rel ? rel + '/' + e.name : e.name;
+        if (e.isDirectory()) { if (!FILES_SKIP.has(e.name) && depth < 12) walk(path.join(dir, e.name), r, depth + 1); }
+        else if (e.isFile()) files.push(r);
+      }
+    };
+    walk(cwd, '', 0);
+  }
+  fileLists.set(cwd, { at: Date.now(), files });
+  if (fileLists.size > 20) fileLists.delete(fileLists.keys().next().value);
+  return files;
+}
+
+// The files to suggest for what was typed after an @: those whose name starts with it first, then those
+// whose name contains it, then those whose path does; shorter paths first within each. Without case; an
+// empty query gives the shortest paths.
+function rankFiles(files, query, max = 30) {
+  const q = String(query || '').toLowerCase().replace(/\\/g, '/');
+  const scored = [];
+  for (const f of files) {
+    const p = f.toLowerCase(), base = p.slice(p.lastIndexOf('/') + 1);
+    const rank = !q ? 2 : base.startsWith(q) || p.startsWith(q) ? 0 : base.includes(q) ? 1 : p.includes(q) ? 2 : -1;
+    if (rank >= 0) scored.push([rank, f.length, f]);
+  }
+  scored.sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : 1));
+  return scored.slice(0, max).map((s) => s[2]);
+}
+
 function driveSettings(body) {
   const d = drivers.get(body.id);
   if (!d || d.ended) return 'This session is not running here.';
@@ -2176,6 +2225,15 @@ const createServer = () => http.createServer((req, res) => {
     res.end(JSON.stringify({ commands: d.commands || [] }));
     return;
   }
+  if (url === '/api/chat/files' && req.method === 'GET') {
+    // ?id=<session>&q=<typed after @>: files in the folder of a session Dwarfwatch runs, for @ suggestions
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const d = drivers.get(String(q.get('id') || ''));
+    if (!d || !isDir(d.cwd)) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ files: rankFiles(filesOf(d.cwd), String(q.get('q') || '').slice(0, 200)) }));
+    return;
+  }
   if (url === '/api/chat/output' && req.method === 'GET') {
     // ?id=<session>&g=<chat gen>&n=<message>: what a finished tool call returned, when you open it in the chat
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -2335,7 +2393,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

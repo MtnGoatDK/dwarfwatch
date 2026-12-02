@@ -867,7 +867,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // the logic that needs no page (page-lib.js, which the tests load too)
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, renderMarkdown, hunksOf, patchStats, renderPatch,
+  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt, renderMarkdown, hunksOf, patchStats, renderPatch,
   resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
@@ -1938,26 +1938,55 @@ async function commandsOf(id) {
   if (cmds.id === id) { cmds.list = list; cmds.loading = null; }
   return list;
 }
+// The same list also suggests files after an @ (anywhere in the box), from /api/chat/files: shown then holds
+// { file } entries, and mention says where the @ is.
+let fileAsk = 0; // the latest file request; an older answer arriving late is dropped
 async function suggestCommands() {
   const box = $('.ch-compose textarea', chatPanel), id = chat.id;
-  if (!/^\/[^\s/]*$/.test(box.value) || !id) { closeCommands(); return; }
-  const list = await commandsOf(id);
-  if (id !== chat.id) return;
-  const shown = commandMatches(list, box.value) || [];
+  if (!id) { closeCommands(); return; }
+  const mention = !/^\/[^\s/]*$/.test(box.value) && box.selectionStart === box.selectionEnd ? mentionAt(box.value, box.selectionStart) : null;
+  let shown;
+  if (mention) {
+    const ask = ++fileAsk;
+    let files = [];
+    try {
+      const res = await fetch(`/api/chat/files?id=${encodeURIComponent(id)}&q=${encodeURIComponent(mention.query)}`, { cache: 'no-store' });
+      if (res.ok) files = (await res.json()).files || [];
+    } catch { /* no suggestions */ }
+    if (ask !== fileAsk || id !== chat.id) return;
+    shown = files.map((file) => ({ file }));
+    cmds.mention = mention;
+  } else if (/^\/[^\s/]*$/.test(box.value)) {
+    const list = await commandsOf(id);
+    if (id !== chat.id) return;
+    shown = commandMatches(list, box.value) || [];
+    cmds.mention = null;
+  } else { closeCommands(); return; }
   if (!shown.length) { closeCommands(); return; }
-  const same = shown.length === cmds.shown.length && shown.every((c, i) => c === cmds.shown[i]);
+  const key = (s) => s.file || s.name;
+  const same = shown.length === cmds.shown.length && shown.every((c, i) => key(c) === key(cmds.shown[i]));
   cmds.shown = shown;
   if (!same) cmds.at = 0;
   paintCommands();
 }
 function paintCommands() {
   const pop = $('.ch-cmds', chatPanel), box = $('.ch-compose textarea', chatPanel);
+  pop.setAttribute('aria-label', cmds.mention ? 'Files' : 'Commands');
   pop.replaceChildren(...cmds.shown.map((c, i) => {
     const row = make('div', 'ch-cmd');
     row.id = 'ch-cmd-' + i;
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', String(i === cmds.at));
     const head = make('div', 'ch-cmdhead');
+    if (c.file) { // a file: its name, then the folder it is in
+      const cut = c.file.lastIndexOf('/');
+      head.append(make('b', '', c.file.slice(cut + 1)));
+      if (cut > 0) head.append(make('span', 'ch-cmdhint', c.file.slice(0, cut)));
+      row.append(head);
+      row.title = c.file;
+      row.addEventListener('mousedown', (e) => { e.preventDefault(); takeCommand(i); });
+      return row;
+    }
     head.append(make('b', '', '/' + c.name));
     if (c.hint) head.append(make('span', 'ch-cmdhint', c.hint));
     if (c.aliases) head.append(make('span', 'ch-cmdhint', 'also /' + c.aliases.join(', /')));
@@ -1981,15 +2010,25 @@ function closeCommands() {
   box.setAttribute('aria-expanded', 'false');
   box.removeAttribute('aria-activedescendant');
 }
-// a picked command goes in the box with a space after it, ready for its arguments
+// a picked command goes in the box with a space after it, ready for its arguments; a picked file takes the
+// place of the @ word being typed, as @path (quoted when it has a space), the rest of the box kept
 function takeCommand(i) {
   const c = cmds.shown[i], box = $('.ch-compose textarea', chatPanel);
   if (!c) return;
-  box.value = '/' + c.name + ' ';
+  let caret;
+  if (c.file && cmds.mention) {
+    const m = cmds.mention, end = box.selectionStart;
+    const ref = '@' + (/\s/.test(c.file) ? `"${c.file}"` : c.file) + ' ';
+    box.value = box.value.slice(0, m.start) + ref + box.value.slice(end).replace(/^\S*\s?/, '');
+    caret = m.start + ref.length;
+  } else {
+    box.value = '/' + c.name + ' ';
+    caret = box.value.length;
+  }
   closeCommands();
   fitBox(box);
   box.focus();
-  box.setSelectionRange(box.value.length, box.value.length);
+  box.setSelectionRange(caret, caret);
 }
 // keys while the suggestions are open: arrows pick, Tab or Enter takes, Escape closes them (not the chat)
 function cmdKey(e) {
