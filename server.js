@@ -1197,7 +1197,8 @@ function tailLines(file, bytes) {
 // Recent sessions that are not running, for "continue a session": newest first, with their folder and
 // the last thing you asked, and its name if it has one. limit Infinity lists them all.
 const recentCache = new Map(); // transcript -> { at, cwd, prompt, title }, read again only when it changed
-async function recentSessions(limit = 30) {
+// archived: true lists only the sessions you archived (they are left out otherwise).
+async function recentSessions(limit = 30, { archived = false } = {}) {
   const projects = path.join(CLAUDE_DIR, 'projects');
   const files = [];
   let dirs = [];
@@ -1208,6 +1209,7 @@ async function recentSessions(limit = 30) {
     for (const name of names) {
       const id = name.slice(0, -'.jsonl'.length);
       if (!name.endsWith('.jsonl') || !UUID.test(id) || liveSessions.has(id) || drivers.has(id)) continue;
+      if (archivedIds.has(id) !== archived) continue;
       try { files.push({ id, file: path.join(projects, dir, name), at: (await fs.promises.stat(path.join(projects, dir, name))).mtimeMs }); } catch { /* gone */ }
     }
   }
@@ -1435,6 +1437,35 @@ function setSessionName(id, name, by) {
   try { writeJson(NAMES_FILE, sessionNames); } catch (err) { console.warn('could not save the session names:', err.message); }
 }
 
+// Renaming a session (any, by its id): the name you give wins over every other. An empty one takes yours
+// away again, so the others show.
+function renameSession(body) {
+  const id = String(body.id || '');
+  if (!UUID.test(id)) return 'Not a session id.';
+  const name = shortName(typeof body.name === 'string' ? body.name : '');
+  if (name) { setSessionName(id, name, 'user'); return ''; }
+  if (sessionNames[id] && sessionNames[id].by === 'user') {
+    delete sessionNames[id];
+    try { writeJson(NAMES_FILE, sessionNames); } catch (err) { console.warn('could not save the session names:', err.message); }
+  }
+  return '';
+}
+
+// Archived sessions: left out of the list of sessions to continue (shown under Archived instead). Only ids
+// are kept, in their own file next to the names, the latest ARCHIVED_KEEP.
+const ARCHIVED_FILE = path.join(path.dirname(ROSTER_FILE), 'archived-sessions.json');
+const ARCHIVED_KEEP = 5000;
+const archivedIds = new Set((() => { const a = readJson(ARCHIVED_FILE); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; })());
+function archiveSession(body) {
+  const id = String(body.id || '');
+  if (!UUID.test(id)) return 'Not a session id.';
+  archivedIds.delete(id);
+  if (body.archived !== false) archivedIds.add(id);
+  while (archivedIds.size > ARCHIVED_KEEP) archivedIds.delete(archivedIds.values().next().value);
+  try { writeJson(ARCHIVED_FILE, [...archivedIds]); } catch (err) { return 'Could not save that: ' + err.message; }
+  return '';
+}
+
 // One line of at most NAME_MAX characters, cut between words where it can be.
 function shortName(text) {
   const line = String(text || '').replace(/\s+/g, ' ').trim();
@@ -1497,9 +1528,11 @@ function transcriptTitle(file) {
   return '';
 }
 
-// The name to show: one you or the Claude app gave it, else Dwarfwatch's, else the CLI's own ("folder-3"),
-// else the folder.
+// The name to show: one you gave it here, else one you or the Claude app gave it there, else Dwarfwatch's,
+// else the CLI's own ("folder-3"), else the folder.
 function sessionName(s, cwd) {
+  const mine = sessionNames[s.sessionId];
+  if (mine && mine.by === 'user' && mine.name) return mine.name;
   const own = typeof s.name === 'string' && s.name;
   if (own && s.nameSource !== 'derived') return own;
   return nameOf(s.sessionId) || own || path.basename(cwd) || 'Session';
@@ -2148,6 +2181,8 @@ const createServer = () => http.createServer((req, res) => {
       stop: (b) => ({ error: driveStop(b) }),
       end: (b) => ({ error: driveEnd(b) }),
       settings: (b) => ({ error: driveSettings(b) }),
+      rename: (b) => ({ error: renameSession(b) }),
+      archive: (b) => ({ error: archiveSession(b) }),
     };
     if (!Object.hasOwn(actions, action)) { res.writeHead(404).end(); return; }
     const origin = req.headers.origin;
@@ -2185,9 +2220,10 @@ const createServer = () => http.createServer((req, res) => {
     return;
   }
   if (url === '/api/recent' && req.method === 'GET') {
-    // ?all=1 lists every session, not just the latest
-    const all = new URL(req.url, 'http://localhost').searchParams.get('all') === '1';
-    recentSessions(all ? Infinity : undefined).then((list) => {
+    // ?all=1 lists every session, not just the latest; ?archived=1 the archived ones instead
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const all = q.get('all') === '1';
+    recentSessions(all ? Infinity : undefined, { archived: q.get('archived') === '1' }).then((list) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ sessions: list }));
     }, () => res.writeHead(500).end());
@@ -2394,6 +2430,6 @@ module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
-  nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,
+  nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

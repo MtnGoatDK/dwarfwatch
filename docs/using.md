@@ -93,6 +93,11 @@ codes are taken out, and very long output keeps its start and its end. Sessions 
 desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
+**Click the title** to rename a session (any session; Enter saves, Escape doesn't). Your name wins over the
+Claude app's and Dwarfwatch's own; an empty one gives theirs back. A finished session has **Archive** next
+to Continue here: it leaves the list of sessions to continue, and **Archived** in that list shows them (with
+**Unarchive**).
+
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.

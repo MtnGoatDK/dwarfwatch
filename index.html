@@ -684,6 +684,15 @@
   .ch-recenthead { display: flex; align-items: center; gap: 8px; }
   .ch-recenthead h3 { flex: 1; }
   .ch-recenthead .tv-btn[aria-pressed="true"] { background: #4a3a2c; border-color: #c8962c; }
+  /* the chat's title: click to rename */
+  .ch-title h2[role="button"] { cursor: text; border-radius: 4px; }
+  .ch-title h2[role="button"]:hover, .ch-title h2[role="button"]:focus-visible { background: #2a2018; outline: none; }
+  .ch-rename {
+    min-width: 0; width: 100%; box-sizing: border-box; padding: 1px 6px; border: 1px solid #c8962c; border-radius: 5px;
+    background: #120e0b; color: #ffe9b8; font: 600 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .ch-rename:focus { outline: none; }
+  .ch-archive { margin-left: 4px; padding: 2px 10px; }
   .ch-recent h4 { margin: 10px 0 2px; padding: 0 8px; color: #ffe9b8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-age { color: #8a7d6e; font-size: 12px; white-space: nowrap; }
   .ch-state[data-k="ended"] { color: #8a7d6e; }
@@ -1514,7 +1523,8 @@ const chatPanel = (() => {
         ' placeholder="Reply to Claude…"></textarea>' +
         '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
       '<div class="ch-foot"><span class="ch-foot-text"></span> ' +
-        '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button></div>' +
+        '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button> ' +
+        '<button type="button" class="tv-btn ch-archive" hidden></button></div>' +
     '</div>' +
     '<div class="ch-drop" hidden>Drop images to attach</div>';
   const scroller = $('.ch-scroll', el);
@@ -1545,6 +1555,54 @@ const chatPanel = (() => {
   });
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  // archive a finished session: out of the list of sessions to continue (and back)
+  $('.ch-archive', el).addEventListener('click', async (e) => {
+    const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
+    btn.disabled = true;
+    const out = await sessionAction('archive', { id: chat.id, archived });
+    btn.disabled = false;
+    if (out.error) { chatError(out.error); return; }
+    chat.meta = { ...(chat.meta || {}), archived };
+    renderControl(chat.control);
+  });
+  // rename: the title is a button that turns into a box (Enter or leaving it saves, Escape doesn't; empty
+  // gives the name back to the Claude app or Dwarfwatch)
+  const title = $('h2', el);
+  title.tabIndex = 0;
+  title.setAttribute('role', 'button');
+  const rename = () => {
+    if (!chat.id || $('.ch-rename', el)) return;
+    const input = make('input', 'ch-rename');
+    input.value = title.textContent;
+    input.setAttribute('aria-label', 'Session name');
+    input.maxLength = 120;
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const id = chat.id, name = input.value.trim();
+      input.remove();
+      title.hidden = false;
+      if (!save || name === title.textContent) return;
+      const out = await sessionAction('rename', { id, name });
+      if (out.error) { chatError(out.error); return; }
+      if (id === chat.id) {
+        chat.meta = { ...(chat.meta || {}), name: name || (chat.meta && chat.meta.name) || 'Session' };
+        if (name) set(title, name); // the session list catches up on its next poll
+      }
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    title.hidden = true;
+    title.after(input);
+    input.focus();
+    input.select();
+  };
+  title.addEventListener('click', rename);
+  title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rename(); } });
   for (const sel of el.querySelectorAll('.ch-opt')) sel.addEventListener('change', () => changeSetting(sel));
   $('.tv-close', el).addEventListener('click', () => closeChat());
   $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
@@ -1710,7 +1768,7 @@ function paintChatHead() {
   const name = s ? s.name : chat.meta ? chat.meta.name : 'Session';
   set($('h2', chatPanel), name);
   chatPanel.setAttribute('aria-label', 'Conversation: ' + name);
-  $('h2', chatPanel).title = s ? s.cwd : chat.meta ? chat.meta.cwd : '';
+  $('h2', chatPanel).title = (s ? s.cwd : chat.meta ? chat.meta.cwd : '') + '\nClick to rename';
   const st = $('.ch-state', chatPanel);
   const state = c && c.driven && c.ended ? 'ended' : c && c.driven && c.pending && c.pending.length ? 'ready'
     : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
@@ -2093,6 +2151,10 @@ function renderControl(c) {
   const closed = !!(c && c.closed) && !sessionsById.has(chat.id);
   const gone = closed && !!(chat.meta && chat.meta.missing); // its folder no longer exists: nothing to continue in
   cont.hidden = !((driven && c.ended) || (closed && !gone));
+  const arch = $('.ch-archive', chatPanel), archived = !!(chat.meta && chat.meta.archived);
+  arch.hidden = !closed;
+  set(arch, archived ? 'Unarchive' : 'Archive');
+  arch.title = archived ? 'Put it back in the list of sessions to continue' : 'Take it out of the list of sessions to continue';
   const s = sessionsById.get(chat.id);
   set($('.ch-foot-text', foot), driven && c.ended ? 'This session has ended.'
     : gone ? 'Read-only: this session has finished, and its folder no longer exists.'
@@ -2465,8 +2527,10 @@ function openNewSession() {
 
 // The sessions you can continue: the latest or all of them, newest first or grouped by folder (the
 // folder with the newest session first). Both choices are remembered.
+let recentArchived = false; // showing the archived sessions instead (not remembered)
 async function loadRecent(box, folders) {
   const all = store.get('dwarfwatch-recent-all') === '1', byProject = store.get('dwarfwatch-recent-group') === 'project';
+  const archived = recentArchived;
   const head = make('div', 'ch-recenthead');
   const toggle = (label, title, on, key, value) => {
     const b = make('button', 'tv-btn', label);
@@ -2475,16 +2539,23 @@ async function loadRecent(box, folders) {
     b.addEventListener('click', () => { store.set(key, on ? '' : value); loadRecent(box, folders); });
     return b;
   };
-  head.append(make('h3', '', all ? 'Or continue any session' : 'Or continue a recent session'),
+  const showArchived = make('button', 'tv-btn', 'Archived');
+  showArchived.type = 'button';
+  showArchived.title = 'List the sessions you archived instead';
+  showArchived.setAttribute('aria-pressed', String(archived));
+  showArchived.addEventListener('click', () => { recentArchived = !archived; loadRecent(box, folders); });
+  head.append(make('h3', '', archived ? 'Archived sessions' : all ? 'Or continue any session' : 'Or continue a recent session'),
     toggle('All', 'List every session, not just the latest 30', all, 'dwarfwatch-recent-all', '1'),
-    toggle('By project', 'Group the sessions by their folder', byProject, 'dwarfwatch-recent-group', 'project'));
+    toggle('By project', 'Group the sessions by their folder', byProject, 'dwarfwatch-recent-group', 'project'), showArchived);
   const hint = make('p', 'ch-hint', 'Loading…');
   box.replaceChildren(head, hint);
   box.classList.toggle('by-project', byProject);
   let sessions = [];
-  try { sessions = (await (await fetch('/api/recent' + (all ? '?all=1' : ''), { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
+  const query = [all ? 'all=1' : '', archived ? 'archived=1' : ''].filter(Boolean).join('&');
+  try { sessions = (await (await fetch('/api/recent' + (query ? '?' + query : ''), { cache: 'no-store' })).json()).sessions || []; } catch { /* shown below */ }
   if (!box.contains(hint)) return; // a toggle was clicked meanwhile
-  set(hint, sessions.length ? "Opens its conversation; Continue here picks up where it left off. Don't open it in the Claude app while it runs here." : 'No other sessions found.');
+  set(hint, !sessions.length ? (archived ? 'No archived sessions.' : 'No other sessions found.')
+    : "Opens its conversation; Continue here picks up where it left off. Don't open it in the Claude app while it runs here.");
   if (!folders.childElementCount) {
     for (const cwd of [...new Set(sessions.map((s) => s.cwd))].slice(0, 12)) { const o = make('option'); o.value = cwd; folders.append(o); }
   }
@@ -2509,7 +2580,7 @@ async function loadRecent(box, folders) {
       b.title = `${s.cwd}\n${s.name ? s.name + '\nLast asked: ' : ''}${s.prompt}` +
         (s.missing ? '\nIts folder no longer exists: click to read it' : '\nClick to read it, then continue it from there');
       // read first: Continue here in the chat starts it
-      b.addEventListener('click', () => openChat(s.id, false, { name: s.name || s.prompt.slice(0, 60), cwd: s.cwd, missing: s.missing }));
+      b.addEventListener('click', () => openChat(s.id, false, { name: s.name || s.prompt.slice(0, 60), cwd: s.cwd, missing: s.missing, archived }));
       box.append(b);
     }
   }

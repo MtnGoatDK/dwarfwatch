@@ -1282,6 +1282,41 @@ test('files: listed from git or a walk, and ranked by what was typed after @', (
   assert.deepEqual(dw.filesOf(repo).sort(), ['.gitignore', 'keep.js']);
 });
 
+test('http: rename and archive any session; your name wins, archived ones leave the list to continue', async () => {
+  const dir = path.join(CLAUDE, 'projects', 'C--work-archive');
+  fs.mkdirSync(dir, { recursive: true });
+  const id = '0000000a-0000-4000-8000-00000000a1a1';
+  fs.writeFileSync(path.join(dir, id + '.jsonl'), jsonl([{ ...user('tidy up'), cwd: tmp },
+    { type: 'custom-title', customTitle: 'Title from the app', sessionId: id }]));
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const listed = async (q = '') => JSON.parse((await request(port, { url: '/api/recent?all=1' + q, host })).body).sessions.find((s) => s.id === id);
+  try {
+    assert.equal((await listed()).name, 'Title from the app');
+    assert.equal((await post('rename', { id, name: '  Tidy the   docs ' })).status, 200);
+    assert.equal((await listed()).name, 'Tidy the docs', 'yours, cleaned up');
+    assert.equal(dw.nameOf(id), 'Tidy the docs');
+    assert.equal(dw.sessionName({ sessionId: id, name: 'Named in the app', nameSource: 'user' }, tmp), 'Tidy the docs', 'beats the Claude app');
+    await post('rename', { id, name: '' });
+    assert.equal((await listed()).name, 'Title from the app', 'empty: the others show again');
+    assert.equal((await post('rename', { id: '../x', name: 'n' })).status, 409);
+
+    assert.equal((await post('archive', { id })).status, 200);
+    assert.equal(await listed(), undefined, 'archived: not in the list to continue');
+    assert.ok(await listed('&archived=1'), 'listed under Archived');
+    assert.ok(fs.readFileSync(path.join(tmp, 'data', 'archived-sessions.json'), 'utf8').includes(id), 'kept on disk');
+    await post('archive', { id, archived: false });
+    assert.ok(await listed());
+    assert.equal(await listed('&archived=1'), undefined);
+  } finally {
+    server.close();
+  }
+});
+
 test('http: a plan (ExitPlanMode) is shown to approve with the mode to carry on in, or sent back with changes', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
