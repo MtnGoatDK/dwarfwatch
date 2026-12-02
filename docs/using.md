@@ -61,7 +61,9 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
 the bar switches to a mini view for small screens: no mine, just the sessions in a short list, each
-opening its session on a click; **⛏** brings the mine back. **Needs you** is on top, and those sessions
+opening its session on a click; **⛏** brings the mine back. **◧** shows the list and the mine side by
+side instead, the list on the left (drag its edge to resize it, double-click for the default width); with
+the chat docked (◨) that makes three panes. Pressed again, it goes back to the mine alone. **Needs you** is on top, and those sessions
 also show first under their project (turn that off with **Also under projects** on the Needs you heading;
 remembered). Everything else is grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
 repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**

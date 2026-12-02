@@ -160,6 +160,25 @@
   body.overlay.mini .ov-names { visibility: hidden; } /* the list shows them; the span keeps the bar's layout */
   /* in a wide window the list keeps to a centred column, so a project's counts stay near its name */
   body.overlay.mini .mini-list { display: block; flex: 1; min-height: 0; overflow: auto; padding: 2px max(0px, (100% - 640px) / 2) 6px; }
+  /* split view: the list on the left, the mine beside it (and a docked chat on the right) */
+  body.overlay.split {
+    display: grid; grid-template-columns: var(--list-w, 300px) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  body.overlay.split .ov-bar { grid-column: 1 / -1; grid-row: 1; }
+  body.overlay.split .ov-usage { grid-column: 1 / -1; grid-row: 2; }
+  body.overlay.split .mini-list { display: block; grid-column: 1; grid-row: 3; min-height: 0; overflow: auto; padding: 2px 0 6px; border-right: 1px solid #2c231d; }
+  body.overlay.split .mine-wrap { grid-column: 2; grid-row: 3; }
+  body.overlay.split .ov-names { visibility: hidden; }
+  /* the list's right edge: drag (or arrow keys) to resize, double-click for the default width */
+  .list-grip { display: none; }
+  body.overlay.split .list-grip {
+    display: block; grid-column: 1; grid-row: 3; justify-self: end; position: relative; z-index: 2;
+    width: 8px; margin-right: -4px; cursor: ew-resize; touch-action: none; outline: none;
+  }
+  .list-grip::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s; }
+  .list-grip:hover::after, .list-grip:focus-visible::after, body.list-resizing .list-grip::after { background: #c8962c; }
+  body.list-resizing { cursor: ew-resize; user-select: none; }
+  .ov-btn[aria-pressed="true"] { background: #2c231d; color: #f3e9dc; }
   .mini-sec { margin: 0; }
   .mini-sec[hidden] { display: none; }
   .mini-head {
@@ -1223,9 +1242,16 @@ function openFull(hash = '') {
 
 // Mini mode (overlay and pop-out): the mine swapped for a short list of the sessions, for when there
 // is no room for the scene. Remembered across restarts; ?mini=1 starts in it.
-let miniOn = new URLSearchParams(location.search).has('mini') || store.get('dwarfwatch-mini') === '1';
+// Split view: the list and the mine side by side (a docked chat makes it three panes); miniOn is then
+// true too, as the list is shown. Remembered; ?mini=1 starts in the list alone.
+const startMini = new URLSearchParams(location.search).has('mini');
+let splitOn = !startMini && store.get('dwarfwatch-split') === '1';
+let miniOn = splitOn || startMini || store.get('dwarfwatch-mini') === '1';
 let miniList = null;     // the list, in whichever document shows the overlay
-const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn), 'ov-mini'];
+let listGrip = null;     // its resize grip, in the same document
+const mineHidden = () => !!overlayBar && miniOn && !splitOn; // the list alone: no mine to show panels over
+const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn || splitOn), 'ov-mini'];
+const SPLIT_BTN = ['◧', 'Split view: the list and the mine side by side', () => setSplit(!splitOn), 'ov-split'];
 const SETTINGS_BTN = ['⚙', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
 const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
 // The list: who needs you on top, then everything else by project (its git repository, as the server
@@ -1250,31 +1276,98 @@ const projectOf = (s) => s.project || (s.cwd || '').split(/[\\/]/).filter(Boolea
 
 function setMini(on) {
   miniOn = on;
+  splitOn = false;
   store.set('dwarfwatch-mini', on ? '1' : '0');
+  store.set('dwarfwatch-split', '');
   if (on) { closeCrew(); closeLedger(); closeSettings(); if (!chatDock) closeChat(); }
+  paintMini();
+  if (on) loadMiniClosed(true);
+}
+// off goes back to the mine alone
+function setSplit(on) {
+  splitOn = on;
+  miniOn = on;
+  store.set('dwarfwatch-split', on ? '1' : '');
+  store.set('dwarfwatch-mini', '0');
   paintMini();
   if (on) loadMiniClosed(true);
 }
 function paintMini() {
   if (!overlayBar) return;
-  overlayBar.ownerDocument.body.classList.toggle('mini', miniOn);
-  const b = $('.ov-mini', overlayBar);
-  b.textContent = miniOn ? '⛏' : '☰';
-  b.title = miniOn ? 'Show the mine' : 'Mini view: just the list of sessions';
+  const body = overlayBar.ownerDocument.body;
+  body.classList.toggle('mini', miniOn && !splitOn);
+  body.classList.toggle('split', splitOn);
+  placeList();
+  const b = $('.ov-mini', overlayBar), alone = miniOn && !splitOn;
+  b.textContent = alone ? '⛏' : '☰';
+  b.title = alone ? 'Show the mine' : 'Mini view: just the list of sessions';
   b.setAttribute('aria-label', b.title);
+  const sb = $('.ov-split', overlayBar);
+  sb.setAttribute('aria-pressed', String(splitOn));
+  sb.title = splitOn ? 'Back to the mine alone' : 'Split view: the list and the mine side by side';
+  sb.setAttribute('aria-label', sb.title);
+}
+
+// The split view's list width you dragged to, remembered per kind of window like the chat's.
+const LIST_MIN_W = 200, LIST_DEFAULT_W = 300;
+const listWidthKey = () => 'dwarfwatch-list-w-' + (appHost ? 'app' : 'small');
+function placeList() {
+  if (!overlayBar) return;
+  const doc = overlayBar.ownerDocument;
+  const w = Number(store.get(listWidthKey())) || LIST_DEFAULT_W;
+  // the mine keeps some room, next to a docked chat too
+  const docked = doc.body.classList.contains('chat-docked') ? $('.tavern.chat', doc.body) : null;
+  const max = Math.max(LIST_MIN_W, doc.defaultView.innerWidth - (docked ? docked.getBoundingClientRect().width : 0) - 160);
+  doc.body.style.setProperty('--list-w', Math.round(Math.min(max, Math.max(LIST_MIN_W, w))) + 'px');
+}
+function setListWidth(w) { // null: back to the default
+  store.set(listWidthKey(), w === null ? '' : String(Math.round(Math.max(LIST_MIN_W, w))));
+  placeList();
+}
+function makeListGrip(doc) {
+  const grip = doc.createElement('div');
+  grip.className = 'list-grip';
+  grip.setAttribute('role', 'separator');
+  grip.setAttribute('aria-orientation', 'vertical');
+  grip.setAttribute('aria-label', 'Resize the list');
+  grip.tabIndex = 0;
+  grip.title = 'Drag to resize the list; double-click for the default width';
+  let drag = null;
+  const width = () => miniList ? miniList.getBoundingClientRect().width : LIST_DEFAULT_W;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    drag = { x: e.screenX, w: width() };
+    doc.body.classList.add('list-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => { if (drag) setListWidth(drag.w + (e.screenX - drag.x)); });
+  const endDrag = () => { drag = null; doc.body.classList.remove('list-resizing'); };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('lostpointercapture', endDrag);
+  grip.addEventListener('dblclick', () => setListWidth(null));
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 80 : 20;
+    if (e.key === 'ArrowRight') setListWidth(width() + step);
+    else if (e.key === 'ArrowLeft') setListWidth(width() - step);
+    else return;
+    e.preventDefault();
+  });
+  return grip;
 }
 
 if (overlayMode) {
   document.body.className = 'overlay';
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, MINI_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
+    ? [NEW_BTN, MINI_BTN, SPLIT_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
        ...appWindowed ? [] : [['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]] // a window has its own ✕
-    : [NEW_BTN, MINI_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
+    : [NEW_BTN, MINI_BTN, SPLIT_BTN, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
   miniList = makeMiniList(document);
-  document.body.append(overlayBar, overlayUsage, miniList, mineEl);
+  listGrip = makeListGrip(document);
+  document.body.append(overlayBar, overlayUsage, miniList, listGrip, mineEl);
   paintMini();
 }
 
@@ -1300,10 +1393,11 @@ async function popOut() {
   win.document.title = 'Dwarfwatch';
   win.document.body.className = 'overlay';
 
-  overlayBar = makeOverlayBar(win.document, [NEW_BTN, MINI_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
+  overlayBar = makeOverlayBar(win.document, [NEW_BTN, MINI_BTN, SPLIT_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
   overlayUsage = makeOverlayUsage(win.document);
   miniList = makeMiniList(win.document);
-  win.document.body.append(overlayBar, overlayUsage, miniList, mineEl);
+  listGrip = makeListGrip(win.document);
+  win.document.body.append(overlayBar, overlayUsage, miniList, listGrip, mineEl);
   mineEl.dataset.fit = 'both';
   paintMini();
   placeChat(); // a docked chat follows the mine into the pop-out
@@ -1316,6 +1410,7 @@ async function popOut() {
     overlayBar = null;
     overlayUsage = null;
     miniList = null;
+    listGrip = null;
     delete mineEl.dataset.fit;
     $('#popped').after(mineEl);
     $('#popped').hidden = true;
@@ -1803,7 +1898,7 @@ function nextWaiting() {
   jumpNote(`${i + 1} of ${queue.length} waiting · ${s.name} · ${fmtAge(now - sinceOf(s))}`);
   if (s.driven) {
     // the mini view hides the mine the chat would cover: docked at the side, for this one chat only
-    if (miniOn && overlayBar && !chatDock) setChatDock(true, false);
+    if (mineHidden() && !chatDock) setChatDock(true, false);
     openChat(s.id);
     chat.focusAsk = s.id; // Allow, or the first option, once its card is drawn
   } else if (s.openable) {
@@ -2116,7 +2211,7 @@ function setChatDock(on, remember = true) {
   dockedForNow = !remember;
   if (remember) store.set('dwarfwatch-chat-dock', on ? '1' : '0');
   if (!on && !chatPanel.hidden) { closeCrew(); closeLedger(); closeSettings(); } // they share the mine
-  if (!on && miniOn && overlayBar) closeChat(); // over a mine that the mini view hides: nowhere to show it
+  if (!on && mineHidden()) closeChat(); // over a mine that the mini view hides: nowhere to show it
   placeChat();
   const scroller = $('.ch-scroll', chatPanel);
   scroller.scrollTop = scroller.scrollHeight;
@@ -2145,7 +2240,7 @@ function setChatWidth(w) { // null: back to the default
   // requestAnimationFrame, which never fires while the window is in the background)
   if (!chatPlaceFrame) chatPlaceFrame = setTimeout(() => { chatPlaceFrame = 0; placeChat(); }, 16);
 }
-window.addEventListener('resize', () => { if (chatDock && !chatPanel.hidden) placeChat(); });
+window.addEventListener('resize', () => { if (chatDock && !chatPanel.hidden) placeChat(); if (splitOn) placeList(); });
 
 function placeChat() {
   const doc = mineEl.ownerDocument, open = !chatPanel.hidden;
@@ -2157,6 +2252,7 @@ function placeChat() {
   if (chatPanel.parentNode !== home) home.append(chatPanel);
   document.body.classList.toggle('chat-docked', chatDock && open && doc === document);
   if (pip) pip.document.body.classList.toggle('chat-docked', chatDock && open && doc === pip.document);
+  if (splitOn) placeList();
   const b = $('.ch-dock', chatPanel);
   b.textContent = chatDock ? '▣' : '◨';
   b.title = chatDock ? 'Show the chat over the mine' : 'Dock the chat at the side, next to the mine';
@@ -2950,7 +3046,7 @@ function showNewView(on) {
 }
 
 function openNewSession() {
-  if (miniOn && overlayBar && !chatDock) setMini(false); // over the mine, the form needs the mine shown
+  if (mineHidden() && !chatDock) setMini(false); // over the mine, the form needs the mine shown
   if (!chatDock) { closeCrew(); closeLedger(); closeSettings(); }
   clearInterval(chat.timer);
   Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
@@ -3711,7 +3807,7 @@ function openSettings() {
   closeCrew();
   closeLedger();
   if (!chatDock) closeChat();
-  if (miniOn && overlayBar) setMini(false); // the panel lives over the mine
+  if (mineHidden()) setMini(false); // the panel lives over the mine
   const body = $('.st-body', settingsPanel);
   body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(), chatSection(), aboutSection());
   settingsPanel.hidden = false;
