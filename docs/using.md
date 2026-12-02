@@ -61,8 +61,9 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping. The **☰** button in
 the bar switches to a mini view for small screens: no mine, just the sessions in a short list, each
-opening its session on a click; **⛏** brings the mine back. **Needs you** is on top; everything else is
-grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
+opening its session on a click; **⛏** brings the mine back. **Needs you** is on top, and those sessions
+also show first under their project (turn that off with **Also under projects** on the Needs you heading;
+remembered). Everything else is grouped by project: the git repository a session runs in (a worktree or a subfolder counts as its
 repository), or its folder outside one. A project is one line: its name folds it, and its **3 finished**
 and **5 closed** show those sessions under its working ones (all remembered per project). To rename a
 project, point at its line and press **✎** (or **F2** on its name); an empty name gives the folder's name

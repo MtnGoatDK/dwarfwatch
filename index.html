@@ -214,6 +214,11 @@
   .mini-chip[data-open="true"]::after { content: " ▾"; }
   .mini-chip:hover, .mini-chip:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
   .mini-proj .mini-row { padding-left: 22px; }
+  /* the "also under projects" toggle on the Needs you heading: a quiet switch at its right end */
+  .mini-readyin { margin-left: auto; text-transform: none; letter-spacing: normal; font-weight: 400; }
+  .mini-chip.mini-readyin::after, .mini-chip.mini-readyin[data-open]::after { content: none; }
+  .mini-readyin::before { content: "○ "; }
+  .mini-readyin[data-open="true"]::before { content: "✓ "; color: #3ddc97; }
   .mini-proj .mini-more { color: #8a7d6e; font-size: 11.5px; padding-left: 37px; }
   .mini-more:hover, .mini-more:focus-visible { color: #f3e9dc; }
   .mini-more[hidden] { display: none; }
@@ -1190,7 +1195,11 @@ const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a re
 // names it; a worktree or subfolder counts as its repository). A project is one line: its name folds it
 // away, and its "4 finished" and "5 closed" open those sessions under it (all remembered per project).
 // Projects with nothing running wait at the bottom, in Other projects.
-const MINI_PARTS = ['busy', 'done', 'closed', 'archived']; // a project's sessions, in the order they show
+const MINI_PARTS = ['ready', 'busy', 'done', 'closed', 'archived']; // a project's sessions, in the order they show
+const MINI_FOLDING = ['done', 'closed', 'archived']; // the parts its counts open; the others show while it is open
+// who needs you shows under their project too (the toggle on the Needs you heading), unless turned off
+const MINI_READY_KEY = 'dwarfwatch-mini-ready-in-projects';
+const readyInProjects = () => store.get(MINI_READY_KEY) !== '0';
 const MINI_NEWEST = 10; // closed or archived sessions a project shows before "Show N older"
 const projectOf = (s) => s.project || (s.cwd || '').split(/[\\/]/).filter(Boolean).pop() || s.cwd || '?';
 
@@ -1360,14 +1369,22 @@ function makeMiniList(doc) {
   el.className = 'mini-list';
   el.setAttribute('aria-label', 'Sessions');
   el.rows = new Map();       // running session id -> row button
+  el.projRows = new Map();   // the same, for its copy under its project (who needs you)
   el.closedRows = new Map(); // closed session id -> row button
   el.projects = new Map();   // project key -> its <section>
   el.innerHTML = '<p class="mini-empty"></p>' +
-    '<section class="mini-sec" data-k="ready"><h2 class="mini-head"><span>Needs you</span><span class="mini-n"></span></h2>' +
+    '<section class="mini-sec" data-k="ready"><h2 class="mini-head"><span>Needs you</span><span class="mini-n"></span>' +
+    '<button type="button" class="mini-chip mini-readyin"></button></h2>' +
     '<div class="mini-rows"></div><p class="mini-hint">Nothing needs you.</p></section>' +
     '<div class="mini-projects"></div><section class="mini-others"><div class="mini-rows"></div></section>' +
     '<p class="mini-hint mini-closedhint" hidden>Could not load the closed sessions.</p>';
   $('.mini-empty', el).textContent = 'No Claude sessions are running. Start Claude Code, or press ＋ to start one here.';
+  const readyIn = $('.mini-readyin', el);
+  readyIn.textContent = 'Also under projects';
+  readyIn.addEventListener('click', () => {
+    store.set(MINI_READY_KEY, readyInProjects() ? '0' : '1');
+    if (lastGroups) renderMini(lastGroups);
+  });
   // folded until you open it, unless nothing is running
   const others = $('.mini-others', el);
   others.head = miniFold(doc, others, 'dwarfwatch-mini-others', 'Other projects', () => !el.liveProjects);
@@ -1464,7 +1481,7 @@ function miniProject(key, name) {
     sub.append(rows);
     body.append(sub);
     sec.subs[k] = sub;
-    if (k === 'busy') continue; // working ones always show while the project is open
+    if (!MINI_FOLDING.includes(k)) continue; // who needs you and who is working show while the project is open
     const skey = `dwarfwatch-mini-${k}:${key}`;
     sub.dataset.fold = '';
     sub.isOpen = () => store.get(skey) === '1';
@@ -1492,7 +1509,7 @@ function miniProject(key, name) {
     sec.dataset.open = String(open);
     nameBtn.setAttribute('aria-expanded', String(open));
     set(nameBtn.firstChild, open ? '▾' : '▸');
-    for (const k of MINI_PARTS.slice(1)) {
+    for (const k of MINI_FOLDING) {
       // with nothing running, the name opens its closed sessions (or archived, if that is all it has)
       const sub = sec.subs[k], subOpen = !live() && sec.primary === k ? open : sub.isOpen();
       sub.dataset.open = String(subOpen);
@@ -1560,9 +1577,12 @@ function renderMini(groups) {
   const live = groups.ready.length + groups.busy.length + groups.done.length;
   $('.mini-empty', miniList).hidden = live > 0;
   const seen = new Set();
-  const liveRow = (key, s) => {
-    seen.add(s.id);
-    let row = miniList.rows.get(s.id);
+  const seenProj = new Set();
+  // inProject: the copy of a top "Needs you" row under its project (a row can only be in one place)
+  const liveRow = (key, s, inProject = false) => {
+    const rows = inProject ? miniList.projRows : miniList.rows;
+    (inProject ? seenProj : seen).add(s.id);
+    let row = rows.get(s.id);
     if (!row) {
       row = doc.createElement('button');
       row.type = 'button';
@@ -1570,13 +1590,13 @@ function renderMini(groups) {
       row.innerHTML = '<span class="m-dot"></span><span class="m-name"></span><span class="m-detail"></span><span class="m-age"></span>';
       const id = s.id;
       row.addEventListener('click', () => jumpToSession(id));
-      miniList.rows.set(s.id, row);
+      rows.set(s.id, row);
     }
     const [step, detail] = stepOf(s.activity);
     row.dataset.state = key;
     set($('.m-name', row), s.name);
     // under its project the project goes without saying; at the top it is what tells them apart
-    set($('.m-detail', row), key === 'busy' ? step : key === 'ready' ? projectOf(s) : '');
+    set($('.m-detail', row), key === 'busy' ? step : key === 'ready' && !inProject ? projectOf(s) : '');
     set($('.m-age', row), fmtAge(now - sinceOf(s)));
     row.title = `${s.name}\n${s.cwd}` + (key === 'busy' ? `\n${step}${detail ? ': ' + detail : ''}` : '') +
       '\n' + (chatDock ? 'Click to read its conversation' : s.openable ? 'Click to open it in Claude' : 'Click to show it on the full page');
@@ -1588,6 +1608,12 @@ function renderMini(groups) {
   set($('.mini-n', ready), '· ' + groups.ready.length);
   $('.mini-hint', ready).hidden = groups.ready.length > 0;
   placeInOrder($('.mini-rows', ready), groups.ready.map(({ s }) => liveRow('ready', s)));
+  const readyIn = $('.mini-readyin', ready), inProjects = readyInProjects();
+  readyIn.hidden = !groups.ready.length;
+  readyIn.dataset.open = String(inProjects);
+  readyIn.setAttribute('aria-pressed', String(inProjects));
+  readyIn.title = inProjects ? 'Who needs you also shows under their project: click to show them only here'
+    : 'Click to also show who needs you under their project';
 
   // the rest, by project
   const projects = new Map();
@@ -1595,10 +1621,14 @@ function renderMini(groups) {
     // by its repository's path from the server (two with one folder name stay apart), else by name
     const name = projectOf(s), key = s.projectKey || name.toLowerCase();
     let p = projects.get(key);
-    if (!p) projects.set(key, p = { key, name, renamable: !!s.projectKey, ready: 0, busy: [], done: [], closed: [], archived: [], at: 0 });
+    if (!p) projects.set(key, p = { key, name, renamable: !!s.projectKey, nReady: 0, ready: [], busy: [], done: [], closed: [], archived: [], at: 0 });
     return p;
   };
-  for (const { s } of groups.ready) proj(s).ready++;
+  for (const { s } of groups.ready) {
+    const p = proj(s);
+    p.nReady++;
+    if (inProjects) p.ready.push(liveRow('ready', s, true));
+  }
   for (const k of ['busy', 'done']) for (const { s } of groups[k]) proj(s)[k].push(liveRow(k, s));
   const closedSeen = new Set();
   for (const k of ['closed', 'archived']) {
@@ -1611,7 +1641,7 @@ function renderMini(groups) {
     }
   }
   // running ones first, then the finished, by name so they keep their place; then the rest, newest first
-  const tier = (p) => (p.ready || p.busy.length ? 0 : p.done.length ? 1 : 2);
+  const tier = (p) => (p.nReady || p.busy.length ? 0 : p.done.length ? 1 : 2);
   const order = [...projects.values()].sort((a, b) =>
     tier(a) - tier(b) || (tier(a) === 2 ? b.at - a.at : a.name.localeCompare(b.name)));
   const paint = (p) => {
@@ -1623,10 +1653,12 @@ function renderMini(groups) {
     sec.primary = p.closed.length ? 'closed' : 'archived';
     sec.paint();
     const info = $('.mini-pinfo', sec.head);
-    // what the line would otherwise hide: who is working while it is folded, or that it only needs you
-    const onlyReady = p.ready && !p.busy.length && !p.done.length;
-    info.dataset.tone = onlyReady ? 'ready' : 'busy';
-    set(info, onlyReady ? `${p.ready} need${p.ready === 1 ? 's' : ''} you` : sec.dataset.open !== 'true' && p.busy.length ? `${p.busy.length} working` : '');
+    // what the line would otherwise hide: folded, who needs you or else who is working; open, that it
+    // only needs you when those are shown only at the top (an empty project otherwise)
+    const folded = sec.dataset.open !== 'true';
+    const needs = p.nReady && (folded || (!inProjects && !p.busy.length && !p.done.length));
+    info.dataset.tone = needs ? 'ready' : 'busy';
+    set(info, needs ? `${p.nReady} need${p.nReady === 1 ? 's' : ''} you` : folded && p.busy.length ? `${p.busy.length} working` : '');
     for (const k of MINI_PARTS) {
       const sub = sec.subs[k], word = { done: 'finished', closed: 'closed', archived: 'archived' }[k];
       sub.hidden = !p[k].length;
@@ -1657,6 +1689,7 @@ function renderMini(groups) {
   placeInOrder($(':scope > .mini-rows', others), rest.map(paint));
   for (const [key, sec] of miniList.projects) if (!projects.has(key)) { sec.remove(); miniList.projects.delete(key); }
   for (const [id, row] of miniList.rows) if (!seen.has(id)) { row.remove(); miniList.rows.delete(id); }
+  for (const [id, row] of miniList.projRows) if (!seenProj.has(id)) { row.remove(); miniList.projRows.delete(id); }
   for (const [id, row] of miniList.closedRows) if (!closedSeen.has(id)) { row.remove(); miniList.closedRows.delete(id); }
   $('.mini-closedhint', miniList).hidden = !miniClosed.failed;
   loadMiniClosed();
