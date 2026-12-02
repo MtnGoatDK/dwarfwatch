@@ -219,6 +219,15 @@
   .dock-item:hover, .dock-item:focus-visible { background: #2c231d; outline: none; }
   .dock-check { flex: none; width: 1em; color: #c8962c; }
   .dock-mhint { margin: 6px 8px 2px; max-width: 230px; color: #8a7d6e; font-size: 11px; }
+  .dock-saved { display: flex; align-items: center; }
+  .dock-saved .dock-item { flex: 1; min-width: 0; }
+  .dock-del { flex: none; padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: #8a7d6e; font: 11px system-ui, sans-serif; cursor: pointer; opacity: 0; }
+  .dock-saved:hover .dock-del, .dock-del:focus-visible { opacity: 1; }
+  .dock-del:hover, .dock-del:focus-visible { background: #3a2e24; color: #ff9b8a; outline: none; }
+  .dock-name {
+    box-sizing: border-box; width: calc(100% - 8px); margin: 3px 4px; padding: 4px 8px; border: 1px solid #c8962c; border-radius: 6px;
+    background: #120e0b; color: #f3e9dc; font: inherit; outline: none;
+  }
   .mini-sec { margin: 0; }
   .mini-sec[hidden] { display: none; }
   .mini-head {
@@ -4606,19 +4615,46 @@ function initDock() {
 
   let saved = null;
   try { saved = JSON.parse(store.get(DOCK_KEY) || 'null'); } catch { /* none */ }
-  quietly(() => {
-    if (saved) {
-      try { dock.fromJSON(saved); } catch (err) { console.warn('could not restore the layout:', err); saved = null; dock.clear(); }
-    }
-    // the first time: the view you had before the dock
-    if (!saved || !dock.panels.length) fillDock(splitOn ? 'split' : miniOn ? 'list' : 'mine');
-    const c = dock.getPanel('chat'); // no chat is open yet
-    if (c) { rememberChatSpot(c); c.api.close(); }
-  });
-  if (dock.getPanel('ledger')) openLedger(); // open as it was left
-  syncDock();
-  placeChat();
+  // the first time: the view you had before the dock
+  applyLayout(saved, splitOn ? 'split' : miniOn ? 'list' : 'mine');
 }
+
+// A layout from toJSON (the last one, or one you saved), else the preset. The ledger follows the layout;
+// the chat stays as it is (open, it gets its panel where the layout has it; closed, that spot is kept for it).
+function applyLayout(layout, fallback = 'mine') {
+  quietly(() => {
+    let ok = false;
+    if (layout) {
+      try { dock.fromJSON(layout); ok = dock.panels.length > 0; } catch (err) { console.warn('could not apply the layout:', err); }
+    }
+    if (!ok) fillDock(fallback);
+    const c = dock.getPanel('chat');
+    if (c && (chatPanel.hidden || !chatDock)) { rememberChatSpot(c); c.api.close(); }
+    else if (!c && !chatPanel.hidden && chatDock) addDockPanel('chat');
+  });
+  if (dock.getPanel('ledger')) { if (ledgerPanel.hidden) openLedger(); } else closeLedger(true);
+  syncDock();
+  placeChat(); // a chat over the mine goes back there
+  saveDock();
+}
+
+// Layouts you saved by name: [{ name, layout }], by name. (The overlay app's WebView and a browser tab
+// each have their own storage, so each has its own.)
+const DOCK_SAVED_KEY = 'dwarfwatch-dock-layouts';
+function savedLayouts() {
+  try { const a = JSON.parse(store.get(DOCK_SAVED_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string' && x.layout) : []; } catch { return []; }
+}
+function writeSavedLayouts(list) {
+  list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  store.set(DOCK_SAVED_KEY, JSON.stringify(list));
+}
+// the same name (any case) replaces it
+function saveLayout(name) {
+  name = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!name) return;
+  writeSavedLayouts([...savedLayouts().filter((x) => x.name.toLowerCase() !== name.toLowerCase()), { name, layout: dock.toJSON() }]);
+}
+function deleteLayout(name) { writeSavedLayouts(savedLayouts().filter((x) => x.name !== name)); }
 
 // The list's state follows its panel: open, it loads the closed sessions and hides the names in the bar.
 function syncDock() {
@@ -4733,7 +4769,38 @@ function toggleDockMenu() {
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
     item('Sessions alone', null, () => applyPreset('list')),
-    item('Sessions beside the mine', null, () => applyPreset('split')),
+    item('Sessions beside the mine', null, () => applyPreset('split')));
+  const mine = savedLayouts();
+  if (mine.length) m.append(make('div', 'dock-mhead', 'Saved'));
+  for (const x of mine) {
+    const row = make('div', 'dock-saved');
+    const del = make('button', 'dock-del', '✕');
+    del.type = 'button';
+    del.title = `Delete the layout "${x.name}"`;
+    del.setAttribute('aria-label', del.title);
+    del.addEventListener('click', () => { deleteLayout(x.name); closeDockMenu(); toggleDockMenu(); });
+    row.append(item(x.name, null, () => applyLayout(x.layout)), del);
+    m.append(row);
+  }
+  // Save this layout…: the item turns into a name box (Enter saves)
+  const save = item('Save this layout…', null, () => {});
+  save.addEventListener('click', (e) => {
+    e.stopImmediatePropagation();
+    const box = make('input', 'dock-name');
+    box.type = 'text';
+    box.placeholder = 'Name, then Enter';
+    box.maxLength = 60;
+    box.setAttribute('aria-label', 'Name for this layout');
+    box.addEventListener('keydown', (k) => {
+      if (k.key !== 'Enter') return;
+      k.preventDefault();
+      saveLayout(box.value);
+      closeDockMenu();
+    });
+    save.replaceWith(box);
+    box.focus();
+  }, true);
+  m.append(save,
     make('p', 'dock-mhint', 'Drag a tab to move it: onto an edge to split, onto another tab bar to stack them. Right-click a tab to maximize it.'));
   document.body.append(m);
   const r = $('.ov-layout', overlayBar).getBoundingClientRect();

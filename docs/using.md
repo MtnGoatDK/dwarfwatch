@@ -66,8 +66,12 @@ Its views are panels you arrange like an editor's tool windows: **Mine**, **Sess
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
-ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. The layout is
-remembered, separately for the overlay app and a `?overlay=1` tab. When the window is resized, the widest
+ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. **Save this
+layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
+under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
+layout opens or closes the Ledger as it was; an open chat keeps its panel, in the layout's spot for it.
+The current layout is remembered too. Both are kept in the window's own browser storage, so the overlay
+app and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
 The pop-out window (from the full page) keeps the simpler views: **☰** for just the list, **⛏** for the
