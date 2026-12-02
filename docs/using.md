@@ -93,6 +93,10 @@ codes are taken out, and very long output keeps its start and its end. Sessions 
 desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
+When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
+doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
+desktop app's list, so it works for every kind of session.
+
 The **◨** button docks the chat at the side instead (remembered): the overlay window then widens to make
 room and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
 Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the

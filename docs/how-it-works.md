@@ -28,6 +28,11 @@ and removed; its diff comes from the patch Claude Code keeps with the result (`s
 by `/api/chat/patch` only when you open it. Any other call's result (the `tool_result` Claude got back,
 at most 16 KB of it: the first 4 KB and the end) is kept the same way and served by `/api/chat/output`.
 
+The task list comes with the chat, worked out from the calls that change it once each went through: the
+CLI's `TaskCreate` and `TaskUpdate` (and the older `TodoWrite`), and the Claude desktop app's
+`update_plan` and `wrap_up`. Those tools' inputs are not documented as a format, so a change to them could
+leave the list behind; the tests pin down what is understood.
+
 ## Sessions Dwarfwatch runs
 
 Sessions started or continued from **＋ New session** run through the Claude Code CLI in its stream-json

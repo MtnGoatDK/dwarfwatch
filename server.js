@@ -326,7 +326,63 @@ let chatGens = 0;
 // none), served one by one by /api/chat/image so the chat itself stays small.
 // patches and outputs: message number -> a finished tool call's diff or what it returned, served by
 // /api/chat/patch and /api/chat/output when you open the call, likewise.
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map(), outputs: new Map() });
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map(), outputs: new Map(), tasks: [], taskCalls: new Map() });
+
+// Claude's task list, as the chat shows it: [{ text, status: 'pending' | 'in_progress' | 'completed', active?,
+// id? }], kept up to date from the calls that change it (taskCalls: tool call id -> { name, input } until its
+// result comes). Three kinds are read:
+// - the CLI's TaskCreate ({ subject, activeForm }; the id comes back as toolUseResult.task.id, or in the
+//   result's "Task #3 created") and TaskUpdate ({ taskId, status, subject?, activeForm? }; "deleted" removes
+//   it). A list whose tasks are all done starts again with the next TaskCreate, as a new piece of work;
+// - the older TodoWrite ({ todos: [{ content, status, activeForm }] }), the whole list each time;
+// - the Claude desktop app's task list (update_plan: { items: [{ content, status }] } replaces it,
+//   { advance: true } completes the step in progress and starts the next pending one, { done: [n] } and
+//   { start: n } go by 1-based number; wrap_up, which the app says "checks off the task list", completes
+//   every step).
+// Returns whether the list changed. Text is clipped and the list kept to TASKS_MAX.
+const TASK_TOOLS = /^(TaskCreate|TaskUpdate|TodoWrite|mcp__ccd_turn__update_plan|mcp__ccd_turn__wrap_up)$/;
+const TASK_STATES = ['pending', 'in_progress', 'completed'];
+const TASKS_MAX = 50;
+function taskStep(tasks, name, input, result, content) {
+  const before = JSON.stringify(tasks);
+  const inp = input && typeof input === 'object' ? input : {};
+  const item = (text, status, active) => {
+    const t = { text: clip(text, 200), status: TASK_STATES.includes(status) ? status : 'pending' };
+    if (typeof active === 'string' && active.trim()) t.active = clip(active, 200);
+    return t;
+  };
+  const replace = (list) => tasks.splice(0, tasks.length, ...list.slice(0, TASKS_MAX));
+  const inProgress = () => tasks.findIndex((t) => t.status === 'in_progress');
+  if (name === 'TaskCreate' && typeof inp.subject === 'string' && inp.subject.trim()) {
+    const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.text) || '').join(' ') : '';
+    const id = result && result.task && result.task.id != null ? String(result.task.id) : ((/Task #(\w+)/.exec(said) || [])[1] || '');
+    if (tasks.length && tasks.every((t) => t.status === 'completed')) replace([]);
+    if (tasks.length < TASKS_MAX) tasks.push({ ...item(inp.subject, 'pending', inp.activeForm), ...(id ? { id } : {}) });
+  } else if (name === 'TaskUpdate' && inp.taskId != null) {
+    const k = tasks.findIndex((t) => t.id === String(inp.taskId));
+    if (k >= 0 && inp.status === 'deleted') tasks.splice(k, 1);
+    else if (k >= 0) {
+      if (TASK_STATES.includes(inp.status)) tasks[k].status = inp.status;
+      if (typeof inp.subject === 'string' && inp.subject.trim()) tasks[k].text = clip(inp.subject, 200);
+      if (typeof inp.activeForm === 'string' && inp.activeForm.trim()) tasks[k].active = clip(inp.activeForm, 200);
+    }
+  } else if (name === 'TodoWrite' && Array.isArray(inp.todos)) {
+    replace(inp.todos.filter((t) => t && typeof t.content === 'string').map((t) => item(t.content, t.status, t.activeForm)));
+  } else if (name === 'mcp__ccd_turn__update_plan') {
+    if (Array.isArray(inp.items)) replace(inp.items.filter((t) => t && typeof t.content === 'string').map((t) => item(t.content, t.status)));
+    for (const n of Array.isArray(inp.done) ? inp.done : []) if (tasks[n - 1]) tasks[n - 1].status = 'completed';
+    if (Number.isInteger(inp.start) && tasks[inp.start - 1]) tasks[inp.start - 1].status = 'in_progress';
+    if (inp.advance === true) {
+      const k = inProgress();
+      if (k >= 0) tasks[k].status = 'completed';
+      const next = tasks.findIndex((t, i) => i > k && t.status === 'pending');
+      if (next >= 0) tasks[next].status = 'in_progress';
+    }
+  } else if (name === 'mcp__ccd_turn__wrap_up') {
+    for (const t of tasks) t.status = 'completed';
+  }
+  return JSON.stringify(tasks) !== before;
+}
 const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\n…' : t);
 // A slash command you typed: the entry starts with its tags (the command's message may come before or after
 // its name; Dwarfwatch's own /model and /effort changes write it after). Only at the start, so a prompt that
@@ -371,6 +427,7 @@ function chatIngest(c, line) {
         const call = { kind: 'tool', id: String(b.id), tool: String(b.name || '').replace(/^mcp__(.+?)__/, '$1: '), detail: describe(b.input), state: 'running', at };
         c.tools.set(b.id, call);
         push(call);
+        if (TASK_TOOLS.test(String(b.name))) c.taskCalls.set(String(b.id), { name: String(b.name), input: b.input });
       }
     }
     return;
@@ -394,6 +451,12 @@ function chatIngest(c, line) {
         // anything else: what it returned (a command's output, an error), likewise fetched when you open it
         const out = call && !patch && outputOf(b.content);
         if (out && c.messages.includes(call)) { call.out = out.lines; c.outputs.set(call.n, out); }
+        // a change to Claude's task list, once it went through
+        const task = c.taskCalls.get(String(b.tool_use_id));
+        if (task) {
+          c.taskCalls.delete(String(b.tool_use_id));
+          if (!b.is_error && taskStep(c.tasks, task.name, task.input, d.toolUseResult, b.content)) c.changed = true;
+        }
       } else if (b.type === 'text' && typeof b.text === 'string') {
         texts.push(b.text);
       } else if (b.type === 'image') {
@@ -475,7 +538,7 @@ async function chatOf(sessionId, haveVersion) {
   const control = controlOf(sessionId);
   if (!c) return { version: -1, gen: 0, control, messages: [] };
   return haveVersion === c.version ? { version: c.version, gen: c.gen, control, same: true }
-    : { version: c.version, gen: c.gen, control, messages: c.messages };
+    : { version: c.version, gen: c.gen, control, messages: c.messages, tasks: c.tasks };
 }
 
 // One image of a message in the chat, as { type, body }, or null. gen must be the chat's current one, since
@@ -2224,7 +2287,7 @@ function start() {
 if (require.main === module) start();
 
 module.exports = {
-  pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, readChat,
+  pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, shortName, cleanTitle, NAMES_FILE,

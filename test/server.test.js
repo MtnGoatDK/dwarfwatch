@@ -478,6 +478,60 @@ test('output: a finished tool call keeps what it returned, without colour codes,
   assert.ok(!JSON.stringify(c.messages).includes('12 tests'), 'the chat itself carries only the line count');
 });
 
+test("tasks: Claude's task list, from the CLI's task tools, TodoWrite and the desktop app's list", () => {
+  const states = (tasks) => tasks.map((t) => `${t.status}:${t.text}`);
+  const ok = (id, content, extra = {}) => user([{ type: 'tool_result', tool_use_id: id, content }], extra);
+
+  // the CLI: TaskCreate (its id comes back with the result), TaskUpdate by id; failed calls change nothing
+  let c = dw.freshChat();
+  for (const e of [
+    assistant([toolUse('c1', 'TaskCreate', { subject: 'Fix the build', activeForm: 'Fixing the build' })], { id: 'a1' }),
+    ok('c1', 'Task #1 created successfully: Fix the build', { toolUseResult: { task: { id: '1', subject: 'Fix the build' } } }),
+    assistant([toolUse('c2', 'TaskCreate', { subject: 'Run the tests' })], { id: 'a2' }),
+    ok('c2', 'Task #2 created successfully: Run the tests'), // no toolUseResult: the id from the text
+    assistant([toolUse('u1', 'TaskUpdate', { taskId: '1', status: 'in_progress' })], { id: 'a3' }),
+    ok('u1', 'Updated task #1 status'),
+    assistant([toolUse('u2', 'TaskUpdate', { taskId: '2', status: 'completed' })], { id: 'a4' }),
+    user([{ type: 'tool_result', tool_use_id: 'u2', content: 'No such task', is_error: true }]),
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  assert.deepEqual(c.tasks, [
+    { text: 'Fix the build', status: 'in_progress', active: 'Fixing the build', id: '1' },
+    { text: 'Run the tests', status: 'pending', id: '2' },
+  ]);
+  const tasks = c.tasks;
+  dw.taskStep(tasks, 'TaskUpdate', { taskId: '2', status: 'deleted' });
+  dw.taskStep(tasks, 'TaskUpdate', { taskId: '1', status: 'completed', subject: 'Fix the build on CI' });
+  assert.deepEqual(states(tasks), ['completed:Fix the build on CI']);
+  assert.equal(dw.taskStep(tasks, 'TaskUpdate', { taskId: '9', status: 'completed' }), false, 'no such task');
+  dw.taskStep(tasks, 'TaskCreate', { subject: 'Next piece of work' }, { task: { id: '3' } });
+  assert.deepEqual(states(tasks), ['pending:Next piece of work'], 'all done: a new list starts');
+
+  // TodoWrite: the whole list each time
+  const todo = [];
+  dw.taskStep(todo, 'TodoWrite', { todos: [{ content: 'a', status: 'completed', activeForm: 'Doing a' }, { content: 'b', status: 'weird' }] });
+  assert.deepEqual(todo, [{ text: 'a', status: 'completed', active: 'Doing a' }, { text: 'b', status: 'pending' }]);
+
+  // the desktop app's list: items, advance, done/start by number, and wrap_up checks it all off
+  const plan = [];
+  const step = (input) => dw.taskStep(plan, 'mcp__ccd_turn__update_plan', input);
+  step({ items: [{ content: 'Look', status: 'in_progress' }, { content: 'Build', status: 'pending' }, { content: 'Test', status: 'pending' }], scope: 'first_task' });
+  step({ advance: true });
+  assert.deepEqual(states(plan), ['completed:Look', 'in_progress:Build', 'pending:Test']);
+  step({ done: [2], start: 3 });
+  assert.deepEqual(states(plan), ['completed:Look', 'completed:Build', 'in_progress:Test']);
+  step({ done: [7], start: 0 });
+  assert.equal(plan.length, 3, 'numbers out of range change nothing');
+  step({ items: [{ content: 'Look', status: 'completed' }, { content: 'Report', status: 'pending' }] });
+  dw.taskStep(plan, 'mcp__ccd_turn__wrap_up', { recap: 'done' });
+  assert.deepEqual(states(plan), ['completed:Look', 'completed:Report']);
+
+  // kept short
+  const many = [];
+  dw.taskStep(many, 'TodoWrite', { todos: Array.from({ length: 80 }, (_, i) => ({ content: 'x'.repeat(300) + i, status: 'pending' })) });
+  assert.equal(many.length, 50);
+  assert.equal(many[0].text.length, 200);
+});
+
 test('http: the Claude CLI is checked before a session starts, and its problems are said plainly', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -960,6 +1014,7 @@ test('http: a finished session can be read, read-only, with its tool output; onl
     const c = JSON.parse(res.body);
     assert.deepEqual(c.control, { driven: false, canSend: false, closed: true }, 'not running anywhere: it can be continued');
     assert.deepEqual(c.messages.map((m) => m.kind), ['user', 'tool', 'assistant']);
+    assert.deepEqual(c.tasks, [], 'the task list comes with the chat');
     const out = await request(port, { url: `/api/chat/output?id=${id}&g=${c.gen}&n=${c.messages[1].n}`, host });
     assert.deepEqual(JSON.parse(out.body), { text: '1 failed', cut: 0 });
 

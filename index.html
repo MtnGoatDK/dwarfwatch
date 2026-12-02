@@ -529,6 +529,25 @@
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
   .ch-stop, .ch-resume { padding: 2px 10px; }
+  /* Claude's task list: one line with where it is, opening into the whole checklist */
+  .ch-tasks { border-top: 1px solid #2c231d; font-size: 12px; color: #b3a594; }
+  .ch-tasks[hidden] { display: none; }
+  .ch-tasks > summary {
+    display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px 12px; cursor: pointer; list-style: none; white-space: nowrap;
+  }
+  .ch-tasks > summary::-webkit-details-marker { display: none; }
+  .ch-tasks > summary:hover { background: #221a14; }
+  .ch-tasks[open] .ch-fold::after { content: "▾"; }
+  .ch-tasks > summary b { flex: none; color: #d8c9b4; font-weight: 600; }
+  .ch-tasks > summary .ch-detail { color: #8fc0ff; }
+  .ch-tasks ol { list-style: none; margin: 0; padding: 0 12px 8px 30px; max-height: 32vh; overflow: auto; }
+  .ch-tasks li { position: relative; padding: 2px 0; overflow-wrap: anywhere; }
+  .ch-tasks li::before { position: absolute; left: -17px; width: 12px; text-align: center; }
+  .ch-tasks li[data-s="pending"]::before { content: "○"; color: #6b5f52; }
+  .ch-tasks li[data-s="in_progress"] { color: #f3e9dc; }
+  .ch-tasks li[data-s="in_progress"]::before { content: "●"; color: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite; }
+  .ch-tasks li[data-s="completed"] { color: #8a7d6e; text-decoration: line-through; text-decoration-color: #4a3a2c; }
+  .ch-tasks li[data-s="completed"]::before { content: "✓"; color: #3ddc97; }
   .ch-ask { padding-bottom: 4px; }
   .ch-ask:empty { display: none; }
   .ch-askcard { margin: 8px 12px; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
@@ -1462,6 +1481,7 @@ const chatPanel = (() => {
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-ask"></div></div>' +
     '<div class="ch-bottom">' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
+      '<details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
@@ -1490,6 +1510,9 @@ const chatPanel = (() => {
   takePastes(box, chatAtt);
   $('.ch-attachbtn', el).addEventListener('click', () => pickImages(chatAtt));
   takeDrops(el);
+  const tasks = $('.ch-tasks', el);
+  tasks.open = store.get('dwarfwatch-tasks-open') === '1'; // open or not, the same for every session
+  tasks.addEventListener('toggle', () => store.set('dwarfwatch-tasks-open', tasks.open ? '1' : ''));
   $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
   $('.ch-resume', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -1637,6 +1660,7 @@ function openChat(id, fromCard, meta) {
     $('.ch-list', chatPanel).replaceChildren();
     $('.ch-ask', chatPanel).replaceChildren();
     $('.ch-jump', chatPanel).hidden = true;
+    renderTasks(null);
   }
   if (meta) chat.meta = meta;
   showNewView(false);
@@ -1683,7 +1707,7 @@ async function loadChat() {
   try {
     const res = await fetch('/api/chat?id=' + encodeURIComponent(id) + (chat.version === null ? '' : '&v=' + chat.version), { cache: 'no-store' });
     if (id !== chat.id) return; // switched to another session meanwhile
-    if (res.status === 404) { chat.control = null; renderControl(null); chatNote('This session is no longer running.'); return; }
+    if (res.status === 404) { chat.control = null; renderControl(null); renderTasks(null); chatNote('This session is no longer running.'); return; }
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     if (id !== chat.id) return;
@@ -1702,6 +1726,7 @@ async function loadChat() {
       return;
     }
     renderChat(data.messages || []);
+    renderTasks(data.tasks);
   } catch {
     if (id === chat.id) chatNote('Could not reach the server.');
   } finally {
@@ -2338,6 +2363,27 @@ async function loadRecent(box, folders) {
       box.append(b);
     }
   }
+}
+
+// Claude's task list (see taskStep in server.js), hidden while there is none: the line says how far it is and
+// what is being done now; open, every task with its state.
+function renderTasks(list) {
+  const box = $('.ch-tasks', chatPanel);
+  const tasks = Array.isArray(list) ? list : [];
+  box.hidden = !tasks.length;
+  if (!tasks.length) return;
+  const done = tasks.filter((t) => t.status === 'completed').length;
+  const now = tasks.find((t) => t.status === 'in_progress');
+  const sum = $('summary', box);
+  sum.replaceChildren(make('span', 'ch-fold'), make('b', '', `Tasks ${done} of ${tasks.length} done`));
+  if (now) sum.append(make('span', 'ch-detail', now.active || now.text));
+  sum.title = "Claude's task list: click to show or hide it";
+  $('ol', box).replaceChildren(...tasks.map((t) => {
+    const li = make('li', '', t.status === 'in_progress' && t.active ? t.active : t.text);
+    li.dataset.s = t.status;
+    li.title = t.text + ' · ' + ({ pending: 'to do', in_progress: 'in progress', completed: 'done' }[t.status] || '');
+    return li;
+  }));
 }
 
 function clearChat() {
