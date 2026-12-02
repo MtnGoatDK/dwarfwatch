@@ -27,6 +27,23 @@ for you (their dwarf climbs up to the surface with a green "!").
 - **Sits in a corner:** a small always-on-top window (Windows), a mini list for small screens, or a normal
   window. Days and nights follow your working hours.
 
+## Screenshots
+
+![The mine with a session's conversation docked beside it: an edit's diff, a table and Claude's task list](docs/screenshots/chat.png)
+
+Any session's conversation sits beside the mine, with its edits as diffs and Claude's task list. Sessions
+Dwarfwatch runs for you ask here when they need you:
+
+| Approve a plan | Allow an edit | Answer Claude's questions |
+|---|---|---|
+| ![A plan to approve, with the mode to carry on in](docs/screenshots/plan.png) | ![A permission card showing the edit as a diff](docs/screenshots/permission.png) | ![Claude's questions with options to pick](docs/screenshots/questions.png) |
+
+| The ledger | Start or continue a session |
+|---|---|
+| ![Tokens and cost per day and per project](docs/screenshots/ledger.png) | ![Starting Claude in a folder, or picking up a recent session](docs/screenshots/new-session.png) |
+
+The sessions in these screenshots are made up.
+
 ## Download (Windows)
 
 1. Install [Node.js](https://nodejs.org) 18 or later, if you don't have it.
