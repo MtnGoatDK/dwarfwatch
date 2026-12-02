@@ -679,13 +679,14 @@ test('chat: prompts, replies and tool calls, in order and each once', () => {
     ['note', 'Conversation compacted'],
     ['event', '<task-notification>agent done</task-notification>'],
     ['tool', 'Edit b.js stopped'],
+    ['thinking', 'hm'],
     ['note', 'Interrupted'],
     ['user', 'this quotes <command-name>/x</command-name> mid-text'],
     ['user', '/review 1'],
     ['user', '/model sonnet'],
     ['note', 'Set model to sonnet (claude-sonnet-5-5)'],
   ]);
-  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 'each message numbered once');
+  assert.deepEqual(c.messages.map((m) => m.n), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 'each message numbered once');
 });
 
 test('chat: only the latest messages are kept, read incrementally from the file', async () => {

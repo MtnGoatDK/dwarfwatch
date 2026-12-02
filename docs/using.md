@@ -93,6 +93,9 @@ codes are taken out, and very long output keeps its start and its end. Sessions 
 desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
+Claude's thinking, where the transcript has it (most thinking is written without its text), shows as a
+quiet **Thinking** line that opens into it.
+
 **Click the title** to rename a session (any session; Enter saves, Escape doesn't). Your name wins over the
 Claude app's and Dwarfwatch's own; an empty one gives theirs back. A finished session has **Archive** next
 to Continue here: it leaves the list of sessions to continue, and **Archived** in that list shows them (with

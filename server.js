@@ -423,6 +423,8 @@ function chatIngest(c, line) {
     for (const b of blocks) {
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         push({ kind: 'assistant', text: cut(b.text.trim()), at });
+      } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+        push({ kind: 'thinking', text: cut(b.thinking.trim()), at }); // most are written empty: those are left out
       } else if (b.type === 'tool_use' && !c.tools.has(b.id)) {
         const call = { kind: 'tool', id: String(b.id), tool: String(b.name || '').replace(/^mcp__(.+?)__/, '$1: '), detail: describe(b.input), state: 'running', at };
         c.tools.set(b.id, call);
