@@ -69,6 +69,22 @@
     return { day: d.getDay(), time: String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') };
   }
 
+  // --- the clock --------------------------------------------------------------------
+  // Times show on a 24-hour clock unless the settings ask for 12 hours.
+  // A time as typed ("9", "9:30", "930", "09.30", "1715") as "HH:MM", or '' when it is not one.
+  function parseHM(text) {
+    const m = /^\s*(\d{1,2})(?:[:.]?(\d{2}))?\s*$/.exec(String(text || ''));
+    if (!m) return '';
+    const h = Number(m[1]), min = Number(m[2] || 0);
+    return h < 24 && min < 60 ? String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0') : '';
+  }
+  // "HH:MM" as the clock shows it: as it is on 24 hours, "9:30 AM" on 12
+  function fmtHM(hm, twelve) {
+    if (!twelve || !/^\d\d:\d\d$/.test(hm)) return hm;
+    const h = Number(hm.slice(0, 2));
+    return ((h + 11) % 12 + 1) + hm.slice(2) + (h < 12 ? ' AM' : ' PM');
+  }
+
   // --- the hotkey -------------------------------------------------------------------
   // A key press as the overlay app names hotkeys ("Ctrl+Alt+K", "Win+Shift+F9"), or '' for one it can't
   // use: it needs a modifier, and a letter, digit, function key or one of a few named keys.
@@ -623,7 +639,7 @@
 
   return {
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
-    resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
+    resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf, parseHM, fmtHM,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
     MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt,
     CHAT_GAP_MS, chatUnits, renderMarkdown,

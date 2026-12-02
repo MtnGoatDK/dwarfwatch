@@ -264,6 +264,18 @@ test('settings: reset times typed in from the Claude app, and back again', () =>
   assert.deepEqual(DW.weekdayTime(new Date(2026, 11, 7, 8, 5).toISOString()), { day: 1, time: '08:05' });
 });
 
+test('settings: times typed on a 24-hour clock, and shown on either clock', () => {
+  for (const [typed, hm] of [['9', '09:00'], ['9:30', '09:30'], ['930', '09:30'], ['09.30', '09:30'], ['1715', '17:15'], [' 0:05 ', '00:05'], ['23:59', '23:59']]) {
+    assert.equal(DW.parseHM(typed), hm, typed);
+  }
+  for (const bad of ['', '24:00', '12:60', '9:3', 'noon', '123456']) assert.equal(DW.parseHM(bad), '', bad);
+  assert.equal(DW.fmtHM('17:15', false), '17:15');
+  assert.equal(DW.fmtHM('17:15', true), '5:15 PM');
+  assert.equal(DW.fmtHM('00:05', true), '12:05 AM');
+  assert.equal(DW.fmtHM('12:00', true), '12:00 PM');
+  assert.equal(DW.fmtHM('09:30', true), '9:30 AM');
+});
+
 test('settings: a key press as the overlay app names hotkeys', () => {
   const k = (code, mods = {}) => DW.hotkeyOf({ code, ...mods });
   assert.equal(k('KeyD', { metaKey: true, shiftKey: true }), 'Win+Shift+D');

@@ -792,11 +792,12 @@
   .st-row > .st-what { color: #b3a594; min-width: 72px; }
   .st-check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   .st-check input { accent-color: #c8962c; width: 15px; height: 15px; margin: 0; }
-  .st-body input[type="number"], .st-body input[type="time"], .st-body select {
+  .st-body input[type="number"], .st-body input[type="time"], .st-body input.hm, .st-body select {
     padding: 3px 6px; border-radius: 6px; border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc;
     font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .st-body input[type="number"] { width: 4.2em; }
+  .st-body input.hm { width: 4.2em; font-variant-numeric: tabular-nums; }
   .st-body input:focus-visible, .st-body select:focus-visible { outline: none; border-color: #c8962c; }
   .st-key { font: 600 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #f3e9dc; background: #241b14;
     border: 1px solid #4a3a2c; border-radius: 5px; padding: 2px 7px; }
@@ -815,7 +816,7 @@
   .sc-day input:focus-visible + span { outline: 2px solid #f5c542; outline-offset: 1px; }
   .sc-windows { display: grid; gap: 6px; }
   .sc-window { display: flex; align-items: center; gap: 6px; }
-  .sc-window input[type="time"] {
+  .sc-window input[type="time"], .sc-window input.hm {
     background: #1b1511; color: #f3e9dc; border: 1px solid #4a3a2c; border-radius: 5px; padding: 3px 6px; font: inherit; color-scheme: dark;
   }
   .sc-window .sc-what { color: #b3a594; min-width: 64px; }
@@ -957,7 +958,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
   MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt, renderMarkdown, hunksOf, patchStats, renderPatch,
-  resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf,
+  resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf, parseHM, fmtHM,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -965,6 +966,24 @@ const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
+
+// --- the clock: 24 hours unless the settings ask for 12 --------------------------
+let clock12 = store.get('dwarfwatch-clock') === '12';
+const hourCycle = () => (clock12 ? 'h12' : 'h23'); // (not hour12: false, which shows midnight as 24:00 in some locales)
+const fmtTime = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: hourCycle() });
+const fmtDateTime = (d) => d.toLocaleDateString() + ' ' + fmtTime(d);
+// A time field holding "HH:MM": the browser's own on a 12-hour clock, typed text on 24 hours (the browser's
+// follows the system locale, which may be 12 hours). Read it with hmOf.
+function timeField(doc, value, label) {
+  const t = doc.createElement('input');
+  t.ariaLabel = label;
+  if (clock12) { t.type = 'time'; t.value = value; return t; }
+  Object.assign(t, { type: 'text', value, placeholder: 'HH:MM', inputMode: 'numeric', maxLength: 5, size: 5, className: 'hm' });
+  t.title = 'A time on the 24-hour clock, like 08:30 or 17:15';
+  t.addEventListener('blur', () => { const hm = parseHM(t.value); if (hm) t.value = hm; });
+  return t;
+}
+const hmOf = (t) => (t.type === 'time' ? t.value : parseHM(t.value));
 
 // --- cards (keyed, so animations are not restarted every second) ----------------
 
@@ -1048,7 +1067,7 @@ function renderCard(el, s, now, contextWindow) {
   detailEl.title = detail;
   const since = sinceOf(s);
   set($('.age', el), fmtAge(now - since));
-  $('.age', el).title = (state === 'busy' ? 'Working since ' : 'Idle since ') + new Date(since).toLocaleString();
+  $('.age', el).title = (state === 'busy' ? 'Working since ' : 'Idle since ') + fmtDateTime(new Date(since));
 
   const quiet = $('.quiet', el);
   const silentFor = s.activity ? now - s.activity.at : 0;
@@ -1303,7 +1322,7 @@ function makeOverlayUsage(doc) {
 const resetText = (iso, weekly) => {
   if (!iso) return 'not started';
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = fmtTime(d);
   return 'Resets ' + (weekly ? d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time : 'at ' + time);
 };
 
@@ -1323,7 +1342,7 @@ function renderUsage(u) {
   if (overlayUsage) overlayUsage.dataset.stale = String(stale);
   hint.hidden = !stale;
   if (stale) set(hint, `Last reading ${fmtAge(age).split(' ')[0]} ago: update it in ⚙ Settings to keep the meters right.`);
-  const note = `Estimated from this PC's Claude transcripts, from a reading of the Claude app ${fmtAge(age).split(' ')[0]} ago (${new Date(u.calibratedAt).toLocaleString()}). ` +
+  const note = `Estimated from this PC's Claude transcripts, from a reading of the Claude app ${fmtAge(age).split(' ')[0]} ago (${fmtDateTime(new Date(u.calibratedAt))}). ` +
     'Usage from other devices or claude.ai in a browser is not included, so it drifts: type in a new reading in ⚙ Settings now and then.';
   if (!box.children.length) {
     for (const [key, label] of USAGE_ROWS) {
@@ -3088,12 +3107,12 @@ function make(tag, cls, text) {
   return e;
 }
 function fmtWhen(at) {
-  const d = new Date(at), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const d = new Date(at), time = fmtTime(d);
   return d.toDateString() === new Date().toDateString() ? time
     : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time;
 }
 const noteEl = (text) => make('div', 'ch-note', text);
-const sepEl = (at) => make('div', 'ch-sep', fmtWhen(at));
+const sepEl = (at) => { const e = make('div', 'ch-sep', fmtWhen(at)); e.dataset.at = at; return e; };
 
 function messageEl(m, label) {
   if (m.kind === 'user') {
@@ -3123,7 +3142,7 @@ function messageEl(m, label) {
       back.addEventListener('click', () => forkSession({ at: m.rewind, text: m.text }, back));
       wrap.append(back);
     }
-    if (m.at) wrap.append(make('div', 'ch-time', fmtWhen(m.at)));
+    if (m.at) { const t = make('div', 'ch-time', fmtWhen(m.at)); t.dataset.at = m.at; wrap.append(t); }
     return wrap;
   }
   if (m.kind === 'thinking') { // Claude's thinking: one quiet line, opening into it (kept open over redraws)
@@ -3135,14 +3154,14 @@ function messageEl(m, label) {
     const body = make('div', 'ch-reply');
     renderMarkdown(body, m.text);
     d.append(sum, body);
-    if (m.at) d.title = fmtWhen(m.at);
+    if (m.at) { d.title = fmtWhen(m.at); d.dataset.atTitle = m.at; }
     return d;
   }
   if (m.kind === 'assistant') {
     const el = make('div', 'ch-reply');
     if (label) el.append(make('div', 'ch-label', 'Claude'));
     renderMarkdown(el, m.text);
-    if (m.at) el.title = fmtWhen(m.at);
+    if (m.at) { el.title = fmtWhen(m.at); el.dataset.atTitle = m.at; }
     return el;
   }
   // a note, or a turn started by something else (a task notification): its text without the markup
@@ -3540,7 +3559,7 @@ function scheduleSummary(sch) {
   }
   const days = !on.length ? 'no work days' : on.length === 7 ? 'every day'
     : runs.map(([a, b]) => (a === b ? NAMES[a] : NAMES[a] + '–' + NAMES[b])).join(', ');
-  return days + ' · ' + (sch.windows.length ? sch.windows.map(([a, b]) => a + '–' + b).join(', ') : 'always night');
+  return days + ' · ' + (sch.windows.length ? sch.windows.map(([a, b]) => fmtHM(a, clock12) + '–' + fmtHM(b, clock12)).join(', ') : 'always night');
 }
 
 // --- settings ---------------------------------------------------------------------
@@ -3579,7 +3598,7 @@ function openSettings() {
   if (!chatDock) closeChat();
   if (miniOn && overlayBar) setMini(false); // the panel lives over the mine
   const body = $('.st-body', settingsPanel);
-  body.replaceChildren(alertsSection(), usageSection(), hotkeySection(), daySection(), chatSection(), aboutSection());
+  body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(), chatSection(), aboutSection());
   settingsPanel.hidden = false;
   $('.tv-close', settingsPanel).focus();
 }
@@ -3617,12 +3636,36 @@ function alertsSection() {
   return sec;
 }
 
+// 24 hours unless this is turned off. Redraws the times already shown, and the settings' time fields
+// (an hours edit not saved is put back).
+function clockSection() {
+  const sec = stSection('Clock');
+  sec.append(stCheck('24-hour clock (17:15, not 5:15 PM)', !clock12, (on) => setClock12(!on)));
+  return sec;
+}
+function setClock12(on) {
+  clock12 = on;
+  store.set('dwarfwatch-clock', on ? '12' : '24');
+  const at = (v) => (/^\d+$/.test(v) ? Number(v) : v);
+  for (const doc of new Set([document, chatDoc()])) {
+    doc.querySelectorAll('[data-at]').forEach((e) => { e.textContent = fmtWhen(at(e.dataset.at)); });
+    doc.querySelectorAll('[data-at-title]').forEach((e) => { e.title = fmtWhen(at(e.dataset.atTitle)); });
+  }
+  renderUsage(lastUsage);
+  if (!settingsPanel.hidden) {
+    revertSchedule();
+    $('.st-sec[data-k="usage"]', settingsPanel)?.replaceWith(usageSection());
+    $('.st-sec[data-k="day"]', settingsPanel)?.replaceWith(daySection());
+  }
+}
+
 // The reading: what the Claude app shows now for the 5-hour and weekly limits. The fields start from the
 // current estimate, so a small correction is a small edit.
 function usageSection() {
   const now = Date.now(), u = lastUsage;
   const status = make('small', '', u ? `last reading ${fmtAge(now - Date.parse(u.calibratedAt)).split(' ')[0]} ago` : 'off: no reading yet');
   const sec = stSection('Usage meters', status);
+  sec.dataset.k = 'usage';
   const num = (v, max, label) => { const i = make('input'); i.type = 'number'; i.min = '0'; i.max = String(max); i.step = '1'; i.value = v === undefined || v === null ? '' : String(v); i.ariaLabel = label; return i; };
   const fiveIn = u && u.fiveHour.resetsAt ? untilParts(now, u.fiveHour.resetsAt) : { h: '', m: '' };
   const five = num(u ? u.fiveHour.percent : '', 100, '5-hour limit, percent used');
@@ -3633,8 +3676,7 @@ function usageSection() {
   day.ariaLabel = 'weekly limit resets on';
   ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach((name, i) => { const o = make('option', '', name); o.value = String(i); day.append(o); });
   day.value = String(weekAt.day);
-  const time = make('input');
-  time.type = 'time'; time.value = weekAt.time; time.ariaLabel = 'at';
+  const time = timeField(chatDoc(), weekAt.time, 'at');
   const row1 = make('div', 'st-row'), row2 = make('div', 'st-row');
   row1.append(make('span', 'st-what', '5-hour limit'), five, '% used · resets in', fiveH, 'h', fiveM, 'min');
   row2.append(make('span', 'st-what', 'Weekly'), week, '% used · resets', day, 'at', time);
@@ -3653,7 +3695,7 @@ function usageSection() {
   const save = stButton('Save reading', () => {
     const t = Date.now();
     send({ fiveHour: { percent: Number(five.value), resetsAt: resetIn(t, fiveH.value, fiveM.value) },
-      weekly: { percent: Number(week.value), resetsAt: nextWeekday(t, day.value, time.value) } });
+      weekly: { percent: Number(week.value), resetsAt: nextWeekday(t, day.value, hmOf(time) || '00:00') } });
   }, true);
   const bar = make('div', 'sc-bar');
   bar.append(save);
@@ -3731,6 +3773,7 @@ function paintHotkey(m) {
 function daySection() {
   const summary = make('small', '', scheduleSummary(savedSchedule || Mine.DEFAULT_SCHEDULE));
   const sec = stSection('Day and night', summary);
+  sec.dataset.k = 'day';
   const form = make('form', 'sc-form');
   scheduleEditor(form, (sch) => set(summary, scheduleSummary(sch)));
   sec.append(form);
@@ -3936,9 +3979,10 @@ function scheduleEditor(body, onChange) {
   const check = () => {
     const w = [...draft.windows].sort((a, b) => mins(a[0]) - mins(b[0]));
     for (let i = 0; i < w.length; i++) {
-      if (!w[i][0] || !w[i][1]) return 'Fill in both times.';
-      if (mins(w[i][0]) >= mins(w[i][1])) return `${w[i][0]}–${w[i][1]}: the end must be after the start.`;
-      if (i && mins(w[i][0]) <= mins(w[i - 1][1])) return `${w[i - 1][0]}–${w[i - 1][1]} and ${w[i][0]}–${w[i][1]} overlap.`;
+      if (!w[i][0] || !w[i][1]) return clock12 ? 'Fill in both times.' : 'Fill in both times, like 08:30.';
+      const span = ([a, b]) => fmtHM(a, clock12) + '–' + fmtHM(b, clock12);
+      if (mins(w[i][0]) >= mins(w[i][1])) return `${span(w[i])}: the end must be after the start.`;
+      if (i && mins(w[i][0]) <= mins(w[i - 1][1])) return `${span(w[i - 1])} and ${span(w[i])} overlap.`;
     }
     return '';
   };
@@ -3983,11 +4027,8 @@ function scheduleEditor(body, onChange) {
       what.className = 'sc-what';
       what.textContent = draft.windows.length === 1 ? 'Day' : i === 0 ? 'Morning' : i === draft.windows.length - 1 ? 'Afternoon' : 'Then';
       const time = (k) => {
-        const t = document.createElement('input');
-        t.type = 'time';
-        t.value = w[k];
-        t.ariaLabel = what.textContent + (k ? ' ends' : ' starts');
-        t.addEventListener('input', () => { w[k] = t.value; preview(); });
+        const t = timeField(document, w[k], what.textContent + (k ? ' ends' : ' starts'));
+        t.addEventListener('input', () => { w[k] = hmOf(t); preview(); });
         return t;
       };
       const dash = document.createElement('span');
