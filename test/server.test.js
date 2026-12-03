@@ -1668,7 +1668,9 @@ test('server: a project you rename keeps its name, by its repository, and empty 
 });
 
 test('folder: a known folder\'s files and git changes, one file now and at HEAD, nothing outside it', async () => {
-  const repo = path.join(tmp, 'folder-repo');
+  // spelled as git spells it: on Windows the temp folder can come as a short 8.3 name (C:\Users\RUNNER~1),
+  // and git gives the long one
+  const repo = path.join(fs.realpathSync.native(tmp), 'folder-repo');
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
   const git = (...args) => require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo, stdio: 'ignore' });
   git('init', '-q');
