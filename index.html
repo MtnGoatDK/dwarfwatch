@@ -277,6 +277,42 @@
   .ed-float[hidden] { display: none; }
   .ed-float iframe { flex: 1; width: 100%; height: 100%; border: 0; }
   body.dock-dragging .ed-float { pointer-events: none; } /* drops land on the dock under it */
+  /* the Usage panel: each limit with its pace and forecast, the week by day, what uses the 5-hour window */
+  .up { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 14px; background: #17120e; color: #f3e9dc; font: 12.5px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; gap: 12px; align-content: start; }
+  .up-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .up-card { padding: 10px 12px; border-radius: 8px; background: #1f1813; border: 1px solid #2c231d; }
+  .up-top { display: flex; justify-content: space-between; align-items: baseline; color: #b3a594; }
+  .up-pct { color: #f3e9dc; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .up-bar { position: relative; height: 8px; margin: 8px 0 6px; border-radius: 4px; background: #2c231d; }
+  .up-bar > span { display: block; height: 100%; border-radius: 4px; background: #6ea8fe; }
+  .up-card[data-level="high"] .up-bar > span { background: #e8c27a; }
+  .up-card[data-level="max"] .up-bar > span { background: #f97066; }
+  .up-tick { position: absolute; top: -3px; width: 2px; height: 14px; background: #d8c9b4; }
+  .up-line { color: #8a7d6e; font-size: 12px; }
+  .up-cast { margin-top: 5px; font-size: 12px; color: #d8c9b4; }
+  .up-cast b { font-weight: 600; }
+  .up-cast[data-tone="good"] b { color: #3ddc97; }
+  .up-cast[data-tone="warn"] b { color: #e8c27a; }
+  .up-cast[data-tone="bad"] b { color: #f97066; }
+  .up-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; color: #b3a594; }
+  .up-head span:last-child { color: #6b5f52; font-size: 11px; }
+  .up-days { position: relative; display: flex; align-items: flex-end; gap: 6px; height: 90px; padding-bottom: 18px; border-bottom: 1px solid #3a2e24; }
+  .up-day { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+  .up-day > span { display: block; min-height: 1px; border-radius: 2px 2px 0 0; background: #6ea8fe; }
+  .up-day[data-today="true"] > span { background: #c8962c; }
+  .up-day > i { position: absolute; bottom: -17px; left: 0; right: 0; color: #8a7d6e; font: normal 11px system-ui, sans-serif; text-align: center; }
+  .up-pace { position: absolute; left: 0; right: 0; border-top: 1px dashed #d8c9b4; opacity: .7; pointer-events: none; }
+  .up-sess { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 12px; align-items: center; }
+  .up-sname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .up-sname button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .up-sname button:hover { color: #ffe9b8; text-decoration: underline; }
+  .up-sname small { margin-left: 6px; color: #6b5f52; font-size: 11px; }
+  .up-model { color: #8a7d6e; font-size: 11.5px; }
+  .up-spct { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+  .up-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid #2c231d; color: #6b5f52; font-size: 11.5px; }
+  .up-foot[data-stale="true"] .up-age { color: #e8c27a; }
+  .up-foot .tv-btn { margin-left: auto; }
+  .up-empty { margin: 0; color: #8a7d6e; }
   /* the ▦ menu: which views are open, and the ready-made layouts */
   .dock-menu {
     position: fixed; z-index: 30; min-width: 210px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 8px;
@@ -5074,17 +5110,150 @@ if (appHost) {
   });
 }
 
+// --- the Usage panel (in the dock) -----------------------------------------------------
+// More than the meters (from /api/usage): when each window started and resets, a tick for how much of it has
+// passed (fill left of it: under pace), a forecast for its end at the recent rate, the week day by day against
+// an even pace, and the sessions using the 5-hour window. Loaded while shown, every USAGE_POLL_MS.
+const USAGE_POLL_MS = 30 * 1000;
+const usagePanel = { busy: false, data: null };
+const usageView = (() => {
+  const el = make('section', 'up');
+  el.setAttribute('aria-label', 'Usage');
+  return el;
+})();
+// "4 h 42 min", "1 day 4 h", "12 min"
+function fmtSpan(ms) {
+  const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return `${d} day${d > 1 ? 's' : ''}${h % 24 ? ` ${h % 24} h` : ''}`;
+  if (h) return `${h} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  return `${m} min`;
+}
+// a time today as 14:53, else with its weekday
+function fmtWhen(t) {
+  const d = new Date(t), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? '' : new Date(now.getTime() + 86400000).toDateString() === d.toDateString() ? 'tomorrow ' : d.toLocaleDateString([], { weekday: 'short' }) + ' ';
+  return day + fmtTime(d);
+}
+async function loadUsagePanel(force = false) {
+  if (!force && !dockShown('usage')) return;
+  if (usagePanel.busy) return;
+  usagePanel.busy = true;
+  try { usagePanel.data = await (await fetch('/api/usage', { cache: 'no-store' })).json(); }
+  catch { usagePanel.data = { error: true }; }
+  finally { usagePanel.busy = false; }
+  renderUsagePanel();
+}
+setInterval(() => loadUsagePanel(), USAGE_POLL_MS);
+
+function renderUsagePanel() {
+  const u = usagePanel.data, el = usageView, keep = el.scrollTop;
+  el.replaceChildren();
+  const settingsButton = (label) => stButton(label, () => openSettings());
+  if (!u) { el.append(make('p', 'up-empty', 'Loading…')); return; }
+  if (u.error) { el.append(make('p', 'up-empty', 'Could not load the usage.')); return; }
+  if (!u.ready) {
+    el.append(make('p', 'up-empty', u.calibrated
+      ? 'Working the limits out from your transcripts: this takes a moment after Dwarfwatch starts.'
+      : 'No reading yet. Type in what the Claude app shows for your limits, under Usage meters in ⚙ Settings, and this fills in.'));
+    if (!u.calibrated) el.append(settingsButton('Open settings'));
+    return;
+  }
+  const now = Date.parse(u.now);
+  const cards = make('div', 'up-cards');
+  for (const [key, label] of [['fiveHour', '5-hour limit'], ['weekly', 'Weekly limit']]) {
+    const w = u[key], card = make('div', 'up-card');
+    card.dataset.level = levelOf(w.percent);
+    const top = make('div', 'up-top');
+    top.append(make('span', '', label), make('span', 'up-pct', `${w.percent}%`));
+    const bar = make('div', 'up-bar'), fill = make('span');
+    fill.style.width = Math.min(100, w.percent) + '%';
+    bar.append(fill);
+    card.append(top, bar);
+    if (!w.startedAt) {
+      card.append(make('div', 'up-line', 'Not running: the next one starts with your next message.'));
+      cards.append(card);
+      continue;
+    }
+    const start = Date.parse(w.startedAt), end = Date.parse(w.resetsAt), passed = Math.min(100, Math.max(0, (now - start) / (end - start) * 100));
+    const tick = make('span', 'up-tick');
+    tick.style.left = passed + '%';
+    tick.title = `${Math.round(passed)}% of the window has passed: an even pace would be here`;
+    bar.append(tick);
+    card.append(make('div', 'up-line', `Resets ${fmtWhen(end)}, in ${fmtSpan(end - now)}. Started ${fmtWhen(start)}.`));
+    const cast = make('div', 'up-cast'), f = w.forecast, rate = key === 'fiveHour' ? "the last hour's rate" : "this week's rate";
+    const under = w.percent <= passed;
+    cast.dataset.tone = f.fullAt ? 'bad' : f.atReset >= 80 ? 'warn' : under ? 'good' : 'warn';
+    cast.append(make('b', '', f.fullAt ? 'Over pace.' : under ? 'Under pace.' : 'Over pace.'),
+      f.fullAt ? ` At ${rate}, the limit is reached ${fmtWhen(Date.parse(f.fullAt))}, before it resets.` : ` At ${rate}: about ${Math.round(f.atReset)}% at reset.`);
+    card.append(cast);
+    cards.append(card);
+  }
+  el.append(cards);
+
+  // the week by day, against an even pace (100% over 7 days)
+  const week = make('div');
+  const head = make('div', 'up-head');
+  head.append(make('span', '', 'This week, by day (share of the weekly limit)'), make('span', '', 'dashed: an even pace'));
+  const even = 100 / 7, top = Math.max(even * 1.25, ...u.days.map((d) => d.percent));
+  const days = make('div', 'up-days');
+  const today = new Date().toDateString();
+  for (const d of u.days) {
+    const col = make('div', 'up-day'), bar = make('span'), when = new Date(d.day);
+    bar.style.height = (d.percent / top * 100) + '%';
+    col.dataset.today = String(when.toDateString() === today);
+    col.title = `${when.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })}: ${d.percent}%`;
+    col.append(bar, make('i', '', col.dataset.today === 'true' ? 'Today' : when.toLocaleDateString([], { weekday: 'short' })));
+    days.append(col);
+  }
+  const pace = make('div', 'up-pace');
+  pace.style.bottom = `calc(18px + ${even / top} * (100% - 18px))`;
+  days.append(pace);
+  week.append(head, days);
+  el.append(week);
+
+  // what uses the 5-hour window
+  const sess = make('div');
+  sess.append(make('div', 'up-head', 'Using the 5-hour window'));
+  if (!u.sessions.length) sess.append(make('p', 'up-empty', u.fiveHour.startedAt ? 'Nothing priced yet.' : 'No window running.'));
+  else {
+    const grid = make('div', 'up-sess');
+    for (const s of u.sessions) {
+      const name = make('span', 'up-sname');
+      if (s.live && sessionsById.has(s.id)) {
+        const b = make('button', '', s.name);
+        b.type = 'button';
+        b.title = 'Open its conversation';
+        b.addEventListener('click', () => openChat(s.id));
+        name.append(b);
+      } else name.append(s.name);
+      if (s.project) name.append(make('small', '', s.project));
+      grid.append(name, make('span', 'up-model', modelLabel(s.model)), make('span', 'up-spct', `${s.percent}%`));
+    }
+    sess.append(grid);
+  }
+  el.append(sess);
+
+  // how old the reading is
+  const foot = make('div', 'up-foot'), age = Date.now() - Date.parse(u.calibratedAt);
+  foot.dataset.stale = String(age > STALE_READING_MS);
+  foot.append(make('span', 'up-age', `Reading ${fmtAge(age).split(' ')[0]} old${u.plan ? `, ${u.plan} plan` : ''}.`),
+    make('span', '', "An estimate from this computer's transcripts: other devices and claude.ai aren't included."),
+    settingsButton('Take a new reading'));
+  el.append(foot);
+  el.scrollTop = keep;
+}
+
 // --- the dock (overlay app and ?overlay=1) ---------------------------------------------
 // The views as panels you can move, stack as tabs, split and close, like an editor's tool windows; built on
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
 // In the app, File is MRAkdown (editor) and Changes the diff view (file); without it, File is the diff view.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File' };
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File', usage: 'Usage' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
-const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView })[id];
+const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
 function initDock() {
@@ -5128,7 +5297,7 @@ function initDock() {
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
-  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); placeEditor(); }); // shown again: at once, not at the next poll
+  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); }); // shown again: at once, not at the next poll
   dock.onDidLayoutChange(() => placeEditor());
   // while a tab is dragged, the editor's frame lets the drop through to the dock under it
   dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
@@ -5225,6 +5394,8 @@ function addDockPanel(id) {
   else if (id === 'mine' && list) position = { referencePanel: list, direction: 'right' };
   else if (id === 'ledger' && mine) position = { referencePanel: mine, direction: 'within' };
   else if (id === 'folder' && list) position = { referencePanel: list, direction: 'within' };
+  else if (id === 'usage' && list) position = { referencePanel: list, direction: 'within' };
+  else if (id === 'usage' && mine) position = { referencePanel: mine, direction: 'right' };
   else if (id === 'folder' && mine) position = { referencePanel: mine, direction: 'left' };
   else if (id === 'file' && mine) position = { referencePanel: mine, direction: 'within' };
   else if (id === 'editor' && (dock.getPanel('file') || mine)) position = { referencePanel: dock.getPanel('file') || mine, direction: 'within' };
@@ -5232,7 +5403,7 @@ function addDockPanel(id) {
   const widths = groupWidths();
   const p = dock.addPanel({ id, component: id, title: DOCK_TITLES[id], ...position ? { position } : {} });
   keepWidths(widths); // its room comes from the widest panel
-  const width = (id === 'list' || (id === 'folder' && !list)) && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_APP_W : 0;
+  const width = (id === 'list' || ((id === 'folder' || id === 'usage') && !list)) && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_APP_W : 0;
   if (width) { try { p.group.api.setSize({ width }); } catch { /* not beside anything */ } }
   return p;
 }
@@ -5309,6 +5480,7 @@ function toggleDockMenu() {
     item('Chat', !chatPanel.hidden, () => (!chatPanel.hidden ? closeChat() : reopenChat())),
     item('Ledger', !ledgerPanel.hidden, () => (ledgerPanel.hidden ? openLedger() : closeLedger(true))),
     item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
+    item('Usage', !!dock.getPanel('usage'), () => toggleView('usage')),
     ...!appHost ? [] : [item('File', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')
       : openInEditor(file.path ? file.root || file.at : folder.data ? folder.data.root : '', file.path || null)))],
     make('div', 'dock-mhead', 'Layouts'),

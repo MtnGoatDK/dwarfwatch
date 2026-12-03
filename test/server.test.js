@@ -355,6 +355,41 @@ test('usage: scaled by the calibration, and recalibrated when new numbers are ty
   assert.equal(dw.usage().weekly.percent, 30);
 });
 
+test('usage detail: window starts, a forecast at the recent rate, the week by day, the sessions in the 5-hour window', async () => {
+  // far from the other tests' replies, so only these count
+  const now = Date.UTC(2031, 0, 15, 12), hour = 3600 * 1000, day = 24 * hour, iso = (t) => new Date(t).toISOString();
+  const S = 'bbbbbbbb-2222-4222-8222-000000000001';
+  const reply = (id, t) => ({ type: 'assistant', timestamp: iso(t), cwd: path.join(tmp, 'usage-detail'), message: { id, model: 'claude-opus-5-5', role: 'assistant', content: [], usage: { output_tokens: 1e6 } } });
+  const folder = path.join(CLAUDE, 'projects', 'usage-detail-test');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, S + '.jsonl'), jsonl([
+    { type: 'user', timestamp: iso(now - 2 * hour), cwd: path.join(tmp, 'usage-detail'), message: { role: 'user', content: 'forecast me' } },
+    reply('d1', now - 2 * hour), reply('d2', now - 30 * 60 * 1000), reply('d0', now - 3 * day),
+  ]));
+  await dw.refreshUsage();
+  const C = dw.pricing('claude-opus-5-5').output; // one reply's cost
+  assert.ok(C > 0);
+  const cal = { plan: 'Max', measuredAt: iso(now - day),
+    fiveHour: { percent: 1, resetsAt: iso(now + 3 * hour), capacity: 4 * C },
+    weekly: { percent: 1, resetsAt: iso(now + day), capacity: 30 * C } };
+  const u = dw.usageDetail(now, cal);
+  assert.equal(u.ready, true);
+  // 5-hour: started 2 h ago, two replies = 50%; one in the last hour = 25% an hour, so 3 h more reaches 125%,
+  // and 100% in 2 h
+  assert.equal(u.fiveHour.startedAt, iso(now - 2 * hour));
+  assert.equal(u.fiveHour.percent, 50);
+  assert.deepEqual(u.fiveHour.forecast, { atReset: 125, fullAt: iso(now + 2 * hour) });
+  // week: started 6 days ago, three replies = 10%, at that rate 11.7% by the reset a day from now
+  assert.equal(u.weekly.startedAt, iso(now - 6 * day));
+  assert.equal(u.weekly.percent, 10);
+  assert.deepEqual(u.weekly.forecast, { atReset: 11.7 });
+  assert.equal(u.days.reduce((a, d) => a + d.percent, 0).toFixed(1), '10.0');
+  assert.ok(u.days.length >= 7 && u.days.length <= 8);
+  assert.deepEqual(u.sessions.map((s) => [s.id, s.name, s.percent, s.model]), [[S, 'forecast me', 50, 'claude-opus-5-5']]);
+  assert.deepEqual(dw.usageDetail(now, { fiveHour: { percent: 1, resetsAt: iso(now) }, weekly: {} }), { ready: false, calibrated: true });
+  assert.deepEqual(dw.usageDetail(now, null), { ready: false, calibrated: false });
+});
+
 test('ledger: tokens and cost per session and project, today and over the last 7 days', async () => {
   const noon = new Date(); noon.setHours(12, 0, 0, 0);
   const now = noon.getTime(), hour = 3600 * 1000, day = 24 * hour, iso = (t) => new Date(t).toISOString();

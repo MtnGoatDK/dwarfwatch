@@ -62,7 +62,7 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
 
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat**, **Ledger**, **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger**, **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -272,6 +272,14 @@ percentage and when it resets; **Save reading**. Until there is a reading the me
 from other devices or claude.ai in a browser is not included, so the estimate drifts over time: after 3
 days the meters' labels turn amber, and the full page says how old the reading is. **Turn off the meters**
 removes the reading.
+
+In the overlay, **Usage** under **▦** opens a panel with more than the meters. For each limit it shows when
+the window started and resets, and a tick on its bar for how much of the window has passed (fill left of the
+tick is under pace). It also gives a forecast for the reset: the 5-hour limit at the last hour's rate (the
+window's so far, in its first hour), the weekly limit at the week's rate so far; when that would reach 100%
+before the reset, it says when, in red. Below are the week day by day, as each day's share of the weekly
+limit against a dashed even pace, the sessions using the current 5-hour window with their share and main
+model (a running one opens with a click), and how old the reading is, with **Take a new reading**.
 
 The reading is kept in `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` (`~/.local/share/Dwarfwatch/`
 elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibration.example.json); the

@@ -2383,19 +2383,81 @@ function usageSummary(now, complete) {
   }
   if (changed) { try { writeJson(CALIBRATION_FILE, cal, 2); } catch { /* keep in memory */ } }
 
-  let weekEnd = Date.parse(cal.weekly.resetsAt);
-  while (weekEnd <= now) weekEnd += WEEK;
+  const { weekEnd, fiveStart, fiveEnd } = usageWindows(cal, now);
   const weekly = { percent: Math.round(costBetween(weekEnd - WEEK, now) / cal.weekly.capacity * 100), resetsAt: new Date(weekEnd).toISOString() };
-
-  let fiveEnd = Date.parse(cal.fiveHour.resetsAt), fiveStart = fiveEnd - FIVE_HOURS;
-  while (fiveEnd <= now) {
-    const next = firstReplyAfter(fiveEnd);
-    if (next === null || next > now) { fiveStart = null; break; } // no window running: nothing used yet
-    fiveStart = next; fiveEnd = next + FIVE_HOURS;
-  }
   const fiveHour = fiveStart === null ? { percent: 0, resetsAt: null }
     : { percent: Math.round(costBetween(fiveStart, now) / cal.fiveHour.capacity * 100), resetsAt: new Date(fiveEnd).toISOString() };
   return { estimated: true, plan: cal.plan || '', calibratedAt: cal.measuredAt, fiveHour, weekly };
+}
+
+// The windows running at now: the weekly one (rolled forward from its reset time), and the 5-hour one
+// (fiveStart null when none is running, as nothing has been used since the last one ended).
+function usageWindows(cal, now) {
+  let weekEnd = Date.parse(cal.weekly.resetsAt);
+  while (weekEnd <= now) weekEnd += WEEK;
+  let fiveEnd = Date.parse(cal.fiveHour.resetsAt), fiveStart = fiveEnd - FIVE_HOURS;
+  while (fiveEnd <= now) {
+    const next = firstReplyAfter(fiveEnd);
+    if (next === null || next > now) { fiveStart = null; break; }
+    fiveStart = next; fiveEnd = next + FIVE_HOURS;
+  }
+  return { weekStart: weekEnd - WEEK, weekEnd, fiveStart, fiveEnd };
+}
+
+// --- the Usage panel ---------------------------------------------------------------
+// More than the meters: when each window started, a forecast for its end, the week day by day, and the
+// sessions using the 5-hour window. Percentages have one decimal. The forecast goes on at a recent rate: for
+// the 5-hour window the last hour's (or the window's so far, in its first hour), for the week the week's so
+// far; fullAt is when it would reach 100% at that rate, if that comes before the reset. ready is false
+// until there is a reading with sizes worked out (see usageSummary).
+const USAGE_SESSIONS_MAX = 8;
+function usageDetail(now = Date.now(), cal = readJson(CALIBRATION_FILE)) {
+  if (!cal || !cal.fiveHour || !cal.weekly || !(cal.fiveHour.capacity > 0) || !(cal.weekly.capacity > 0)) return { ready: false, calibrated: !!(cal && cal.fiveHour) };
+  const { weekStart, weekEnd, fiveStart, fiveEnd } = usageWindows(cal, now);
+  const one = (x) => Math.round(x * 10) / 10;
+  const iso = (t) => new Date(t).toISOString();
+  const forecast = (used, perMs, end) => {
+    const atReset = used + Math.max(0, perMs) * (end - now);
+    return atReset >= 100 && perMs > 0 ? { atReset: one(atReset), fullAt: iso(now + Math.max(0, 100 - used) / perMs) } : { atReset: one(atReset) };
+  };
+  const weekUsed = costBetween(weekStart, now) / cal.weekly.capacity * 100;
+  const weekly = { percent: one(weekUsed), startedAt: iso(weekStart), resetsAt: iso(weekEnd),
+    forecast: forecast(weekUsed, weekUsed / Math.max(1, now - weekStart), weekEnd) };
+  let fiveHour = { percent: 0, startedAt: null, resetsAt: null, forecast: null };
+  if (fiveStart !== null) {
+    const used = costBetween(fiveStart, now) / cal.fiveHour.capacity * 100;
+    const from = Math.max(fiveStart, now - HOUR);
+    const recent = costBetween(from, now) / cal.fiveHour.capacity * 100;
+    fiveHour = { percent: one(used), startedAt: iso(fiveStart), resetsAt: iso(fiveEnd), forecast: forecast(used, recent / Math.max(1, now - from), fiveEnd) };
+  }
+  // the week by local day: the share of the weekly limit used each day (the first and last only partly in it)
+  const days = [];
+  for (let d = startOfDay(weekStart); d < now; ) {
+    const next = new Date(d); next.setDate(next.getDate() + 1);
+    days.push({ day: iso(d), percent: one(costBetween(Math.max(d, weekStart), Math.min(next.getTime(), now)) / cal.weekly.capacity * 100) });
+    d = next.getTime();
+  }
+  // the sessions with replies in the 5-hour window, by their share of it (a subagent's count for its session)
+  const bySession = new Map();
+  if (fiveStart !== null) {
+    for (const u of usageScan.files.values()) {
+      for (const r of u.replies.values()) {
+        if (r.at < fiveStart || r.at > now) continue;
+        let s = bySession.get(u.session);
+        if (!s) { s = { id: u.session, cost: 0, models: new Map(), cwd: null, title: '', prompt: '' }; bySession.set(u.session, s); }
+        s.cost += r.cost;
+        s.models.set(r.model, (s.models.get(r.model) || 0) + r.cost + r.output / 1e9);
+      }
+      const s = bySession.get(u.session);
+      if (s && (!u.sub || !s.cwd)) { s.cwd = u.cwd || s.cwd; if (!u.sub) { s.title = u.title || s.title; s.prompt = u.prompt || s.prompt; } }
+    }
+  }
+  const sessions = [...bySession.values()].filter((s) => s.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, USAGE_SESSIONS_MAX).map((s) => ({
+    id: s.id, name: liveNames.get(s.id) || nameOf(s.id) || s.title || s.prompt || 'Session ' + s.id.slice(0, 8),
+    project: s.cwd ? projectOf(s.cwd).name : '', model: [...s.models].sort((a, b) => b[1] - a[1])[0][0],
+    percent: one(s.cost / cal.fiveHour.capacity * 100), live: liveSessions.has(s.id),
+  }));
+  return { ready: true, plan: cal.plan || '', calibratedAt: cal.measuredAt, now: iso(now), fiveHour, weekly, days, sessions };
 }
 
 // A reading typed into the settings panel: the percentages and reset times the Claude app shows now. It
@@ -2509,6 +2571,11 @@ const createServer = () => http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ ...cli, problem: !cli.found ? CLI_MISSING : cli.loggedIn === false ? CLI_LOGGED_OUT : '' }));
     }, () => res.writeHead(500).end());
+    return;
+  }
+  if (url === '/api/usage' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(usageDetail()));
     return;
   }
   if (url === '/api/ledger' && req.method === 'GET') {
@@ -2754,7 +2821,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
