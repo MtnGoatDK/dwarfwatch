@@ -816,6 +816,9 @@
   .ch-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-tab-x { flex: none; padding: 0 3px; border-radius: 4px; color: #6b5f52; font-size: 11px; line-height: 16px; }
   .ch-tab-x:hover { background: #3a2e24; color: #f3e9dc; }
+  .ch-tab.dragging { opacity: .45; }
+  .ch-tab.drop-before { box-shadow: inset 0 2px 0 var(--pc), inset 2px 0 0 #c8962c; }
+  .ch-tab.drop-after { box-shadow: inset 0 2px 0 var(--pc), inset -2px 0 0 #c8962c; }
   /* the docked panel's left edge: drag (or arrow keys) to resize, double-click for the default width */
   .ch-grip { display: none; }
   .docked .ch-grip {
@@ -1486,7 +1489,7 @@ let listGrip = null;     // its resize grip, in the same document
 // no mine to show panels over: the list alone, or in the dock the mine closed or behind another tab
 const mineHidden = () => dockMode ? !(dock && dock.getPanel('mine') && dock.getPanel('mine').api.isVisible)
   : !!overlayBar && miniOn && !splitOn;
-const MINI_BTN = ['list', 'Mini view: just the list of sessions', () => setMini(!miniOn || splitOn), 'ov-mini'];
+const MINI_BTN = ['list', 'Sessions: just the list, without the mine', () => setMini(!miniOn || splitOn), 'ov-mini'];
 const SPLIT_BTN = ['split', 'Split view: the list and the mine side by side', () => setSplit(!splitOn), 'ov-split'];
 const LAYOUT_BTN = ['layout', 'Layout: which views are open, and ready-made layouts', () => toggleDockMenu(), 'ov-layout'];
 const VIEW_BTNS = dockMode ? [LAYOUT_BTN] : [MINI_BTN, SPLIT_BTN];
@@ -1551,7 +1554,7 @@ function paintMini() {
   placeList();
   const b = $('.ov-mini', overlayBar), alone = miniOn && !splitOn;
   setIcon(b, alone ? 'pick' : 'list');
-  b.title = alone ? 'Show the mine' : 'Mini view: just the list of sessions';
+  b.title = alone ? 'Show the mine' : 'Sessions: just the list, without the mine';
   b.setAttribute('aria-label', b.title);
   const sb = $('.ov-split', overlayBar);
   sb.setAttribute('aria-pressed', String(splitOn));
@@ -2604,10 +2607,55 @@ function closeChatTab(id) {
   }
   paintChatTabs();
 }
+// A tab dragged within the strip goes where it is dropped; dragged out onto the dock (in the overlay), it becomes
+// a Chat panel of its own where it lands, on any panel's edge or middle, as a panel's tab would (see initDock).
+let chatTabDrag = null; // { id } while one is dragged (the strip is not redrawn meanwhile)
+function chatTabDropIndex(strip, x) {
+  const tabs = [...strip.querySelectorAll('.ch-tab')];
+  const i = tabs.findIndex((el) => { const r = el.getBoundingClientRect(); return x < r.left + r.width / 2; });
+  return i < 0 ? tabs.length : i;
+}
+function markChatTabDrop(strip, index) {
+  const tabs = [...strip.querySelectorAll('.ch-tab')];
+  tabs.forEach((el, i) => { el.classList.toggle('drop-before', i === index); el.classList.toggle('drop-after', index === tabs.length && i === tabs.length - 1); });
+}
+function moveChatTab(id, index) {
+  const from = chatTabs.findIndex((t) => t.id === id);
+  if (from < 0) return;
+  const [t] = chatTabs.splice(from, 1);
+  chatTabs.splice(index > from ? index - 1 : index, 0, t);
+  saveChatTabs();
+}
+(() => {
+  const strip = $('.ch-tabs', chatPanel);
+  // the dock sees these drags only outside the strip: here they reorder
+  strip.addEventListener('dragover', (e) => {
+    if (!chatTabDrag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    markChatTabDrop(strip, chatTabDropIndex(strip, e.clientX));
+  });
+  strip.addEventListener('dragleave', (e) => { if (!strip.contains(e.relatedTarget)) markChatTabDrop(strip, -1); });
+  strip.addEventListener('drop', (e) => {
+    if (!chatTabDrag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    moveChatTab(chatTabDrag.id, chatTabDropIndex(strip, e.clientX));
+    endChatTabDrag();
+  });
+})();
+function endChatTabDrag() {
+  chatTabDrag = null;
+  document.body.classList.remove('dock-dragging');
+  paintChatTabs();
+}
+
 function paintChatTabs() {
   const strip = $('.ch-tabs', chatPanel);
   $('.ch-split', chatPanel).hidden = !dockMode || chatOnly || !chat.id;
   if (chatOnly) { strip.hidden = true; return; }
+  if (chatTabDrag) return; // not while a tab is being dragged: it would vanish from under the pointer
   strip.hidden = chatTabs.length < 2;
   if (strip.hidden) { strip.replaceChildren(); return; }
   const tabs = chatTabs.map((t) => {
@@ -2627,6 +2675,15 @@ function paintChatTabs() {
     b.addEventListener('click', () => { if (t.id !== chat.id) showChatTab(t); });
     b.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeChatTab(t.id); } }); // middle click
     b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
+    b.draggable = true;
+    b.addEventListener('dragstart', (e) => {
+      chatTabDrag = { id: t.id };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', name);
+      b.classList.add('dragging');
+      if (dock) document.body.classList.add('dock-dragging'); // the frames over panels let the drop through
+    });
+    b.addEventListener('dragend', () => { if (chatTabDrag) endChatTabDrag(); });
     return b;
   });
   strip.replaceChildren(...tabs);
@@ -3855,8 +3912,8 @@ const crewPanel = (() => {
   el.className = 'tavern';
   el.hidden = true;
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-label', 'The crew');
-  el.innerHTML = '<div class="tv-head"><h2>🍺 The crew</h2><span class="tv-count"></span>' +
+  el.setAttribute('aria-label', 'Crew');
+  el.innerHTML = '<div class="tv-head"><h2>🍺 Crew</h2><span class="tv-count"></span>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="tv-list"></div>';
   $('.tv-close', el).addEventListener('click', () => closeCrew(true));
@@ -4442,7 +4499,7 @@ const ledgerPanel = (() => {
   el.className = 'tavern ledger';
   el.hidden = true;
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-label', 'The ledger');
+  el.setAttribute('aria-label', 'Ledger');
   el.innerHTML = '<div class="tv-head"><h2>⚖ Ledger</h2><span class="tv-count">at API list prices</span>' +
     '<span class="lg-tabs" role="group" aria-label="Period">' +
     '<button type="button" class="tv-btn" data-range="today">Today</button>' +
@@ -4916,7 +4973,7 @@ const fileView = (() => {
   const el = make('section', 'fl');
   el.setAttribute('aria-label', 'File');
   el.innerHTML = '<div class="fl-head"><span class="fl-name"></span><span class="fl-path"></span><span class="fl-stat"></span>' +
-    '<span class="fl-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-show="diff" title="What changed since the last commit">Changes</button>' +
+    '<span class="fl-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-show="diff" title="What changed since the last commit">Diff</button>' +
     '<button type="button" class="tv-btn" data-show="file" title="The file as it is">File</button></span>' +
     '<button type="button" class="fv-icon fl-edit" title="Open it in the File panel, to read or edit" aria-label="Open it to edit">✎</button>' +
     '<button type="button" class="fv-icon fl-refresh" title="Load it again" aria-label="Load it again">⟳</button></div><div class="fl-body"></div>';
@@ -5082,8 +5139,8 @@ function openFile(at, p, from, status, root = folder.data ? folder.data.root : a
   for (const b of folderView.querySelectorAll('.fv-row[aria-selected]')) b.removeAttribute('aria-selected');
   renderFolder();
 }
-// The diff view's tab: the file's name (in the app, "Changes: name", as File is MRAkdown there)
-const fileTitle = (p) => (appHost ? 'Changes: ' : '') + p.slice(p.lastIndexOf('/') + 1);
+// The diff view's tab: the file's name (in the app, "Diff: name", as File is MRAkdown there)
+const fileTitle = (p) => (appHost ? 'Diff: ' : '') + p.slice(p.lastIndexOf('/') + 1);
 function restoreFile() {
   let f = null;
   try { f = JSON.parse(store.get('dwarfwatch-file-open') || 'null'); } catch { /* none */ }
@@ -5219,7 +5276,7 @@ async function openInEditor(folderPath, path) {
   store.set('dwarfwatch-editor-open', JSON.stringify({ folder: folderPath, path: path || '' }));
   if (!editor.frame) {
     const f = document.createElement('iframe');
-    f.title = 'Editor';
+    f.title = 'File';
     const s = editorSettings(); // read before its script starts (see BridgeScript in EditorHost.cs)
     f.src = EDITOR_ORIGIN + '/?' + new URLSearchParams({ r: r.root, ...(path ? { n: path } : {}), host: location.origin,
       autosave: s.autoSave ? '1' : '0', disk: s.diskChange });
@@ -5432,8 +5489,9 @@ function renderUsagePanel() {
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
-// In the app, File is MRAkdown (editor) and Changes the diff view (file); without it, File is the diff view.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', crew: 'Crew', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File', usage: 'Usage' };
+// The views' names, the same in their tabs, the Layout menu and the docs. In the app, File is MRAkdown (editor)
+// and Diff the diff view (file); without the app, the diff view is the File view.
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', crew: 'Crew', folder: 'Folder', file: appHost ? 'Diff' : 'File', editor: 'File', usage: 'Usage' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
@@ -5453,14 +5511,27 @@ function chatPanelSrc(session, meta) {
   if (meta && meta.cwd) q.set('cwd', meta.cwd);
   return '/?' + q;
 }
-function openChatPanel(session, meta) {
+// position: where it goes (addPanel's), else right of the Chat panel
+function openChatPanel(session, meta, position) {
   const pid = 'chat:' + session, have = dock.getPanel(pid);
   if (have) { have.api.setActive(); return; }
   const s = sessionsById.get(session);
   const beside = dock.getPanel('chat') || dock.panels.find((p) => p.id.startsWith('chat:')) || dock.getPanel('mine');
+  const where = position || (beside ? { referencePanel: beside, direction: 'right' } : null);
   dock.addPanel({ id: pid, component: 'chatx', title: (s && s.name) || (meta && meta.name) || 'Chat',
     params: { session, name: (s && s.name) || (meta && meta.name) || '', cwd: (s && s.cwd) || (meta && meta.cwd) || '' },
-    ...beside ? { position: { referencePanel: beside, direction: 'right' } } : {} });
+    ...where ? { position: where } : {} });
+}
+// a chat tab dropped on the dock: a Chat panel there (on a panel's edge beside it, in its middle as a tab of its
+// group, or on the dock's own edge), and the tab leaves the Chat panel
+function dropChatTab(e) {
+  const id = chatTabDrag.id, t = chatTabs.find((x) => x.id === id);
+  const dir = { left: 'left', right: 'right', top: 'above', bottom: 'below', center: 'within' }[e.position] || 'right';
+  const position = e.group ? { referenceGroup: e.group, direction: dir } : { direction: dir === 'within' ? 'right' : dir };
+  endChatTabDrag();
+  if (!t) return;
+  openChatPanel(id, { name: t.name, cwd: t.cwd }, position);
+  closeChatTab(id);
 }
 // ⧉: the conversation shown moves to its own panel; the main chat goes on with its next tab
 function splitChat() {
@@ -5559,6 +5630,9 @@ function initDock() {
   dock.onDidLayoutChange(() => { placeEditor(); placeChatFloats(); paintUsageStrip(); });
   // while a tab is dragged, the editor's frame lets the drop through to the dock under it
   dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
+  // a chat tab dragged out of its strip: the dock shows where it would go, and makes a Chat panel there
+  dock.onUnhandledDragOver((e) => { if (chatTabDrag) e.accept(); });
+  dock.onDidDrop((e) => { if (chatTabDrag) dropChatTab(e); });
   dock.onWillDragGroup(() => document.body.classList.add('dock-dragging'));
   for (const ev of ['dragend', 'drop', 'pointerup']) document.addEventListener(ev, () => { document.body.classList.remove('dock-dragging'); setTimeout(() => { placeEditor(); placeChatFloats(); }, 0); }, true);
   // a panel closing gives its room to the widest one (the mine, mostly) instead of evening out the rest

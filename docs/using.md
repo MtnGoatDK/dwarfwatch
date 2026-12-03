@@ -77,7 +77,7 @@ The current layout is remembered too. Both are kept in the window's own browser 
 app and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
-The pop-out window (from the full page) keeps the simpler views: **List** for just the list, **Mine** for the
+The pop-out window (from the full page) keeps the simpler views: **Sessions** for just the list, **Mine** for the
 mine, **Split** for the list beside the mine.
 
 ### The Folder panel
@@ -106,14 +106,14 @@ Don't save, Cancel); Cancel keeps it open. **File** under **Layout** opens or cl
 also makes it the MRAkdown app's last folder.
 
 A changed file's mark in the Folder panel (**M**, **A**, ...) opens what changed since the last commit in a
-**Changes** panel instead; its **File** button shows the file as it is, and **✎** opens it in the File panel.
+**Diff** panel instead; its **File** button shows the file as it is, and **✎** opens it in the File panel.
 
 In a `?overlay=1` browser tab, without the app, a click on a file opens that view (titled with the file's
-name): for a changed file what changed (**Changes**), else the file as it is (**File**), its code coloured
+name): for a changed file what changed (**Diff**), else the file as it is (**File**), its code coloured
 by language (C#, JavaScript, TypeScript, Python, JSON, XML and project files, YAML, SQL, Markdown and more;
 files over 400 KB show plain). A deleted file shows how it was.
 
-The Folder panel and the Changes view follow along every few seconds while they are shown, so you can watch a
+The Folder panel and the Diff view follow along every few seconds while they are shown, so you can watch a
 session's edits land, and come back as they were when Dwarfwatch starts again. Files over 1 MB or binary
 files are not shown there. They only open folders Dwarfwatch knows from a session or a project, and only
 files inside them.
@@ -150,7 +150,7 @@ nothing waits). The window title says it too, for example "(2) Dwarfwatch".
 for your input: a session Dwarfwatch runs opens in the chat with **Allow** (or the question's first option)
 ready for the keyboard, a Claude desktop app session opens in Claude. Press it again within 10 seconds for
 the next one; a note under the bar says which one of how many it is, or that nothing needs you. Sessions
-that just finished ("Waiting for you") are left out. In the mini view the chat opens docked at the side for
+that just finished ("Waiting for you") are left out. With only the Sessions list shown, the chat opens docked at the side for
 that one jump. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
 `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json`, which can also be edited while Dwarfwatch is
 closed.) If another app already has the key when Dwarfwatch starts, the overlay says so.
@@ -183,10 +183,11 @@ Each conversation you open gets a **tab** under the chat's title (the strip show
 one you were reading: a click shows it again, its **✕** (or a middle click) closes it, and closing the one
 shown moves to its neighbour, or closes the chat with the last. A tab has its project's colour, as a line
 along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per
-window, at most 12 (the oldest one not shown goes).
+window, at most 12 (the oldest one not shown goes). Drag a tab along the strip to put it in another place.
 
 In the overlay, **⧉** in the chat's header moves the conversation shown to a **Chat panel of its own**, next
-to the Chat panel, so you can keep two or more side by side, stacked or wherever you drag them; the Chat
+to the Chat panel (or drag its tab out of the strip onto the panels: it lands where you drop it, beside a panel
+or stacked with it, like a panel's tab), so you can keep two or more side by side, stacked or wherever you drag them; the Chat
 panel goes on with its next tab. Each such panel shows one conversation, with everything the chat has
 (replies, permission prompts, Continue here), named after its session; its **✕** (or Esc) closes it. They
 are kept with the layout, but a ready-made layout from **Layout** closes them.

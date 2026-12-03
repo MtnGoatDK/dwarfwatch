@@ -24,7 +24,7 @@ for you (their dwarf climbs up to the surface with a green "!").
   limits.
 - **Grows a crew:** dwarves level up, can be renamed and restyled, and haul ore to a store that keeps
   growing.
-- **Sits in a corner:** a small always-on-top window (Windows), a mini list for small screens, or a normal
+- **Sits in a corner:** a small always-on-top window (Windows) with panels you arrange (sessions, chat, files, usage), or a normal
   window. Days and nights follow your working hours.
 
 ## Screenshots
