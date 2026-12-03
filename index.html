@@ -254,6 +254,29 @@
   .fl-gutter { flex: none; padding-right: 10px; color: #6b5f52; text-align: right; user-select: none; }
   .fl-text { flex: 1; min-width: 0; white-space: pre; }
   .fl-note { margin: 0 0 8px; color: #8a7d6e; }
+  /* highlight.js's GitHub Dark colours (its theme's rules), on the panel's own background */
+  .fl-text .hljs-doctag, .fl-text .hljs-keyword, .fl-text .hljs-meta .hljs-keyword, .fl-text .hljs-template-tag, .fl-text .hljs-template-variable, .fl-text .hljs-type, .fl-text .hljs-variable.language_ { color: #ff7b72; }
+  .fl-text .hljs-title, .fl-text .hljs-title.class_, .fl-text .hljs-title.class_.inherited__, .fl-text .hljs-title.function_ { color: #d2a8ff; }
+  .fl-text .hljs-attr, .fl-text .hljs-attribute, .fl-text .hljs-literal, .fl-text .hljs-meta, .fl-text .hljs-number, .fl-text .hljs-operator, .fl-text .hljs-selector-attr, .fl-text .hljs-selector-class, .fl-text .hljs-selector-id, .fl-text .hljs-variable { color: #79c0ff; }
+  .fl-text .hljs-meta .hljs-string, .fl-text .hljs-regexp, .fl-text .hljs-string { color: #a5d6ff; }
+  .fl-text .hljs-built_in, .fl-text .hljs-symbol { color: #ffa657; }
+  .fl-text .hljs-code, .fl-text .hljs-comment, .fl-text .hljs-formula { color: #8b949e; }
+  .fl-text .hljs-name, .fl-text .hljs-quote, .fl-text .hljs-selector-pseudo, .fl-text .hljs-selector-tag { color: #7ee787; }
+  .fl-text .hljs-subst { color: #c9d1d9; }
+  .fl-text .hljs-section { color: #1f6feb; font-weight: 700; }
+  .fl-text .hljs-bullet { color: #f2cc60; }
+  .fl-text .hljs-emphasis { font-style: italic; }
+  .fl-text .hljs-strong { font-weight: 700; }
+  .fl-text .hljs-addition { color: #aff5b4; background-color: #033a16; }
+  .fl-text .hljs-deletion { color: #ffdcd7; background-color: #67060c; }
+  /* the File panel in the app (the editor): MRAkdown in a frame that floats over the panel (so moving or closing the panel never
+     reloads it), served by the overlay app */
+  .ed-pane { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; background: #17120e; }
+  .ed-note { max-width: 360px; margin: 0; color: #8a7d6e; font: 12.5px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; }
+  .ed-float { position: fixed; z-index: 6; display: flex; background: #17120e; }
+  .ed-float[hidden] { display: none; }
+  .ed-float iframe { flex: 1; width: 100%; height: 100%; border: 0; }
+  body.dock-dragging .ed-float { pointer-events: none; } /* drops land on the dock under it */
   /* the ▦ menu: which views are open, and the ready-made layouts */
   .dock-menu {
     position: fixed; z-index: 30; min-width: 210px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 8px;
@@ -1081,6 +1104,7 @@
 </template>
 
 <script src="/vendor/dockview-core.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
 <script src="/mine.js"></script>
 <script src="/page-lib.js"></script>
 <script>
@@ -3950,7 +3974,8 @@ function openSettings() {
   if (!chatDock) closeChat();
   if (mineHidden()) showMine(); // the panel lives over the mine
   const body = $('.st-body', settingsPanel);
-  body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(), chatSection(), aboutSection());
+  body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(), chatSection(),
+    ...appHost ? [filesSection()] : [], aboutSection());
   settingsPanel.hidden = false;
   $('.tv-close', settingsPanel).focus();
 }
@@ -4143,6 +4168,27 @@ function chatSection() {
   row.append(make('span', 'st-what', 'Text size'), size);
   // undocked, an open chat would go over the mine, where these settings are: it closes instead
   sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }), row);
+  return sec;
+}
+
+// The File panel's editing (MRAkdown, in the app): kept here and handed to it (editorSettings), instead of in
+// MRAkdown's own settings, which keep only its keyboard shortcuts.
+function filesSection() {
+  const sec = stSection('Files');
+  const s = editorSettings();
+  const auto = stCheck('Save automatically', s.autoSave, (on) => { store.set('dwarfwatch-files-autosave', on ? '1' : ''); sendEditorSettings(); });
+  const autoHelp = make('p', 'sc-help', "On: edits are saved whenever you switch to another file, tab or mode. Off: a tab keeps its unsaved edits until you save them, and you're asked before they'd be lost.");
+  const row = make('div', 'st-row');
+  const disk = make('select');
+  disk.ariaLabel = "When a file you're editing changes on disk";
+  for (const [v, label] of EDITOR_DISK) { const o = make('option', '', label); o.value = v; disk.append(o); }
+  disk.value = s.diskChange;
+  const diskHelp = make('p', 'sc-help');
+  const paintHelp = () => set(diskHelp, EDITOR_DISK.find(([v]) => v === disk.value)[2]);
+  disk.addEventListener('change', () => { store.set('dwarfwatch-files-diskchange', disk.value); paintHelp(); sendEditorSettings(); });
+  paintHelp();
+  row.append(make('span', 'st-what', 'Changed on disk while you edit'), disk);
+  sec.append(make('p', 'sc-help', 'How the File panel edits; a session editing a file you have open counts as a change on disk.'), auto, autoHelp, row, diskHelp);
   return sec;
 }
 
@@ -4609,9 +4655,22 @@ async function tick(gen) {
 const FOLDER_POLL_MS = 4000;
 const FOLDER_FILTER_MAX = 300;   // files listed for a filter
 const FV_STATUS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', conflict: '!' };
+// The File panel colours code with highlight.js (vendor/, the build MRAkdown uses): the language from the
+// file's extension, or what these map it to. Larger files show plain, as highlighting them would stall the page.
+const FL_HIGHLIGHT_MAX = 400 * 1024;
+const FL_LANGS = { csproj: 'xml', props: 'xml', targets: 'xml', xaml: 'xml', config: 'xml', resx: 'xml', svg: 'xml', nuspec: 'xml', slnx: 'xml',
+  htm: 'xml', vue: 'xml', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', tsx: 'typescript', jsonc: 'json', yml: 'yaml',
+  toml: 'ini', editorconfig: 'ini', gitignore: 'bash', sh: 'bash', dockerfile: 'bash', h: 'c', hpp: 'cpp', cc: 'cpp' };
+function langOf(p) {
+  if (!window.hljs) return '';
+  const name = p.slice(p.lastIndexOf('/') + 1).toLowerCase();
+  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name;
+  const lang = hljs.getLanguage(ext) ? ext : FL_LANGS[ext] || '';
+  return lang && hljs.getLanguage(lang) ? lang : '';
+}
 const folder = { at: '', data: null, sig: '', tree: null, changed: null, opens: new Map(), mode: store.get('dwarfwatch-folder-mode') === 'changes' ? 'changes' : 'all',
   pick: store.get('dwarfwatch-folder-pick') || '', filter: '', busy: false, error: '', seq: 0 };
-const file = { at: '', path: '', from: '', status: '', show: '', data: null, busy: false, seq: 0 };
+const file = { at: '', root: '', path: '', from: '', status: '', show: '', data: null, busy: false, seq: 0 };
 
 const folderView = (() => {
   const el = make('section', 'fv');
@@ -4639,9 +4698,12 @@ const fileView = (() => {
   el.innerHTML = '<div class="fl-head"><span class="fl-name"></span><span class="fl-path"></span><span class="fl-stat"></span>' +
     '<span class="fl-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-show="diff" title="What changed since the last commit">Changes</button>' +
     '<button type="button" class="tv-btn" data-show="file" title="The file as it is">File</button></span>' +
+    '<button type="button" class="fv-icon fl-edit" title="Open it in the File panel, to read or edit" aria-label="Open it to edit">✎</button>' +
     '<button type="button" class="fv-icon fl-refresh" title="Load it again" aria-label="Load it again">⟳</button></div><div class="fl-body"></div>';
   for (const b of el.querySelectorAll('[data-show]')) b.addEventListener('click', () => { file.show = b.dataset.show; renderFile(); });
   $('.fl-refresh', el).addEventListener('click', () => loadFile(true));
+  $('.fl-edit', el).addEventListener('click', () => { if (file.path) openInEditor(file.root || file.at, file.path); });
+  $('.fl-edit', el).hidden = !appHost; // MRAkdown needs the app
   return el;
 })();
 
@@ -4742,9 +4804,16 @@ function renderFolder() {
     if (file.path === p && file.at === folder.at) b.setAttribute('aria-selected', 'true');
     b.append(make('span', 'fv-fold', ''), make('span', 'fv-name', p.slice(p.lastIndexOf('/') + 1)));
     if (hint) b.append(make('span', 'fv-hint', hint));
-    if (c) { const st = make('span', 'fv-st', FV_STATUS[c.status] || '•'); st.dataset.st = c.status; b.append(st); }
+    if (c) {
+      const st = make('span', 'fv-st', FV_STATUS[c.status] || '•');
+      st.dataset.st = c.status;
+      st.title = `${c.status}${c.from ? ' from ' + c.from : ''}: click to see what changed`;
+      st.addEventListener('click', (e) => { e.stopPropagation(); openFile(folder.at, p, c.from || '', c.status); });
+      b.append(st);
+    }
     b.title = p + (c ? `\n${c.status}${c.from ? ' from ' + c.from : ''}` : '');
-    b.addEventListener('click', () => openFile(folder.at, p, c ? c.from || '' : '', c ? c.status : ''));
+    // in the app, the file opens in MRAkdown (the File panel); its change mark shows the diff (Changes)
+    b.addEventListener('click', () => (appHost ? openInEditor(d.root, p) : openFile(folder.at, p, c ? c.from || '' : '', c ? c.status : '')));
     rows.push(b);
   };
   if (folder.filter) {
@@ -4783,23 +4852,25 @@ function renderFolder() {
 }
 
 // A file in the File panel (made for it, stacked with the mine), remembered for the next start.
-function openFile(at, p, from, status) {
-  Object.assign(file, { at, path: p, from, status, show: status && status !== 'added' ? 'diff' : 'file', data: null });
-  store.set('dwarfwatch-file-open', JSON.stringify({ at, path: p, from, status }));
+function openFile(at, p, from, status, root = folder.data ? folder.data.root : at) {
+  Object.assign(file, { at, root, path: p, from, status, show: status && status !== 'added' ? 'diff' : 'file', data: null });
+  store.set('dwarfwatch-file-open', JSON.stringify({ at, root, path: p, from, status }));
   const panel = addDockPanel('file');
-  if (panel) panel.api.setTitle(p.slice(p.lastIndexOf('/') + 1));
+  if (panel) panel.api.setTitle(fileTitle(p));
   renderFile();
   loadFile(true);
   for (const b of folderView.querySelectorAll('.fv-row[aria-selected]')) b.removeAttribute('aria-selected');
   renderFolder();
 }
+// The diff view's tab: the file's name (in the app, "Changes: name", as File is MRAkdown there)
+const fileTitle = (p) => (appHost ? 'Changes: ' : '') + p.slice(p.lastIndexOf('/') + 1);
 function restoreFile() {
   let f = null;
   try { f = JSON.parse(store.get('dwarfwatch-file-open') || 'null'); } catch { /* none */ }
   if (!f || !f.at || !f.path) return false;
-  Object.assign(file, { at: f.at, path: f.path, from: f.from || '', status: f.status || '', show: f.status && f.status !== 'added' ? 'diff' : 'file', data: null });
+  Object.assign(file, { at: f.at, root: f.root || f.at, path: f.path, from: f.from || '', status: f.status || '', show: f.status && f.status !== 'added' ? 'diff' : 'file', data: null });
   const panel = dock.getPanel('file');
-  if (panel) panel.api.setTitle(f.path.slice(f.path.lastIndexOf('/') + 1));
+  if (panel) panel.api.setTitle(fileTitle(f.path));
   return true;
 }
 // A poll skips while one is out; a click doesn't, and only the newest answer is drawn.
@@ -4855,23 +4926,165 @@ function renderFile() {
     const lines = text.replace(/\r\n/g, '\n').split('\n');
     if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
     const code = make('div', 'fl-code');
-    code.append(make('pre', 'fl-gutter', lines.map((_, i) => i + 1).join('\n')), make('pre', 'fl-text', lines.join('\n')));
+    const pre = make('pre', 'fl-text');
+    const lang = text.length <= FL_HIGHLIGHT_MAX ? langOf(file.path) : '';
+    if (lang) {
+      try { pre.innerHTML = hljs.highlight(lines.join('\n'), { language: lang, ignoreIllegals: true }).value; } // escaped by highlight.js
+      catch { pre.textContent = lines.join('\n'); }
+    } else pre.textContent = lines.join('\n');
+    code.append(make('pre', 'fl-gutter', lines.map((_, i) => i + 1).join('\n')), pre);
     body.append(code);
   }
   body.scrollTop = keep;
 }
 setInterval(() => { loadFolder(); loadFile(); }, FOLDER_POLL_MS);
 
+// --- the editor: the File panel in the app ---------------------------------------------------
+// MRAkdown (external/MRAkdown), served by the overlay app on a host name only its WebView knows (EditorHost.cs):
+// its tabs, edit / source / split views, JSON and CSV editing, comparing with git. It runs in a frame that
+// floats over the panel's place instead of inside it, so moving the panel doesn't reload it and closing it can
+// first save (or ask about) unsaved edits. Its messages for its host go through here to the app and back.
+// Without the app (a ?overlay=1 tab) the panel says so.
+const EDITOR_ORIGIN = 'https://mrakdown.dwarfwatch';
+const editor = { frame: null, ready: false, failed: false, queue: [], roots: new Map(), dirty: false, closing: false, seq: 0, waits: new Map() };
+const EDITOR_START_MS = 15000; // no word from it by then: it didn't start
+// MRAkdown's choices for a file that changes on disk while you edit it (its own words)
+const EDITOR_DISK = [
+  ['ask', 'Ask me', 'Changes in other lines than yours are combined with your edits; otherwise you choose.'],
+  ['keep', 'Keep mine', 'Your edits stay; saving asks whether to save them over the file.'],
+  ['take', 'Take new', "Your edits are saved as a copy next to the file, and the file's new version is shown."],
+];
+function editorSettings() {
+  const disk = store.get('dwarfwatch-files-diskchange');
+  return { autoSave: store.get('dwarfwatch-files-autosave') === '1', diskChange: EDITOR_DISK.some(([v]) => v === disk) ? disk : 'ask' };
+}
+// to the open editor at once (the bridge in its frame applies them)
+function sendEditorSettings() {
+  if (editor.frame) editor.frame.contentWindow.postMessage({ dwarfwatch: editorSettings() }, EDITOR_ORIGIN);
+}
+const editorView = (() => {
+  const el = make('div', 'ed-pane');
+  el.append(make('p', 'ed-note'));
+  return el;
+})();
+const editorFloat = (() => {
+  const el = make('div', 'ed-float');
+  el.hidden = true;
+  document.body.append(el);
+  return el;
+})();
+function paintEditorNote() {
+  set($('.ed-note', editorView), !appHost
+    ? 'The editor is MRAkdown, run by the Dwarfwatch app: open the overlay app to edit files.'
+    : editor.frame ? '' : 'Pick a file in the Folder panel.');
+}
+paintEditorNote();
+
+// MRAkdown's id for a folder, from the app (one per folder, kept).
+function editorRoot(folderPath) {
+  const known = editor.roots.get(folderPath);
+  if (known) return Promise.resolve(known);
+  const seq = ++editor.seq;
+  return new Promise((resolve) => {
+    editor.waits.set(seq, (r) => { if (!r.error) editor.roots.set(folderPath, r); resolve(r); });
+    appHost.postMessage({ type: 'editor-root', folder: folderPath, seq });
+  });
+}
+// A file (path relative to the folder, '/' between parts) in the editor: a tab there, or the editor opened on it.
+async function openInEditor(folderPath, path) {
+  addDockPanel('editor');
+  if (!appHost || !folderPath) { paintEditorNote(); return; }
+  const r = await editorRoot(folderPath);
+  if (r.error) { set($('.ed-note', editorView), r.error); return; }
+  store.set('dwarfwatch-editor-open', JSON.stringify({ folder: folderPath, path: path || '' }));
+  if (!editor.frame) {
+    const f = document.createElement('iframe');
+    f.title = 'Editor';
+    const s = editorSettings(); // read before its script starts (see BridgeScript in EditorHost.cs)
+    f.src = EDITOR_ORIGIN + '/?' + new URLSearchParams({ r: r.root, ...(path ? { n: path } : {}), host: location.origin,
+      autosave: s.autoSave ? '1' : '0', disk: s.diskChange });
+    editorFloat.replaceChildren(f);
+    Object.assign(editor, { frame: f, ready: false, failed: false, queue: [], dirty: false });
+    setTimeout(() => {
+      if (editor.frame !== f || editor.ready) return;
+      editor.failed = true;
+      set($('.ed-note', editorView), "The editor didn't start: the overlay app didn't serve it. Is this the latest build of the app?");
+      placeEditor();
+    }, EDITOR_START_MS);
+  } else {
+    toEditor({ type: 'openTab', root: r.root, rootName: r.rootName, path: path || null });
+  }
+  paintEditorNote();
+  placeEditor();
+}
+function toEditor(msg) {
+  if (!editor.frame) return;
+  if (!editor.ready) { editor.queue.push(msg); return; }
+  editor.frame.contentWindow.postMessage({ mrakdown: msg }, EDITOR_ORIGIN);
+}
+function destroyEditor() {
+  if (editor.frame) editor.frame.remove();
+  Object.assign(editor, { frame: null, ready: false, failed: false, queue: [], dirty: false, closing: false });
+  if (appHost) appHost.postMessage({ type: 'mrakdown', msg: { type: 'dirty', value: false } });
+  paintEditorNote();
+  placeEditor();
+}
+// The frame over the panel's place, while the panel shows; hidden otherwise.
+function placeEditor() {
+  const pane = dockPanes.get('editor');
+  const show = !!(editor.frame && !editor.failed && !editor.closing && pane && pane.isConnected && dockShown('editor'));
+  editorFloat.hidden = !show;
+  if (!show) return;
+  const r = pane.getBoundingClientRect();
+  Object.assign(editorFloat.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+}
+new ResizeObserver(() => placeEditor()).observe(editorView);
+window.addEventListener('resize', () => placeEditor());
+// The editor panel closed while it has unsaved edits: MRAkdown saves them or asks (Save, Don't save, Cancel);
+// Cancel brings the panel back as it was.
+function closeEditorSafely() {
+  if (!editor.frame) return;
+  if (!editor.dirty) { destroyEditor(); return; }
+  editor.closing = true;
+  placeEditor();
+  toEditor({ type: 'saveAndClose' });
+}
+function editorCloseAnswer(ok) {
+  if (!editor.closing) return; // the window's own close (the app handles that)
+  editor.closing = false;
+  if (ok) destroyEditor();
+  else { quietly(() => addDockPanel('editor')); placeEditor(); }
+}
+window.addEventListener('message', (e) => {
+  if (!editor.frame || e.source !== editor.frame.contentWindow || e.origin !== EDITOR_ORIGIN) return;
+  const msg = e.data && e.data.mrakdown;
+  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+  if (msg.type === 'ready') { editor.ready = true; editor.failed = false; for (const q of editor.queue.splice(0)) toEditor(q); paintEditorNote(); placeEditor(); }
+  if (msg.type === 'dirty') editor.dirty = !!msg.value;
+  if (msg.type === 'closeWindow') { const p = dock && dock.getPanel('editor'); if (p) p.api.close(); return; } // its Close window: the panel
+  if (msg.type === 'closeReady' || msg.type === 'closeCancelled') editorCloseAnswer(msg.type === 'closeReady');
+  if (appHost) appHost.postMessage({ type: 'mrakdown', msg });
+});
+if (appHost) {
+  appHost.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'mrakdown' && m.msg) toEditor(m.msg);
+    if (m.type === 'editor-root') { const w = editor.waits.get(m.seq); editor.waits.delete(m.seq); if (w) w(m); }
+  });
+}
+
 // --- the dock (overlay app and ?overlay=1) ---------------------------------------------
 // The views as panels you can move, stack as tabs, split and close, like an editor's tool windows; built on
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: 'File' };
+// In the app, File is MRAkdown (editor) and Changes the diff view (file); without it, File is the diff view.
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
-const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView })[id];
+const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
 function initDock() {
@@ -4909,12 +5122,18 @@ function initDock() {
       if (p.id === 'chat') { rememberChatSpot(p); if (!chatPanel.hidden) closeChat(); }
       if (p.id === 'ledger') closeLedger(true);
       if (p.id === 'file') { file.path = ''; file.data = null; store.set('dwarfwatch-file-open', ''); renderFolder(); }
+      if (p.id === 'editor') { store.set('dwarfwatch-editor-open', ''); closeEditorSafely(); }
     }
     dockPanes.delete(p.id);
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
-  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); }); // shown again: at once, not at the next poll
+  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); placeEditor(); }); // shown again: at once, not at the next poll
+  dock.onDidLayoutChange(() => placeEditor());
+  // while a tab is dragged, the editor's frame lets the drop through to the dock under it
+  dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
+  dock.onWillDragGroup(() => document.body.classList.add('dock-dragging'));
+  for (const ev of ['dragend', 'drop', 'pointerup']) document.addEventListener(ev, () => { document.body.classList.remove('dock-dragging'); setTimeout(placeEditor, 0); }, true);
   // a panel closing gives its room to the widest one (the mine, mostly) instead of evening out the rest
   let before = null;
   dock.onWillMutateLayout((e) => { before = e.kind === 'remove' ? groupWidths() : null; });
@@ -4942,6 +5161,13 @@ function applyLayout(layout, fallback = 'mine') {
   });
   if (dock.getPanel('ledger')) { if (ledgerPanel.hidden) openLedger(); } else closeLedger(true);
   if (dock.getPanel('file') && !file.path && !restoreFile()) quietly(() => dock.getPanel('file').api.close());
+  if (editor.frame && !dock.getPanel('editor')) quietly(() => addDockPanel('editor')); // an open editor stays
+  if (dock.getPanel('editor') && !editor.frame) { // the file it had open, again
+    let last = null;
+    try { last = JSON.parse(store.get('dwarfwatch-editor-open') || 'null'); } catch { /* none */ }
+    if (last && last.folder) openInEditor(last.folder, last.path || null);
+  }
+  placeEditor();
   loadFolder(true);
   loadFile(true);
   syncDock();
@@ -5001,6 +5227,7 @@ function addDockPanel(id) {
   else if (id === 'folder' && list) position = { referencePanel: list, direction: 'within' };
   else if (id === 'folder' && mine) position = { referencePanel: mine, direction: 'left' };
   else if (id === 'file' && mine) position = { referencePanel: mine, direction: 'within' };
+  else if (id === 'editor' && (dock.getPanel('file') || mine)) position = { referencePanel: dock.getPanel('file') || mine, direction: 'within' };
   else if (id === 'chat' && dock.panels.length) position = chatSpot();
   const widths = groupWidths();
   const p = dock.addPanel({ id, component: id, title: DOCK_TITLES[id], ...position ? { position } : {} });
@@ -5040,6 +5267,7 @@ function applyPreset(preset) {
     fillDock(preset);
     if (!ledgerPanel.hidden) addDockPanel('ledger');
     if (!chatPanel.hidden && chatDock) addDockPanel('chat');
+    if (editor.frame) addDockPanel('editor'); // an open editor comes along (it may hold unsaved edits)
   });
   syncDock();
   saveDock();
@@ -5081,6 +5309,8 @@ function toggleDockMenu() {
     item('Chat', !chatPanel.hidden, () => (!chatPanel.hidden ? closeChat() : reopenChat())),
     item('Ledger', !ledgerPanel.hidden, () => (ledgerPanel.hidden ? openLedger() : closeLedger(true))),
     item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
+    ...!appHost ? [] : [item('File', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')
+      : openInEditor(file.path ? file.root || file.at : folder.data ? folder.data.root : '', file.path || null)))],
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
     item('Sessions alone', null, () => applyPreset('list')),

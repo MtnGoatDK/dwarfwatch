@@ -20,4 +20,18 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
   </ItemGroup>
 
+  <!-- The File panel (in the app) is MRAkdown (the git submodule in external/MRAkdown): its core (notes, rendering, the page's
+       API) compiled in here, and its web page embedded, served to the panel by EditorHost.cs. -->
+  <PropertyGroup>
+    <MRAkdownDir>..\external\MRAkdown\</MRAkdownDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MRAkdownDir)src\MRAkdown.Core\*.cs" Link="MRAkdown\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MRAkdownDir)web\**" LogicalName="web/%(Filename)%(Extension)" />
+    <PackageReference Include="Markdig" Version="1.4.1" />
+  </ItemGroup>
+  <Target Name="NeedMRAkdown" BeforeTargets="BeforeBuild" Condition="!Exists('$(MRAkdownDir)src\MRAkdown.Core\NoteServer.cs')">
+    <Error Text="MRAkdown is missing from external/MRAkdown: run 'git submodule update --init' first." />
+  </Target>
+
 </Project>

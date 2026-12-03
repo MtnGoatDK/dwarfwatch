@@ -16,7 +16,17 @@ Then open <http://localhost:4777>.
 ## The desktop overlay
 
 `overlay/` is the small borderless, always-on-top window (WinForms + WebView2) that shows just the mine.
-It needs the .NET 10 SDK and the WebView2 runtime (part of current Windows).
+It needs the .NET 10 SDK and the WebView2 runtime (part of current Windows), and MRAkdown in
+`external/MRAkdown`, a git submodule: clone with `git clone --recurse-submodules`, or run
+`git submodule update --init` in a clone you have. The build stops with that hint when it's missing.
+
+The File panel in the overlay app is [MRAkdown](https://github.com/MtnGoatDK/MRAkdown) (GPL-3.0, like Dwarfwatch): the
+overlay compiles `MRAkdown.Core`'s source files in (`Dwarfwatch.Overlay.csproj`), embeds its `web/` folder,
+and serves both to the panel's frame on `https://mrakdown.dwarfwatch`, a host name only the overlay's
+WebView answers (`overlay/EditorHost.cs`). MRAkdown's page asks its host things through
+`window.chrome.webview`; in the frame a small bridge script, added to its page as it is served, sends that to
+the Dwarfwatch page, which passes it to the overlay and back. To take a newer MRAkdown:
+`git -C external/MRAkdown pull origin main`, build, and commit the submodule.
 
 ```
 cd overlay
@@ -29,7 +39,8 @@ app\Dwarfwatch.exe
 The overlay's panels are built on [dockview](https://github.com/dockview/dockview) (MIT), checked in as
 `vendor/dockview-core.min.js` (version 8.9.1, the build with its styles included) with its licence next to it. There is no
 `npm install`: to update it, take `dist/dockview-core.min.js` from `npm pack dockview-core@<version>` and
-replace the file.
+replace the file. The File panel's code colours are [highlight.js](https://highlightjs.org/) 11.9 (BSD-3-Clause),
+`vendor/highlight.min.js`, the same build MRAkdown ships (`external/MRAkdown/web/hljs.min.js`).
 
 ## Tests
 

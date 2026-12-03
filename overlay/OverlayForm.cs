@@ -22,7 +22,7 @@ namespace Dwarfwatch.Overlay;
 /// page to open the session that has waited longest for you; pressing it again moves to the next one.
 /// As a normal window, its taskbar button carries a badge with how many sessions need you.
 /// </summary>
-sealed class OverlayForm : Form
+sealed partial class OverlayForm : Form
 {
     static readonly string Port = Environment.GetEnvironmentVariable("DWARFWATCH_PORT") ?? Environment.GetEnvironmentVariable("AGENT_WATCH_PORT") ?? "4777";
     static readonly string Origin = $"http://localhost:{Port}";
@@ -131,6 +131,7 @@ sealed class OverlayForm : Form
         core.Settings.IsReputationCheckingRequired = false; // local page; skip the SmartScreen lookup
         core.Settings.IsNonClientRegionSupportEnabled = true; // app-region: drag on the status bar moves the window
         core.WebMessageReceived += OnWebMessage;
+        InitEditor(core); // the File panel's MRAkdown (EditorHost.cs)
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
         core.NavigationCompleted += (_, e) =>
         {
@@ -243,6 +244,12 @@ sealed class OverlayForm : Form
                     break;
                 case "chat": // the docked chat panel opened (width in CSS px) or closed (0)
                     SetChatWidth(Math.Clamp(root.GetProperty("width").GetInt32(), 0, 1200));
+                    break;
+                case "mrakdown": // the File panel's MRAkdown asks its host something (EditorHost.cs)
+                    OnEditorMessage(root.GetProperty("msg"));
+                    break;
+                case "editor-root": // a folder to open in the File panel's MRAkdown
+                    EditorRoot(root);
                     break;
             }
         }

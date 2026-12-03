@@ -2442,6 +2442,7 @@ const STATIC = {
   '/mine.js': ['mine.js', 'text/javascript; charset=utf-8'],
   '/page-lib.js': ['page-lib.js', 'text/javascript; charset=utf-8'],
   '/vendor/dockview-core.min.js': ['vendor/dockview-core.min.js', 'text/javascript; charset=utf-8'],
+  '/vendor/highlight.min.js': ['vendor/highlight.min.js', 'text/javascript; charset=utf-8'],
 };
 
 const createServer = () => http.createServer((req, res) => {

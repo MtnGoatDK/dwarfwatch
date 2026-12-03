@@ -62,7 +62,7 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
 
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat**, **Ledger** and **Folder** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger**, **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -88,11 +88,31 @@ git knows (tracked, and new ones it doesn't ignore; outside git, a walk that ski
 says changed since the last commit, marked **M** (modified), **A** (added), **D** (deleted), **R** (renamed)
 or **!** (a conflict). **Find a file** lists the files whose path contains what you type.
 
-A click on a file opens it in a **File** panel, stacked with the mine: for a changed file, what changed
-since the last commit (**Changes**), or the file as it is (**File**). A deleted file shows how it was. Both
-panels follow along every few seconds while they are shown, so you can watch a session's edits land, and
-come back as they were when Dwarfwatch starts again. It's read-only for now, and files over 1 MB or binary
-files are not shown. The panel only opens folders Dwarfwatch knows from a session or a project, and only
+In the overlay app, a click on a file opens it in the **File** panel, stacked with the mine: that is
+[MRAkdown](https://github.com/MtnGoatDK/MRAkdown), run inside the app, so the file opens as a page you can
+read and edit. Markdown reads as it looks, and edits as it looks or as source; JSON, XML and CSV show as
+trees and tables; other text and code are coloured by language. Each file you open gets a tab there, and
+MRAkdown's toolbar has its views and comparing with git. It looks like Dwarfwatch (dark, amber accent),
+whatever theme the MRAkdown app uses; its ⚙ keeps only its keyboard shortcuts (kept apart from the MRAkdown
+app's), and how it saves is under **Files** in Dwarfwatch's [⚙ Settings](#settings): **Save automatically**,
+and what happens when a file you're editing changes on disk (**Ask me**, **Keep mine** or **Take new**; a
+session editing the file counts). Its own folder panel is left out: the Folder panel picks the files. It follows changes made on disk,
+a session's edits included, without losing yours. It saves when you choose, or automatically if you turn
+that on. Closing the panel, or the overlay, with edits not saved asks first (Save,
+Don't save, Cancel); Cancel keeps it open. **File** under **▦** opens or closes it. Opening a folder in it
+also makes it the MRAkdown app's last folder.
+
+A changed file's mark in the Folder panel (**M**, **A**, ...) opens what changed since the last commit in a
+**Changes** panel instead; its **File** button shows the file as it is, and **✎** opens it in the File panel.
+
+In a `?overlay=1` browser tab, without the app, a click on a file opens that view (titled with the file's
+name): for a changed file what changed (**Changes**), else the file as it is (**File**), its code coloured
+by language (C#, JavaScript, TypeScript, Python, JSON, XML and project files, YAML, SQL, Markdown and more;
+files over 400 KB show plain). A deleted file shows how it was.
+
+The Folder panel and the Changes view follow along every few seconds while they are shown, so you can watch a
+session's edits land, and come back as they were when Dwarfwatch starts again. Files over 1 MB or binary
+files are not shown there. They only open folders Dwarfwatch knows from a session or a project, and only
 files inside them.
 
 The sessions list: **Needs you** is on top, and those sessions
@@ -271,6 +291,8 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
 - **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
   them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
 - **Chat:** docked at the side or over the mine, and the text size.
+- **Files** (the overlay app): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
+  what happens when a file you're editing changes on disk. They apply to an open File panel at once.
 - **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
   keeps its data.
 
