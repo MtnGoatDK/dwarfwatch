@@ -195,10 +195,9 @@ When Claude keeps a task list, it shows above the message box: how many tasks ar
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
 
-The **◨** button docks the chat at the side instead (remembered): the overlay window then widens to make
-room and shrinks back when you close the chat, and in the mini view a click on a session opens it there.
-In the overlay's panels, docked means the chat gets a panel of its own (see [The overlay app](#the-overlay-app)),
-resized like any other.
+In the overlay, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
+moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
+at the side instead (remembered).
 Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
 edge for the default width. The width is remembered. In the overlay, resizing takes the room from the
 mine and keeps the window's size, until the mine is down to 200px; only then does the window grow.
@@ -307,7 +306,9 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
 
 ## Settings
 
-**⚙** in the overlay's bar, or **⚙ Settings** on the full page, opens them over the mine:
+**⚙** in the overlay's bar, or **⚙ Settings** on the full page, opens them in a dialog over the window (Esc,
+**✕** or a click beside it closes it; the page shows dimmed behind it, so the mine shows the hours as you set
+them):
 
 - **Alerts:** a chime when a session finishes or needs you, and in a browser tab a desktop notification
   while the tab is in the background. Each window (the overlay, a browser tab) keeps its own.
@@ -317,7 +318,7 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
   you press one, try another. **Turn off** leaves only **N** within the page.
 - **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
   them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
-- **Chat:** docked at the side or over the mine, and the text size.
+- **Chat** (the full page and the pop-out): docked at the side or over the mine, and the text size.
 - **Files** (the overlay app): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
   what happens when a file you're editing changes on disk. They apply to an open File panel at once.
 - **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
