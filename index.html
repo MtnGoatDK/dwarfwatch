@@ -199,7 +199,15 @@
   .dock-pane .ch-grip { display: none !important; } /* the dock's own edges resize it */
   body.overlay.has-list .ov-names { visibility: hidden; } /* the list shows them */
   body.overlay.usage-shown .ov-usage { display: none !important; } /* the Usage panel shows more of the same */
-  body.dock-locked .dv-default-tab .dv-default-tab-action { display: none !important; } /* locked: tabs switch, but don't close */
+  /* a panel alone in its group: its tab bar lies over its top, out of sight until the pointer comes to that edge
+     (or a tab is being dragged), so the panel keeps its whole height and shows its own header only */
+  .dv-groupview.dw-solo { position: relative; }
+  .dv-groupview.dw-solo > .dv-tabs-and-actions-container {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 4; opacity: 0; pointer-events: none; transition: opacity .12s;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .45);
+  }
+  .dv-groupview.dw-solo.dw-reveal > .dv-tabs-and-actions-container,
+  body.dock-dragging .dv-groupview.dw-solo > .dv-tabs-and-actions-container { opacity: 1; pointer-events: auto; }
   .dock-empty { padding: 24px 16px; color: #8a7d6e; font-size: 12.5px; text-align: center; }
   .dockview-theme-abyss.dw-dock {
     --dv-group-view-background-color: #120e0b;
@@ -5229,7 +5237,7 @@ function placeEditor() {
   const show = !!(editor.frame && !editor.failed && !editor.closing && pane && pane.isConnected && dockShown('editor'));
   editorFloat.hidden = !show;
   if (!show) return;
-  const r = pane.getBoundingClientRect();
+  const r = paneRect(pane, 'editor');
   Object.assign(editorFloat.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
 }
 new ResizeObserver(() => placeEditor()).observe(editorView);
@@ -5411,10 +5419,10 @@ const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Led
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
-// Locked: the panels stay where they are (no dragging, no closing from their tabs), and a panel alone in its
-// group shows no tab bar. They can still be resized, and opened or closed from the ▦ menu. Remembered with
-// the layout's key; a saved layout doesn't carry it.
-let dockLocked = store.get(DOCK_KEY + '-locked') === '1';
+// A panel alone in its group hides its tab bar until the pointer comes to the group's top edge (see
+// revealTabBar), so nothing needs locking to look clean; groups with more panels keep their tabs, to switch.
+const REVEAL_EDGE = 8;   // px from a lone panel's top that bring its tab bar
+let revealed = null;      // the group whose tab bar shows now
 // --- chat panels: more conversations at once ------------------------------------------
 // The Chat panel shows one conversation at a time (with tabs); ⧉ in its header moves the one shown to a Chat
 // panel of its own, so two or more can sit side by side. Each is this page again in a frame, in chat-only mode
@@ -5464,7 +5472,7 @@ function placeChatFloats() {
     const show = !!(pane && pane.isConnected && p && p.api.isVisible);
     f.float.hidden = !show;
     if (!show) continue;
-    const r = pane.getBoundingClientRect();
+    const r = paneRect(pane, pid);
     Object.assign(f.float.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   }
 }
@@ -5489,8 +5497,7 @@ function initDock() {
     defaultRenderer: 'always', // a tab behind another keeps its view (the mine keeps drawing, the chat its scroll)
     disableFloatingGroups: true,
     disableAutoResizing: true, // sized below, so a resized window keeps the side panels' widths
-    getTabContextMenuItems: () => (dockLocked ? ['maximize'] : ['close', 'maximize']),
-    disableDnd: dockLocked,
+    getTabContextMenuItems: () => ['close', 'maximize'],
     createComponent: ({ id, name }) => {
       const pane = document.createElement('div');
       pane.className = 'dock-pane';
@@ -5605,27 +5612,59 @@ function syncDock() {
   miniOn = list;
   document.body.classList.toggle('has-list', list);
   paintUsageStrip();
-  paintDockLock();
+  paintSoloGroups();
 }
 // the strip under the bar hides while the Usage panel shows (asked a moment later: a panel just added or
 // brought to the front is not visible yet when dockview says so)
 function paintUsageStrip() {
   setTimeout(() => document.body.classList.toggle('usage-shown', dockShown('usage')), 0);
 }
-// the lock's look: a group with one panel hides its tab bar while locked (one with more keeps its tabs to
-// switch between them)
-function paintDockLock() {
-  document.body.classList.toggle('dock-locked', dockLocked);
+// which groups have one panel (their tab bar waits for the pointer); a layout saved by the old lock may have
+// hidden tab bars, shown again here
+function paintSoloGroups() {
   for (const g of dock.groups) {
-    const hide = dockLocked && g.panels.length <= 1;
-    if (g.header.hidden !== hide) g.header.hidden = hide;
+    if (g.header.hidden) g.header.hidden = false;
+    g.element.classList.toggle('dw-solo', g.panels.length === 1);
   }
+  if (revealed && !dock.groups.includes(revealed)) revealed = null;
+  placeEditor(); // frames over lone panels leave the top edge free
+  placeChatFloats();
 }
-function setDockLocked(on) {
-  dockLocked = on;
-  store.set(DOCK_KEY + '-locked', on ? '1' : '');
-  dock.updateOptions({ disableDnd: on });
-  paintDockLock();
+// The pointer at a lone panel's top edge shows its tab bar, which stays while the pointer is on it. (Over a
+// panel whose content is a frame, the frame leaves that edge free: see paneRect.)
+function revealTabBar(x, y) {
+  if (!dock) return;
+  let hit = null;
+  for (const g of dock.groups) {
+    if (!g.element.classList.contains('dw-solo')) continue;
+    const r = g.element.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+    const bar = g.element.querySelector(':scope > .dv-tabs-and-actions-container');
+    const reach = g === revealed && bar ? bar.offsetHeight + 2 : REVEAL_EDGE;
+    if (y - r.top <= reach) hit = g;
+  }
+  if (hit === revealed) return;
+  if (revealed) revealed.element.classList.remove('dw-reveal');
+  revealed = hit;
+  if (hit) hit.element.classList.add('dw-reveal');
+  placeEditor();
+  placeChatFloats();
+}
+let revealFrame = 0;
+document.addEventListener('pointermove', (e) => {
+  if (revealFrame) return;
+  revealFrame = requestAnimationFrame(() => { revealFrame = 0; revealTabBar(e.clientX, e.clientY); });
+}, { passive: true });
+document.addEventListener('pointerleave', () => revealTabBar(-1, -1));
+// Where a frame goes over its pane: in a lone panel it leaves the top edge free, so the pointer can reach it,
+// and moves below the tab bar while that shows.
+function paneRect(pane, pid) {
+  // (the panel's group, through the dock: panes rendered "always" don't sit inside their group's element)
+  const p = dock && dock.getPanel(pid), g = p && p.group && p.group.element, r = pane.getBoundingClientRect();
+  if (!g || !g.classList.contains('dw-solo')) return { left: r.left, top: r.top, width: r.width, height: r.height };
+  const bar = g.querySelector(':scope > .dv-tabs-and-actions-container');
+  const off = g.classList.contains('dw-reveal') && bar ? bar.offsetHeight : REVEAL_EDGE / 2;
+  return { left: r.left, top: r.top + off, width: r.width, height: Math.max(0, r.height - off) };
 }
 let dockSaveTimer = 0;
 function saveDock() {
@@ -5742,8 +5781,7 @@ function toggleDockMenu() {
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
     item('Sessions alone', null, () => applyPreset('list')),
-    item('Sessions beside the mine', null, () => applyPreset('split')),
-    item('Lock layout', dockLocked, () => setDockLocked(!dockLocked)));
+    item('Sessions beside the mine', null, () => applyPreset('split')));
   const mine = savedLayouts();
   if (mine.length) m.append(make('div', 'dock-mhead', 'Saved'));
   for (const x of mine) {
@@ -5775,7 +5813,7 @@ function toggleDockMenu() {
     box.focus();
   }, true);
   m.append(save,
-    make('p', 'dock-mhint', 'Drag a tab to move it: onto an edge to split, onto another tab bar to stack them. Right-click a tab to maximize it.'));
+    make('p', 'dock-mhint', "A panel on its own shows its tab when you point at its top edge. Drag a tab to move it: onto an edge to split, onto another tab bar to stack them. Right-click a tab to maximize it."));
   document.body.append(m);
   const r = $('.ov-layout', overlayBar).getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 4) + 'px';

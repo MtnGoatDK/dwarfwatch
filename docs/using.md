@@ -66,10 +66,10 @@ Its views are panels you arrange like an editor's tool windows: **Mine**, **Sess
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
-ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. **Lock layout**
-keeps the panels where they are: they can't be dragged or closed from their tabs, and a panel alone in its
-group shows no tab bar (a group with more keeps its tabs, to switch between them). They can still be resized,
-and opened or closed from **Layout**; the lock is remembered. **Save this
+ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. A panel alone in its
+group shows no tab bar, so it shows only its own header: point at its top edge and its tab appears over it,
+to drag or close it (and it shows on every panel while you drag one). A group with more panels keeps its tabs,
+to switch between them. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
 under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
 layout opens or closes the Ledger as it was; an open chat keeps its panel, in the layout's spot for it.
