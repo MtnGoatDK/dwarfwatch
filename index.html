@@ -342,6 +342,24 @@
     overflow: hidden; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); --col: 640px;
   }
   .st-dialog > .tavern.settings .st-body { overflow: auto; }
+  /* a PowerShell block in Claude's reply: ▶ Terminal runs it in the session's terminal */
+  .ch-reply pre[data-lang] { position: relative; }
+  .ch-run {
+    position: absolute; top: 4px; right: 4px; padding: 1px 7px; border: 1px solid #4a3a2c; border-radius: 5px; background: #241b14;
+    color: #d8c9b4; font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; opacity: .8;
+  }
+  .ch-run:hover, .ch-run:focus-visible { opacity: 1; border-color: #c8962c; color: #ffe9b8; outline: none; }
+  /* the Terminal panel: a shell, drawn by xterm.js */
+  .term-box { position: relative; flex: 1; min-height: 0; padding: 4px 0 0 8px; background: #120e0b; }
+  .term-send {
+    position: absolute; top: 6px; right: 18px; z-index: 5; padding: 2px 9px; border: 1px solid #4a3a2c; border-radius: 6px;
+    background: #241b14; color: #d8c9b4; font: 11.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer;
+    opacity: 0; transition: opacity .12s;
+  }
+  .term-box:hover .term-send, .term-send:focus-visible { opacity: .9; }
+  .term-send:hover { opacity: 1; border-color: #c8962c; color: #ffe9b8; }
+  .term-box .xterm { height: 100%; }
+  .term-box .xterm-viewport { background: #120e0b !important; scrollbar-color: #3a2e24 transparent; }
   /* the ▦ menu: which views are open, and the ready-made layouts */
   .dock-menu {
     position: fixed; z-index: 30; min-width: 210px; padding: 4px; border: 1px solid #4a3a2c; border-radius: 8px;
@@ -1196,6 +1214,9 @@
 
 <script src="/vendor/dockview-core.min.js"></script>
 <script src="/vendor/highlight.min.js"></script>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/xterm-addon-fit.js"></script>
 <script src="/mine.js"></script>
 <script src="/page-lib.js"></script>
 <script>
@@ -1612,6 +1633,17 @@ function makeListGrip(doc) {
 
 if (overlayMode) {
   document.body.className = 'overlay' + (appWindowed ? ' windowed' : '');
+  // the overlay fits its window and never scrolls as a page; if anything scrolls it anyway (focusing something,
+  // a scrollIntoView), it goes straight back, so the bar stays in sight
+  window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
+  // and a reload doesn't bring back where it was scrolled to (the page is the tall full page while it loads, so
+  // a scroll could be kept from then: the bar out of sight, an empty strip at the bottom)
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  window.addEventListener('load', () => window.scrollTo(0, 0));
+  document.addEventListener('scroll', (e) => { // the body and the dock's box, likewise
+    const t = e.target;
+    if ((t === document.body || (t.classList && t.classList.contains('dock'))) && (t.scrollTop || t.scrollLeft)) { t.scrollTop = 0; t.scrollLeft = 0; }
+  }, true);
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
     ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()], [...MODE_BTN.slice(0, 3), 'ov-win'],
@@ -2577,6 +2609,17 @@ let chatTabs = (() => {
   } catch { return []; }
 })(); // [{ id, name, cwd, color, missing?, archived? }]
 const saveChatTabs = () => store.set(CHAT_TABS_KEY, JSON.stringify(chatTabs));
+// el into view within box only, along one axis: scrollIntoView would scroll every box around it too, the page
+// included, which pushed the overlay's bar out of sight
+function scrollWithin(box, el, axis) {
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (axis === 'x') {
+    if (r.left < b.left) box.scrollLeft -= b.left - r.left;
+    else if (r.right > b.right) box.scrollLeft += r.right - b.right;
+  } else if (r.top < b.top) box.scrollTop -= b.top - r.top;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+}
+
 function addChatTab(id, meta) {
   if (chatOnly) return; // a chat panel shows one conversation; the tabs are the main chat's
   const s = sessionsById.get(id);
@@ -2688,7 +2731,7 @@ function paintChatTabs() {
   });
   strip.replaceChildren(...tabs);
   const active = $('.ch-tab[aria-selected="true"]', strip);
-  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (active) scrollWithin(strip, active, 'x');
 }
 
 function openChat(id, fromCard, meta) {
@@ -3035,7 +3078,7 @@ function paintCommands() {
   box.setAttribute('aria-expanded', 'true');
   box.setAttribute('aria-activedescendant', 'ch-cmd-' + cmds.at);
   const on = pop.children[cmds.at];
-  if (on) on.scrollIntoView({ block: 'nearest' });
+  if (on) scrollWithin(pop, on, 'y');
 }
 function closeCommands() {
   const pop = $('.ch-cmds', chatPanel), box = $('.ch-compose textarea', chatPanel);
@@ -3747,6 +3790,32 @@ function make(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+// PowerShell (or cmd) blocks in Claude's replies get ▶ Terminal, which runs the block in the session's terminal
+// (see runInTerminal), at once, as typed in and Enter pressed. Only where there are terminals: the overlay app's
+// page, and a Chat panel's page in it (it asks the main page, which has the terminals).
+const RUN_LANGS = new Set(['powershell', 'pwsh', 'ps1', 'ps', 'cmd', 'bat']);
+const canRun = () => (dockMode && !!appHost) || (!!chatOnly && new URLSearchParams(location.search).get('term') === '1');
+function addRunButtons(el) {
+  if (!canRun()) return;
+  for (const pre of el.querySelectorAll('pre[data-lang]')) {
+    if (!RUN_LANGS.has(pre.dataset.lang) || pre.querySelector('.ch-run')) continue;
+    const command = pre.textContent.replace(/\s+$/, '');
+    if (!command.trim()) continue;
+    const b = make('button', 'ch-run', '▶ Terminal');
+    b.type = 'button';
+    b.title = "Run this in the session's terminal (a new one in its folder if it has none)";
+    b.addEventListener('click', () => runSuggested(command));
+    pre.append(b);
+  }
+}
+function runSuggested(command) {
+  const id = chat.id;
+  if (!id) return;
+  const s = sessionsById.get(id), cwd = (s && s.cwd) || (chat.meta && chat.meta.cwd) || '';
+  if (chatOnly) window.parent.postMessage({ dwChat: 'run', id, cwd, command }, location.origin);
+  else runInTerminal(id, cwd, command);
+}
+
 function fmtWhen(at) {
   const d = new Date(at), time = fmtTime(d);
   return d.toDateString() === new Date().toDateString() ? time
@@ -3802,6 +3871,7 @@ function messageEl(m, label) {
     const el = make('div', 'ch-reply');
     if (label) el.append(make('div', 'ch-label', 'Claude'));
     renderMarkdown(el, m.text);
+    addRunButtons(el);
     if (m.at) { el.title = fmtWhen(m.at); el.dataset.atTitle = m.at; }
     return el;
   }
@@ -5484,6 +5554,228 @@ function renderUsagePanel() {
   el.scrollTop = keep;
 }
 
+// --- the Terminal panel (in the dock) ---------------------------------------------------
+// A shell (PowerShell) in a panel, run by the overlay app in a Windows pseudo console (TerminalPanels.cs there),
+// drawn by xterm.js (vendor/). "New terminal" in the Layout menu opens one, in the Folder panel's folder or else
+// the chat's; each is its own panel ("term:…"), kept with the layout (it opens a new shell in that folder). Ctrl+C
+// copies a selection (else it goes to the shell), Ctrl+V pastes. When the shell ends, Enter starts a new one.
+// Without the app (a ?overlay=1 browser tab), the panel says it needs the app.
+const TERM_THEME = {
+  background: '#120e0b', foreground: '#e8dccb', cursor: '#c8962c', cursorAccent: '#120e0b', selectionBackground: 'rgba(200, 150, 44, .35)',
+  black: '#1b1511', red: '#f97066', green: '#3ddc97', yellow: '#e8c27a', blue: '#6ea8fe', magenta: '#d2a8ff', cyan: '#5fd7d7', white: '#d8c9b4',
+  brightBlack: '#6b5f52', brightRed: '#ff9b8a', brightGreen: '#7ee787', brightYellow: '#ffe9b8', brightBlue: '#a5d6ff', brightMagenta: '#e2c5ff',
+  brightCyan: '#9ff0f0', brightWhite: '#f3e9dc',
+};
+const terms = new Map(); // panel id -> { term, fit, box, cwd, alive, opened, cols, rows }
+let termSeq = 0;
+// session: the session it is opened for (▶ Terminal), so its commands come back to it; its panel id comes back
+function openTerminal(cwd, session) {
+  if (!dock) return null;
+  const dir = cwd || (folder.data ? folder.data.root : folderAt()) || '';
+  const name = dir ? dir.split(/[\\/]/).filter(Boolean).pop() : '';
+  const pid = 'term:' + Date.now().toString(36) + (termSeq++);
+  const under = dock.getPanel('mine') || dock.panels[0];
+  dock.addPanel({ id: pid, component: 'term', title: name ? `Terminal: ${name}` : 'Terminal', params: { cwd: dir, ...session ? { session } : {} },
+    ...under ? { position: { referencePanel: under, direction: 'below' } } : {} });
+  return pid;
+}
+// A suggested command, run in the session's terminal: the one opened for it, else one in its folder, else a new
+// one there. It is typed in and Enter pressed; a shell still starting gets it once it has written something.
+const sessionTerms = new Map(); // session id -> its terminal's panel id
+function runInTerminal(session, cwd, command) {
+  if (!dock || !appHost) return;
+  const data = command.replace(/\r?\n/g, '\r') + '\r';
+  const sameDir = (a, b) => !!a && !!b && a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+  let pid = sessionTerms.get(session);
+  if (!pid || !terms.has(pid)) pid = [...terms.keys()].find((x) => terms.get(x).session === session) || [...terms.keys()].find((x) => sameDir(terms.get(x).cwd, cwd)) || null;
+  if (!pid) pid = openTerminal(cwd, session);
+  const t = pid && terms.get(pid);
+  if (!t) return;
+  sessionTerms.set(session, pid);
+  dock.getPanel(pid).api.setActive();
+  if (!t.alive) { t.alive = true; t.opened = false; t.ready = false; fitTerminal(pid); } // it had ended: a new shell
+  if (t.ready) appHost.postMessage({ type: 'term-input', id: pid, data });
+  else t.pending.push(data);
+  t.term.focus();
+}
+function makeTerminal(pid, pane, params) {
+  const box = make('div', 'term-box');
+  pane.append(box);
+  if (!appHost || !window.Terminal || !window.FitAddon) {
+    box.append(make('p', 'ed-note', 'The terminal runs in the Dwarfwatch app: open the overlay app to use it.'));
+    return;
+  }
+  const term = new Terminal({ fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, cursorBlink: true, theme: TERM_THEME, scrollback: 5000 });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(box);
+  const t = { term, fit, box, cwd: params.cwd || '', session: params.session || '', alive: true, opened: false, ready: false, pending: [], cols: 0, rows: 0 };
+  terms.set(pid, t);
+  term.onData((data) => {
+    if (t.alive) appHost.postMessage({ type: 'term-input', id: pid, data });
+    else if (data === '\r') { t.alive = true; t.opened = false; t.ready = false; fitTerminal(pid); } // Enter: a new shell
+  });
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return true;
+    const k = e.key.toLowerCase();
+    if (k === 'v') { navigator.clipboard.readText().then((text) => { if (text) term.paste(text); }).catch(() => {}); e.preventDefault(); return false; }
+    if (k === 'c' && (e.shiftKey || term.hasSelection())) {
+      if (term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      term.clearSelection();
+      e.preventDefault();
+      return false;
+    }
+    return true;
+  });
+  new ResizeObserver(() => fitTerminal(pid)).observe(pane);
+  requestAnimationFrame(() => fitTerminal(pid));
+  // Send to chat: what you selected, else what the terminal shows, into the session's message box
+  const send = make('button', 'term-send', 'Send to chat');
+  send.type = 'button';
+  send.title = "Put what you've selected (or what the terminal shows) in the chat's message box, as a code block";
+  send.addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection
+  send.addEventListener('click', () => {
+    const text = term.hasSelection() ? term.getSelection() : terminalText(t);
+    if (text.trim()) sendToChat(text, t.session);
+  });
+  term.onSelectionChange(() => set(send, term.hasSelection() ? 'Send selection to chat' : 'Send to chat'));
+  box.append(send);
+}
+// What a terminal shows (its screen), or with lines, its last lines; blank lines at the end left out.
+function terminalText(t, lines) {
+  const b = t.term.buffer.active, end = b.baseY + t.term.rows;
+  const start = lines ? Math.max(0, end - lines) : b.viewportY, stop = lines ? end : b.viewportY + t.term.rows;
+  const out = [];
+  for (let i = start; i < stop; i++) { const l = b.getLine(i); out.push(l ? l.translateToString(true) : ''); }
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out.join('\n');
+}
+// Into the message box of the session's chat (a Chat panel of its own, or the Chat panel), as a code block to
+// add to; where you can't write to that session, it goes to the clipboard instead.
+function sendToChat(text, session) {
+  const block = '```text\n' + text.replace(/\s+$/, '') + '\n```\n';
+  const own = session && chatFloats.get('chat:' + session);
+  if (own) {
+    own.frame.contentWindow.postMessage({ dwInsert: block }, location.origin);
+    dock.getPanel('chat:' + session).api.setActive();
+    return;
+  }
+  if (session && session !== chat.id && sessionsById.has(session)) openChat(session);
+  insertIntoComposer(block);
+}
+function insertIntoComposer(block) {
+  const form = $('.ch-compose', chatPanel), box = $('.ch-compose textarea', chatPanel);
+  if (!chat.id || form.hidden) { navigator.clipboard.writeText(block).catch(() => {}); return; } // no box to write in
+  box.value += (box.value && !box.value.endsWith('\n') ? '\n' : '') + block;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  if (dock && dock.getPanel('chat')) dock.getPanel('chat').api.setActive();
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+// A Chat panel's page: what the main page sends for its message box
+if (chatOnly) {
+  window.addEventListener('message', (e) => {
+    if (e.source === window.parent && e.origin === location.origin && e.data && typeof e.data.dwInsert === 'string') insertIntoComposer(e.data.dwInsert);
+  });
+}
+
+// --- Claude's terminal tools -------------------------------------------------------------
+// Sessions Dwarfwatch runs get two tools (dwarfwatch-mcp.js): terminal_read and terminal_run. They reach the
+// overlay app, which asks here as { type: 'term-tool', reqId, tool, session, cwd, ... } and gets the answer back
+// as 'term-tool-result'. The session's terminal is the one runInTerminal would use; terminal_run types the
+// command in (opening a terminal in the session's folder if it has none), waits until its output has been
+// quiet for TERM_QUIET_MS (or at most its timeout), and gives back what appeared after it.
+const TERM_QUIET_MS = 1500;
+function terminalOf(session, cwd) {
+  const sameDir = (a, b) => !!a && !!b && a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+  const pid = sessionTerms.get(session);
+  if (pid && terms.has(pid)) return pid;
+  return [...terms.keys()].find((x) => terms.get(x).session === session) || [...terms.keys()].find((x) => sameDir(terms.get(x).cwd, cwd)) || null;
+}
+async function terminalTool(m) {
+  const reply = (ok, text) => appHost.postMessage({ type: 'term-tool-result', reqId: m.reqId, ok, text });
+  const session = String(m.session || ''), s = sessionsById.get(session);
+  const cwd = (s && s.cwd) || String(m.cwd || '');
+  if (!dock) return reply(false, 'Dwarfwatch has no panels open to put a terminal in.');
+  if (m.tool === 'read') {
+    const pid = terminalOf(session, cwd);
+    if (!pid) return reply(false, "This session has no terminal open in Dwarfwatch. terminal_run opens one in the session's folder.");
+    const lines = Math.min(2000, Math.max(1, Number(m.lines) || 0)) || 0;
+    return reply(true, terminalText(terms.get(pid), lines || undefined) || '(the terminal is empty)');
+  }
+  if (m.tool === 'run') {
+    const command = String(m.command || '');
+    if (!command.trim()) return reply(false, 'No command given.');
+    const timeout = Math.min(600, Math.max(1, Number(m.timeout) || 60)) * 1000;
+    runInTerminal(session, cwd, command);
+    const pid = sessionTerms.get(session), t = pid && terms.get(pid);
+    if (!t) return reply(false, 'Could not open a terminal for this session.');
+    const b = t.term.buffer.active, from = b.baseY + b.cursorY; // where the command goes in
+    const started = Date.now();
+    t.lastOut = 0;
+    await new Promise((done) => {
+      const tick = () => {
+        const now = Date.now();
+        if (now - started > timeout || !terms.has(pid) || (t.lastOut && now - t.lastOut > TERM_QUIET_MS)) done();
+        else setTimeout(tick, 200);
+      };
+      setTimeout(tick, 300);
+    });
+    if (!terms.has(pid)) return reply(false, 'The terminal was closed.');
+    const end = b.baseY + t.term.rows, out = [];
+    for (let i = from; i < end; i++) { const l = b.getLine(i); out.push(l ? l.translateToString(true) : ''); }
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    const late = Date.now() - started > timeout ? `\n(still printing after ${timeout / 1000} s: this is what came so far)` : '';
+    return reply(true, (out.join('\n') || '(no output)') + late);
+  }
+  return reply(false, 'Unknown tool.');
+}
+if (appHost) appHost.addEventListener('message', (e) => { if (e.data && e.data.type === 'term-tool') terminalTool(e.data); });
+// The terminal to its panel's size; the shell is started once it has one, and told of every change.
+function fitTerminal(pid) {
+  const t = terms.get(pid);
+  if (!t) return;
+  if (!t.box.isConnected || !t.box.clientWidth || !t.box.clientHeight) {
+    // not shown (behind another tab, say): its shell starts anyway, at a default size, and fits once it shows
+    if (!t.opened && t.alive) { t.opened = true; t.term.resize(100, 30); appHost.postMessage({ type: 'term-open', id: pid, cwd: t.cwd, cols: 100, rows: 30 }); t.cols = 100; t.rows = 30; }
+    return;
+  }
+  try { t.fit.fit(); } catch { return; }
+  const { cols, rows } = t.term;
+  if (!t.opened && t.alive) { t.opened = true; appHost.postMessage({ type: 'term-open', id: pid, cwd: t.cwd, cols, rows }); }
+  else if (t.alive && (cols !== t.cols || rows !== t.rows)) appHost.postMessage({ type: 'term-resize', id: pid, cols, rows });
+  t.cols = cols; t.rows = rows;
+}
+function dropTerminal(pid) {
+  const t = terms.get(pid);
+  if (!t) return;
+  terms.delete(pid);
+  if (appHost) appHost.postMessage({ type: 'term-close', id: pid });
+  t.term.dispose();
+}
+if (appHost) {
+  appHost.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object' || typeof m.id !== 'string') return;
+    const t = terms.get(m.id);
+    if (!t) return;
+    if (m.type === 'term-output') {
+      t.term.write(m.data);
+      t.lastOut = Date.now();
+      if (!t.ready) { // the shell is up: what waited for it goes in, once its prompt is drawn
+        t.ready = true;
+        setTimeout(() => { for (const data of t.pending.splice(0)) if (t.alive) appHost.postMessage({ type: 'term-input', id: m.id, data }); }, 400);
+      }
+    }
+    if (m.type === 'term-exit') {
+      t.alive = false;
+      t.ready = false;
+      const why = m.error ? `couldn't start: ${m.error}` : `the shell ended (exit code ${m.code})`;
+      t.term.write(`\r\n\x1b[2m[${why}. Press Enter for a new one.]\x1b[0m\r\n`);
+    }
+  });
+}
+
 // --- the dock (overlay app and ?overlay=1) ---------------------------------------------
 // The views as panels you can move, stack as tabs, split and close, like an editor's tool windows; built on
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
@@ -5506,7 +5798,7 @@ let revealed = null;      // the group whose tab bar shows now
 // moving the panel doesn't reload it. Its panel id is "chat:<session>"; the layout keeps it.
 const chatFloats = new Map(); // panel id -> { float, frame, session }
 function chatPanelSrc(session, meta) {
-  const q = new URLSearchParams({ chatonly: session });
+  const q = new URLSearchParams({ chatonly: session, ...appHost ? { term: '1' } : {} }); // term: ▶ Terminal (the terminals are here)
   if (meta && meta.name) q.set('name', meta.name);
   if (meta && meta.cwd) q.set('cwd', meta.cwd);
   return '/?' + q;
@@ -5573,6 +5865,7 @@ window.addEventListener('message', (e) => {
     const p = dock && dock.getPanel(pid);
     if (e.data.dwChat === 'close' && p) p.api.close();
     if (e.data.dwChat === 'title' && p && typeof e.data.name === 'string') p.api.setTitle(e.data.name.slice(0, 80) || 'Chat');
+    if (e.data.dwChat === 'run' && typeof e.data.command === 'string' && typeof e.data.id === 'string') runInTerminal(e.data.id, String(e.data.cwd || ''), e.data.command);
   }
 });
 
@@ -5591,6 +5884,9 @@ function initDock() {
       const pane = document.createElement('div');
       pane.className = 'dock-pane';
       dockPanes.set(id, pane);
+      if (name === 'term') { // a terminal: xterm.js in this pane, its shell in the app
+        return { element: pane, init(p) { makeTerminal(id, pane, (p && p.params) || {}); } };
+      }
       if (name === 'chatx') { // a chat panel: its frame floats over this pane
         new ResizeObserver(() => placeChatFloats()).observe(pane);
         return { element: pane, init(p) { const params = (p && p.params) || {}; if (params.session) makeChatFloat(id, params); } };
@@ -5623,6 +5919,7 @@ function initDock() {
     }
     dockPanes.delete(p.id);
     if (p.id.startsWith('chat:')) dropChatFloat(p.id);
+    if (p.id.startsWith('term:')) dropTerminal(p.id); // its shell ends
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
@@ -5872,6 +6169,7 @@ function toggleDockMenu() {
     item('Crew', !crewPanel.hidden, () => (crewPanel.hidden ? openCrew() : closeCrew(true))),
     item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
     item('Usage', !!dock.getPanel('usage'), () => toggleView('usage')),
+    ...appHost ? [item('New terminal', null, () => openTerminal())] : [],
     ...!appHost ? [] : [item('File', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')
       : openInEditor(file.path ? file.root || file.at : folder.data ? folder.data.root : '', file.path || null)))],
     make('div', 'dock-mhead', 'Layouts'),
@@ -5920,6 +6218,7 @@ function toggleDockMenu() {
 document.addEventListener('pointerdown', (e) => { if (dockMenu && !dockMenu.contains(e.target) && !e.target.closest('.ov-layout')) closeDockMenu(); }, true);
 document.addEventListener('keydown', (e) => { if (dockMenu && e.key === 'Escape') { e.stopPropagation(); closeDockMenu(); } }, true);
 
+if (appHost) appHost.postMessage({ type: 'term-reset' }); // shells the page had before a reload end; its layout opens new ones
 if (dockMode) initDock();
 if (chatOnly) {
   document.body.classList.add('chatonly');

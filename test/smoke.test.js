@@ -224,6 +224,24 @@ test('overlay: chat tabs: two conversations, reordered, closed', opts, async () 
   assert.deepEqual(r.afterClose, { strip: true, shown: true }, 'one tab left: no strip, and its conversation shows');
 });
 
+test('overlay: the bar stays in sight: chat tabs behind another panel, and a page scrolled anyway', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    openChat('${ID(5)}', false, { name: 'Fifth', cwd: '' });
+    openChat('${ID(6)}', false, { name: 'Sixth', cwd: '' });
+    await new Promise((d) => setTimeout(d, 200));
+    dock.getPanel('chat').api.moveTo({ group: dock.getPanel('mine').group, position: 'center' }); // the chat behind the mine's tab
+    dock.getPanel('mine').api.setActive();
+    for (let i = 0; i < 5; i++) { paintChatTabs(); await new Promise((d) => setTimeout(d, 50)); }
+    const afterTabs = { y: window.scrollY, barTop: Math.round(document.querySelector('.ov-bar').getBoundingClientRect().top) };
+    window.scrollTo(0, 60);
+    document.body.scrollTop = 60;
+    await new Promise((d) => setTimeout(d, 100));
+    return { afterTabs, afterScroll: { y: window.scrollY, body: document.body.scrollTop, barTop: Math.round(document.querySelector('.ov-bar').getBoundingClientRect().top) } };`);
+  assert.deepEqual(r.afterTabs, { y: 0, barTop: 0 });
+  assert.deepEqual(r.afterScroll, { y: 0, body: 0, barTop: 0 });
+});
+
 test('overlay: a conversation moves to a Chat panel of its own', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
   await page(`openChat('${ID(3)}', false, { name: 'Third', cwd: '' }); await new Promise((d) => setTimeout(d, 200)); splitChat();`);
@@ -231,6 +249,18 @@ test('overlay: a conversation moves to a Chat panel of its own', opts, async () 
   await waitFor(`[...chatFloats.values()][0].frame.contentDocument?.body.classList.contains('chatonly')`, 'the chat panel\'s page');
   const r = await page(`return { title: dock.getPanel('chat:${ID(3)}').title, inMain: chatTabs.some((t) => t.id === '${ID(3)}') };`);
   assert.deepEqual(r, { title: 'Third', inMain: false });
+});
+
+test('overlay: a Terminal panel, which in a browser tab says it needs the app', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  await page('openTerminal("C:/work/demo");');
+  await waitFor('dock.panels.some((p) => p.id.startsWith("term:"))', 'the terminal panel');
+  const r = await page(`const p = dock.panels.find((x) => x.id.startsWith('term:'));
+    return { title: p.title, xterm: typeof Terminal === 'function' && typeof FitAddon === 'object', note: document.querySelector('.term-box .ed-note')?.textContent || '' };`);
+  assert.equal(r.title, 'Terminal: demo');
+  assert.equal(r.xterm, true, 'xterm.js and its fit add-on load');
+  assert.match(r.note, /needs? the app|Dwarfwatch app/);
+  noErrors();
 });
 
 test('full page: loads without errors, with settings as a dialog', opts, async () => {

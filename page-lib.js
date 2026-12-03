@@ -236,6 +236,8 @@
         for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) body.push(lines[i]);
         i++; // the closing fence
         const pre = make('pre');
+        const lang = line.trim().slice(3).trim().split(/\s+/)[0].toLowerCase(); // ```powershell: for a Terminal button
+        if (lang) pre.dataset.lang = lang;
         pre.append(make('code', '', body.join('\n')));
         el.append(pre);
       } else if ((m = MD_HEAD.exec(line))) {

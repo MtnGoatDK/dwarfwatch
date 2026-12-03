@@ -39,7 +39,14 @@ app\Dwarfwatch.exe
 The overlay's panels are built on [dockview](https://github.com/dockview/dockview) (MIT), checked in as
 `vendor/dockview-core.min.js` (version 8.9.1, the build with its styles included) with its licence next to it. There is no
 `npm install`: to update it, take `dist/dockview-core.min.js` from `npm pack dockview-core@<version>` and
-replace the file. The File panel's code colours are [highlight.js](https://highlightjs.org/) 11.9 (BSD-3-Clause),
+replace the file. The Terminal panel draws with [xterm.js](https://xtermjs.org/) 6.0 (MIT), `vendor/xterm.js`, `vendor/xterm.css` and
+`vendor/xterm-addon-fit.js` (its fit add-on 0.11), from `npm pack @xterm/xterm@<version> @xterm/addon-fit@<version>`; the
+shells run in the overlay app (`overlay/ConPtyTerminal.cs`, `overlay/TerminalPanels.cs`). Claude's terminal tools
+are `terminal-mcp.js`, an MCP server (stdio, no dependencies) that `server.js` gives each session it runs with
+`--mcp-config` (a file per session under `mcp/` in the data folder, naming the session). It asks the overlay app on
+a named pipe for this Windows user only, with a secret made at each start (both in `terminal-tools.json` in the
+data folder while the app runs; `overlay/TerminalTools.cs`), and the app asks the page, which has the terminals'
+screens. `test/terminal-mcp.test.js` drives the script against a stand-in for the app. The File panel's code colours are [highlight.js](https://highlightjs.org/) 11.9 (BSD-3-Clause),
 `vendor/highlight.min.js`, the same build MRAkdown ships (`external/MRAkdown/web/hljs.min.js`).
 
 ## Tests

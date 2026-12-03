@@ -20,6 +20,7 @@ process.env.LOCALAPPDATA = path.join(tmp, 'appdata'); // where the Claude deskto
 const FAKE_LOG = path.join(tmp, 'fake-claude.log');
 process.env.DWARFWATCH_CLAUDE = `"${process.execPath}" "${path.join(__dirname, '..', 'tools', 'fake-claude.js')}"`;
 process.env.FAKE_CLAUDE_LOG = FAKE_LOG;
+process.env.DWARFWATCH_TERMINAL_TOOLS = '1'; // on every system here, so the tests see it (it is Windows-only otherwise)
 const dw = require('../server.js');
 
 process.on('exit', () => { dw.endAllDrivers(); fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -980,6 +981,10 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     for (const flag of ['-p', '--input-format', 'stream-json', '--output-format', '--permission-prompt-tool', 'stdio', '--session-id', id, '--model', 'haiku']) {
       assert.ok(args.includes(flag), 'passes ' + flag);
     }
+    // Claude's terminal tools: an MCP server for this session alone, in a config file of its own
+    const mcp = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.dwarfwatch;
+    assert.equal(mcp.env.DWARFWATCH_SESSION, id);
+    assert.match(mcp.args[0], /terminal-mcp\.js$/);
     assert.ok(!args.includes('--prompt-suggestions'), 'not to a CLI older than the one it was seen working in');
     // first it asks what can be typed with a / (for the chat's suggestions), then your message goes in
     assert.deepEqual(logged()[1].request, { subtype: 'initialize' });

@@ -136,6 +136,7 @@ sealed partial class OverlayForm : Form
         core.WebMessageReceived += OnWebMessage;
         InitEditor(core); // the File panel's MRAkdown (EditorHost.cs)
         InitWindowTitleBar(); // as a normal window, the page's bar is its title bar (WindowTitleBar.cs)
+        InitTerminalTools(); // Claude's terminal tools reach the page through here (TerminalTools.cs)
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
         core.NavigationCompleted += (_, e) =>
         {
@@ -261,6 +262,12 @@ sealed partial class OverlayForm : Form
                     break;
                 case "editor-root": // a folder to open in the File panel's MRAkdown
                     EditorRoot(root);
+                    break;
+                case "term-open": case "term-input": case "term-resize": case "term-close": case "term-reset":
+                    OnTerminalMessage(root.GetProperty("type").GetString()!, root, e.Source); // the Terminal panels (TerminalPanels.cs)
+                    break;
+                case "term-tool-result": // the page answers Claude's terminal tools (TerminalTools.cs)
+                    OnTerminalToolResult(root, e.Source);
                     break;
             }
         }

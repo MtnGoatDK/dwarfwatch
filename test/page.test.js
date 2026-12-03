@@ -54,6 +54,7 @@ function show(n) {
   if (n.text !== undefined) return JSON.stringify(n.text);
   const attrs = ['href', 'target', 'rel', 'title'].filter((k) => n[k] !== undefined).map((k) => `${k}=${n[k]}`);
   if (n.dataset.level) attrs.push('level=' + n.dataset.level);
+  if (n.dataset.lang) attrs.push('lang=' + n.dataset.lang);
   if (n.style.marginLeft) attrs.push('indent=' + n.style.marginLeft);
   if (n.style.textAlign) attrs.push('align=' + n.style.textAlign);
   return n.tag + (n.className ? '.' + n.className : '') + (attrs.length ? `[${attrs.join(' ')}]` : '') +
@@ -157,7 +158,8 @@ test('page: the chat is grouped into time lines, runs of tool calls and labelled
 test('markdown: blocks', () => {
   assert.deepEqual(md('# Title #\n\n## Sub'), ['div.ch-h[level=1]("Title")', 'div.ch-h[level=2]("Sub")']);
   assert.deepEqual(md('one\ntwo\n\nthree'), ['p("one" br "two")', 'p("three")']);
-  assert.deepEqual(md('```js\nconst a = 1;\n  <b>x</b>\n```\nafter'), ['pre(code("const a = 1;\\n  <b>x</b>"))', 'p("after")']);
+  assert.deepEqual(md('```js\nconst a = 1;\n  <b>x</b>\n```\nafter'), ['pre[lang=js](code("const a = 1;\\n  <b>x</b>"))', 'p("after")']);
+  assert.deepEqual(md('```PowerShell title\ndotnet build\n```'), ['pre[lang=powershell](code("dotnet build"))'], 'the language, lower case, for a Terminal button');
   assert.deepEqual(md('~~~\nunclosed'), ['pre(code("unclosed"))'], 'an unclosed fence runs to the end');
   assert.deepEqual(md('---\n***'), ['hr', 'hr']);
   assert.deepEqual(md('> quoted **bold**\n> more'), ['blockquote.ch-reply(p("quoted " b("bold") br "more"))']);

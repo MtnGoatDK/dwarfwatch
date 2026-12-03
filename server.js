@@ -824,6 +824,25 @@ function inputPreview(input) {
   return String(pick).slice(0, 4000);
 }
 
+// Claude's terminal tools (terminal_read, terminal_run: terminal-mcp.js) for a session Dwarfwatch runs: an MCP
+// server for it alone, with its id, in a config file of its own (passed with --mcp-config; the command line goes
+// through a shell, where JSON would need quoting). The terminals are the overlay app's, so on Windows only, unless
+// DWARFWATCH_TERMINAL_TOOLS says otherwise (1 or 0). The file's path, or '' for none.
+function terminalToolsConfig(id) {
+  const MCP_DIR = path.join(path.dirname(ROSTER_FILE), 'mcp'); // (next to the roster, defined further down)
+  const want = process.env.DWARFWATCH_TERMINAL_TOOLS;
+  if (want === '0' || (process.platform !== 'win32' && want !== '1')) return '';
+  const file = path.join(MCP_DIR, id + '.json');
+  try {
+    fs.mkdirSync(MCP_DIR, { recursive: true });
+    writeJson(file, { mcpServers: { dwarfwatch: { type: 'stdio', command: process.execPath, args: [path.join(__dirname, 'terminal-mcp.js')], env: { DWARFWATCH_SESSION: id } } } });
+    return file;
+  } catch (err) {
+    console.warn('could not give the session its terminal tools:', err.message);
+    return '';
+  }
+}
+
 function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree, from, at }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
@@ -836,6 +855,8 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   if (effort) args.push('--effort', effort);
   if (mode) args.push('--permission-mode', mode);
   if (atLeast(cliVersion, SUGGEST_FROM)) args.push('--prompt-suggestions', 'true');
+  const tools = terminalToolsConfig(id);
+  if (tools) args.push('--mcp-config', `"${tools}"`);
   // its own process group outside Windows, so killTree can end the shell and the CLI together
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -2505,6 +2526,9 @@ const STATIC = {
   '/page-lib.js': ['page-lib.js', 'text/javascript; charset=utf-8'],
   '/vendor/dockview-core.min.js': ['vendor/dockview-core.min.js', 'text/javascript; charset=utf-8'],
   '/vendor/highlight.min.js': ['vendor/highlight.min.js', 'text/javascript; charset=utf-8'],
+  '/vendor/xterm.js': ['vendor/xterm.js', 'text/javascript; charset=utf-8'],
+  '/vendor/xterm-addon-fit.js': ['vendor/xterm-addon-fit.js', 'text/javascript; charset=utf-8'],
+  '/vendor/xterm.css': ['vendor/xterm.css', 'text/css; charset=utf-8'],
 };
 
 const createServer = () => http.createServer((req, res) => {

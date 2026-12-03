@@ -62,7 +62,7 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
 
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **File** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -154,6 +154,36 @@ that just finished ("Waiting for you") are left out. With only the Sessions list
 that one jump. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
 `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json`, which can also be edited while Dwarfwatch is
 closed.) If another app already has the key when Dwarfwatch starts, the overlay says so.
+
+### The Terminal panel
+
+In the overlay app, **New terminal** under **Layout** opens a **Terminal** panel below the mine: a shell
+(PowerShell 7 when it's installed, else Windows PowerShell) in the Folder panel's folder, or else the chat's.
+Open as many as you like; each is named after its folder. The app runs the shell in a Windows pseudo console,
+so colours, prompts and full-screen programs work as in Windows Terminal. **Ctrl+C** copies what you've
+selected (with nothing selected it goes to the shell, to stop what runs); **Ctrl+V** pastes. Closing the
+panel ends its shell. When the shell ends by itself, the panel says so, and **Enter** starts a new one. A
+saved layout, or the next start, opens its terminals again with new shells in their folders (reloading the
+page ends the ones that ran). It needs the overlay app: in a `?overlay=1` browser tab the panel says so.
+
+A PowerShell (or cmd) block in Claude's reply has a **▶ Terminal** button: it runs the block in that session's
+terminal right away, as if typed in and Enter pressed (each line of a longer block in turn). That's the
+terminal opened for the session, else one already in its folder, else a new one there; a shell still starting
+runs it as soon as it is up. It works from the Chat panel and from Chat panels of their own. The command comes
+from Claude, so read it before you click.
+
+**Send to chat**, which shows when you point at a terminal, puts what you've selected there (or what it shows)
+in its session's message box as a code block, to add a line to and send. Where that session can't be written
+to, it goes to the clipboard.
+
+Sessions Dwarfwatch runs can also reach their terminal themselves, with two tools Dwarfwatch gives them:
+**terminal_read** (what the terminal shows, or its last lines) and **terminal_run** (type a command in, and get
+back what it printed until it went quiet). So "look at my terminal" or "run the tests in my terminal" works. They
+are tools like any other: in your permission mode Claude asks before using them, in the chat as usual. The
+terminal is the session's (as for **▶ Terminal**); `terminal_run` opens one in its folder if it has none. Whatever
+the terminal shows goes to Claude when it reads it, so don't read secrets there out loud to it. Sessions in the
+Claude desktop app don't get them: Dwarfwatch can only add tools to sessions it starts or continues. They work
+while the overlay app runs (the terminals are its); set `DWARFWATCH_TERMINAL_TOOLS=0` to leave them out.
 
 ## Reading a session's conversation
 
