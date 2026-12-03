@@ -777,6 +777,12 @@
     border-left: 1px solid #3a2e24; box-shadow: -6px 0 20px rgba(0, 0, 0, .3);
   }
   .ch-dock { padding: 3px 8px; }
+  /* chat-only: this page in a Chat panel of its own (?chatonly=<session>): just the chat, filling it */
+  body.chatonly > :not(.tavern.chat) { display: none !important; }
+  body.chatonly { margin: 0; padding: 0 !important; height: 100vh; overflow: hidden; background: #17120e; }
+  body.chatonly .tavern.chat.docked { position: fixed; inset: 0; width: auto; border-left: 0; box-shadow: none; }
+  body.chatonly .ch-grip, body.chatonly .ch-dock, body.chatonly .ch-split { display: none !important; }
+  .ch-split { padding: 3px 8px; }
   /* the conversations open in the chat, as tabs (shown from two on), each in its project's colour */
   .ch-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px max(8px, var(--gutter)) 0; border-bottom: 1px solid #2c231d; background: #1b1511; scrollbar-width: thin; }
   .ch-tabs[hidden] { display: none; }
@@ -1390,7 +1396,9 @@ const dockMode = overlayMode && !!window['dockview-core'];
 let dock = null;              // its api, once initDock has made it (at the end of this script)
 let dockQuiet = 0;            // > 0 while the code rearranges it: a removed panel is not a close
 const dockPanes = new Map();  // panel id -> the element its view sits in
-const appHost = window.chrome && window.chrome.webview; // present only inside the overlay app
+// this page as a Chat panel of its own, for one session (see "chat panels" below): just the chat
+const chatOnly = (() => { const q = new URLSearchParams(location.search); const id = q.get('chatonly') || ''; return /^[0-9a-f-]{36}$/i.test(id) ? id : ''; })();
+const appHost = !chatOnly && window.chrome && window.chrome.webview; // present only inside the overlay app (not in a chat panel's frame)
 // the overlay app shown as a normal window (title bar, taskbar, not on top) instead of the overlay: &window=1
 const appWindowed = !!appHost && new URLSearchParams(location.search).has('window');
 const MODE_BTN = [appWindowed ? 'pin' : 'window', appWindowed ? 'Back to the overlay: small, always on top' : 'Show as a normal window you can minimize',
@@ -2186,7 +2194,7 @@ if (appHost) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'n' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.repeat) return;
+  if (chatOnly || e.key !== 'n' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.repeat) return;
   const t = e.target;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
   e.preventDefault();
@@ -2229,7 +2237,7 @@ function jumpToSession(id) {
   if (pip) window.focus();
   showCard(id);
 }
-Mine.init(mineEl, {
+if (!chatOnly) Mine.init(mineEl, { // (a chat panel's page draws no mine)
   onSelect: (id) => openChat(id), // a dwarf or a tunnel sign: that session's conversation
   onLodge() { openCrew(); }, // the tavern: the whole crew
   onStore() { openLedger(); }, // the ore store: what the work cost
@@ -2266,6 +2274,7 @@ const chatPanel = (() => {
   el.innerHTML = '<div class="ch-grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the chat"' +
     ' title="Drag to resize · double-click for the default width"></div>' +
     '<div class="tv-head"><div class="ch-title"><h2></h2><span class="ch-state"></span></div>' +
+    '<button type="button" class="tv-btn ch-split" hidden title="Open this conversation in a Chat panel of its own, to keep it beside another">⧉</button>' +
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-btn ch-size">Aa</button>' +
     '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
@@ -2389,6 +2398,7 @@ const chatPanel = (() => {
   $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
   $('.ch-size', el).addEventListener('click', () => setChatSize((chatSize + 1) % CHAT_SIZES.length));
   $('.ch-dock', el).addEventListener('click', () => setChatDock(!chatDock));
+  $('.ch-split', el).addEventListener('click', () => splitChat());
   // Resizing measures in screen pixels: in the overlay app the window itself moves as it widens, which
   // would throw off positions measured inside the page.
   const grip = $('.ch-grip', el);
@@ -2546,6 +2556,7 @@ let chatTabs = (() => {
 })(); // [{ id, name, cwd, color, missing?, archived? }]
 const saveChatTabs = () => store.set(CHAT_TABS_KEY, JSON.stringify(chatTabs));
 function addChatTab(id, meta) {
+  if (chatOnly) return; // a chat panel shows one conversation; the tabs are the main chat's
   const s = sessionsById.get(id);
   const info = { id, name: (s && s.name) || (meta && meta.name) || 'Session', cwd: (s && s.cwd) || (meta && meta.cwd) || '',
     color: (s && s.projectColor) || (meta && meta.color) || '', ...(meta && meta.missing ? { missing: true } : {}), ...(meta && meta.archived ? { archived: true } : {}) };
@@ -2576,6 +2587,8 @@ function closeChatTab(id) {
 }
 function paintChatTabs() {
   const strip = $('.ch-tabs', chatPanel);
+  $('.ch-split', chatPanel).hidden = !dockMode || chatOnly || !chat.id;
+  if (chatOnly) { strip.hidden = true; return; }
   strip.hidden = chatTabs.length < 2;
   if (strip.hidden) { strip.replaceChildren(); return; }
   const tabs = chatTabs.map((t) => {
@@ -2639,6 +2652,7 @@ function rememberChat() {
   lastChat = { id: chat.id, meta: chat.meta || (s ? { name: s.name, cwd: s.cwd || '' } : null) };
 }
 function closeChat() {
+  if (chatOnly) { window.parent.postMessage({ dwChat: 'close' }, location.origin); return; } // the panel goes
   rememberChat();
   chatPanel.hidden = true;
   chat.id = null; chat.version = null; chat.meta = null; chat.focusAsk = null;
@@ -2651,6 +2665,7 @@ function paintChatHead() {
   if (chat.id === null) return;
   const s = sessionsById.get(chat.id), c = chat.control;
   const name = s ? s.name : chat.meta ? chat.meta.name : 'Session';
+  if (chatOnly && name !== chat.saidName) { chat.saidName = name; window.parent.postMessage({ dwChat: 'title', name, id: chat.id }, location.origin); }
   set($('h2', chatPanel), name);
   chatPanel.setAttribute('aria-label', 'Conversation: ' + name);
   $('h2', chatPanel).title = (s ? s.cwd : chat.meta ? chat.meta.cwd : '') + '\nClick to rename';
@@ -4812,10 +4827,15 @@ async function tick(gen) {
   }
   if (state) {
     try {
-      announce(state);
-      render(state);
-      applySchedule(state.schedule);
-      Mine.sync(state);
+      if (chatOnly) { // only what its chat needs: the sessions
+        sessionsById.clear();
+        for (const s of state.sessions) sessionsById.set(s.id, s);
+      } else {
+        announce(state);
+        render(state);
+        applySchedule(state.schedule);
+        Mine.sync(state);
+      }
     } catch (err) {
       console.error('Dwarfwatch could not draw this update:', err); // a page bug, not a lost server
     }
@@ -5395,6 +5415,70 @@ const DOCK_LIST_W = 300;                    // the list's width when it is added
 // group shows no tab bar. They can still be resized, and opened or closed from the ▦ menu. Remembered with
 // the layout's key; a saved layout doesn't carry it.
 let dockLocked = store.get(DOCK_KEY + '-locked') === '1';
+// --- chat panels: more conversations at once ------------------------------------------
+// The Chat panel shows one conversation at a time (with tabs); ⧉ in its header moves the one shown to a Chat
+// panel of its own, so two or more can sit side by side. Each is this page again in a frame, in chat-only mode
+// (?chatonly=<session>), so each has its own chat; the frame floats over its panel like the editor's, so
+// moving the panel doesn't reload it. Its panel id is "chat:<session>"; the layout keeps it.
+const chatFloats = new Map(); // panel id -> { float, frame, session }
+function chatPanelSrc(session, meta) {
+  const q = new URLSearchParams({ chatonly: session });
+  if (meta && meta.name) q.set('name', meta.name);
+  if (meta && meta.cwd) q.set('cwd', meta.cwd);
+  return '/?' + q;
+}
+function openChatPanel(session, meta) {
+  const pid = 'chat:' + session, have = dock.getPanel(pid);
+  if (have) { have.api.setActive(); return; }
+  const s = sessionsById.get(session);
+  const beside = dock.getPanel('chat') || dock.panels.find((p) => p.id.startsWith('chat:')) || dock.getPanel('mine');
+  dock.addPanel({ id: pid, component: 'chatx', title: (s && s.name) || (meta && meta.name) || 'Chat',
+    params: { session, name: (s && s.name) || (meta && meta.name) || '', cwd: (s && s.cwd) || (meta && meta.cwd) || '' },
+    ...beside ? { position: { referencePanel: beside, direction: 'right' } } : {} });
+}
+// ⧉: the conversation shown moves to its own panel; the main chat goes on with its next tab
+function splitChat() {
+  if (!chat.id || !dock) return;
+  const id = chat.id, meta = chat.meta || {};
+  openChatPanel(id, meta);
+  closeChatTab(id);
+  if (chat.id === id) closeChat();
+}
+function makeChatFloat(pid, params) {
+  const float = make('div', 'ed-float');
+  const frame = document.createElement('iframe');
+  frame.title = 'Chat';
+  frame.src = chatPanelSrc(params.session, params);
+  float.append(frame);
+  document.body.append(float);
+  chatFloats.set(pid, { float, frame, session: params.session });
+  placeChatFloats();
+}
+function dropChatFloat(pid) {
+  const f = chatFloats.get(pid);
+  if (f) { f.float.remove(); chatFloats.delete(pid); }
+}
+function placeChatFloats() {
+  for (const [pid, f] of chatFloats) {
+    const pane = dockPanes.get(pid), p = dock && dock.getPanel(pid);
+    const show = !!(pane && pane.isConnected && p && p.api.isVisible);
+    f.float.hidden = !show;
+    if (!show) continue;
+    const r = pane.getBoundingClientRect();
+    Object.assign(f.float.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  }
+}
+window.addEventListener('resize', () => placeChatFloats());
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || !e.data.dwChat) return;
+  for (const [pid, f] of chatFloats) {
+    if (e.source !== f.frame.contentWindow) continue;
+    const p = dock && dock.getPanel(pid);
+    if (e.data.dwChat === 'close' && p) p.api.close();
+    if (e.data.dwChat === 'title' && p && typeof e.data.name === 'string') p.api.setTitle(e.data.name.slice(0, 80) || 'Chat');
+  }
+});
+
 const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
@@ -5411,6 +5495,10 @@ function initDock() {
       const pane = document.createElement('div');
       pane.className = 'dock-pane';
       dockPanes.set(id, pane);
+      if (name === 'chatx') { // a chat panel: its frame floats over this pane
+        new ResizeObserver(() => placeChatFloats()).observe(pane);
+        return { element: pane, init(p) { const params = (p && p.params) || {}; if (params.session) makeChatFloat(id, params); } };
+      }
       return { element: pane, init() { const v = dockView(name); if (v) pane.append(v); } };
     },
     createWatermarkComponent: () => ({ element: make('div', 'dock-empty', 'Nothing open: pick a view under Layout in the bar.'), init() {} }),
@@ -5437,15 +5525,16 @@ function initDock() {
       if (p.id === 'editor') { store.set('dwarfwatch-editor-open', ''); closeEditorSafely(); }
     }
     dockPanes.delete(p.id);
+    if (p.id.startsWith('chat:')) dropChatFloat(p.id);
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
-  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); syncDock(); }); // shown again: at once, not at the next poll
-  dock.onDidLayoutChange(() => { placeEditor(); paintUsageStrip(); });
+  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); placeChatFloats(); syncDock(); }); // shown again: at once, not at the next poll
+  dock.onDidLayoutChange(() => { placeEditor(); placeChatFloats(); paintUsageStrip(); });
   // while a tab is dragged, the editor's frame lets the drop through to the dock under it
   dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
   dock.onWillDragGroup(() => document.body.classList.add('dock-dragging'));
-  for (const ev of ['dragend', 'drop', 'pointerup']) document.addEventListener(ev, () => { document.body.classList.remove('dock-dragging'); setTimeout(placeEditor, 0); }, true);
+  for (const ev of ['dragend', 'drop', 'pointerup']) document.addEventListener(ev, () => { document.body.classList.remove('dock-dragging'); setTimeout(() => { placeEditor(); placeChatFloats(); }, 0); }, true);
   // a panel closing gives its room to the widest one (the mine, mostly) instead of evening out the rest
   let before = null;
   dock.onWillMutateLayout((e) => { before = e.kind === 'remove' ? groupWidths() : null; });
@@ -5698,6 +5787,12 @@ document.addEventListener('pointerdown', (e) => { if (dockMenu && !dockMenu.cont
 document.addEventListener('keydown', (e) => { if (dockMenu && e.key === 'Escape') { e.stopPropagation(); closeDockMenu(); } }, true);
 
 if (dockMode) initDock();
+if (chatOnly) {
+  document.body.classList.add('chatonly');
+  chatDock = true; // filling the page (not remembered)
+  const q = new URLSearchParams(location.search);
+  openChat(chatOnly, false, { name: q.get('name') || 'Session', cwd: q.get('cwd') || '' });
+}
 
 restartPolling();
 </script>

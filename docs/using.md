@@ -185,6 +185,12 @@ shown moves to its neighbour, or closes the chat with the last. A tab has its pr
 along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per
 window, at most 12 (the oldest one not shown goes).
 
+In the overlay, **⧉** in the chat's header moves the conversation shown to a **Chat panel of its own**, next
+to the Chat panel, so you can keep two or more side by side, stacked or wherever you drag them; the Chat
+panel goes on with its next tab. Each such panel shows one conversation, with everything the chat has
+(replies, permission prompts, Continue here), named after its session; its **✕** (or Esc) closes it. They
+are kept with the layout, but a ready-made layout from **Layout** closes them.
+
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
