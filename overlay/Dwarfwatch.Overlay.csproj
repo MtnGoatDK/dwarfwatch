@@ -20,6 +20,11 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
   </ItemGroup>
 
+  <!-- the window's icon, read as it is (OverlayForm), besides the exe's own (ApplicationIcon) -->
+  <ItemGroup>
+    <EmbeddedResource Include="icon.ico" LogicalName="dwarfwatch-icon.ico" />
+  </ItemGroup>
+
   <!-- The File panel (in the app) is MRAkdown (the git submodule in external/MRAkdown): its core (notes, rendering, the page's
        API) compiled in here, and its web page embedded, served to the panel by EditorHost.cs. -->
   <PropertyGroup>

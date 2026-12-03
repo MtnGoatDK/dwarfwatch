@@ -1,9 +1,13 @@
 """Builds icon.ico (and icon.png, a 256 px preview) for the Dwarfwatch overlay.
 
 The icon is the lead dwarf from the mine (mine.js, BODY): head and shoulders, facing right, with the
-miner's helmet and its lamp and the big ginger beard, in the game's colours and with its dark outline,
-on a 16 x 16 grid. Each size in the .ico is that grid scaled up by a whole number, so the pixels stay
-crisp. No dependencies: PNG and ICO are written by hand.  Run:  python make_icon.py
+miner's helmet and its lamp and the big ginger beard, in the game's colours, cut off at the shoulders like
+a bust, on an 11 x 11 grid it fills edge to edge. It has no outline, unlike the sprites in the mine: on a
+dark taskbar the dark outline didn't show and only made the dwarf smaller (with it, a margin and the whole
+tunic, it looked small next to other apps).
+Each size in the .ico is that grid scaled by nearest neighbour, so the pixels stay crisp; the sizes
+Windows uses between (20, 24, 40 px) are in it too, so it never scales a larger one down and blurs it.
+No dependencies: PNG and ICO are written by hand.  Run:  python make_icon.py
 """
 import struct
 import zlib
@@ -28,27 +32,17 @@ BODY = [
 
 
 def build_grid():
-    """BODY with a one-pixel dark outline, placed on a 16 x 16 grid."""
-    size, ox, oy = 16, 3, 2
-    grid = [["."] * size for _ in range(size)]
-    filled = lambda x, y: 0 <= y < len(BODY) and 0 <= x < len(BODY[y]) and BODY[y][x] != "."
-    for y in range(-1, len(BODY) + 1):
-        for x in range(-1, len(BODY[0]) + 1):
-            gx, gy = x + ox, y + oy
-            if not (0 <= gx < size and 0 <= gy < size):
-                continue
-            if filled(x, y):
-                grid[gy][gx] = BODY[y][x]
-            elif any(filled(x + a, y + b) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
-                grid[gy][gx] = "K"
-    return ["".join(r) for r in grid]
+    """BODY without its tunic hem, filling an 11 x 11 grid: the shoulders run off its bottom edge. It is
+    10 wide; the spare column goes on the right, as the head sits right of the body's middle."""
+    body = BODY[:-1]
+    size = 11
+    return ["".join(row).ljust(size, ".") for row in body]
 
 
 GRID = build_grid()
 
 # the game's default colours (a steel helmet, so it shows on a dark taskbar)
 PALETTE = {
-    "K": "#140d09",  # outline
     "H": "#58606c",  # helmet
     "h": "#8a929e",  # helmet brim and highlight
     "q": "#8a8d8f",  # lamp housing
@@ -66,7 +60,7 @@ PALETTE = {
     "k": "#6f6457",  # tunic hem
 }
 
-SIZES = [16, 32, 48, 64, 128, 256]
+SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 
 
 def rgba(ch):
@@ -77,13 +71,13 @@ def rgba(ch):
 
 
 def png(size):
-    k = size // len(GRID)
+    n = len(GRID)
     rows = []
     for y in range(size):
-        line = GRID[y // k]
+        line = GRID[y * n // size]
         row = bytearray([0])  # filter: none
         for x in range(size):
-            row += bytes(rgba(line[x // k]))
+            row += bytes(rgba(line[x * n // size]))
         rows.append(bytes(row))
 
     def chunk(kind, data):

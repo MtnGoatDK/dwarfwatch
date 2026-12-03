@@ -64,9 +64,12 @@ Drag it by its top bar; hold **Alt** while dragging to place it without snapping
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
 **Chat**, **Ledger**, **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
-right-click a tab to maximize it. **▦** in the bar lists the views (tick one to open or close it; **Chat**
+right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
-ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. **Save this
+ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. **Lock layout**
+keeps the panels where they are: they can't be dragged or closed from their tabs, and a panel alone in its
+group shows no tab bar (a group with more keeps its tabs, to switch between them). They can still be resized,
+and opened or closed from **Layout**; the lock is remembered. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
 under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
 layout opens or closes the Ledger as it was; an open chat keeps its panel, in the layout's spot for it.
@@ -74,12 +77,12 @@ The current layout is remembered too. Both are kept in the window's own browser 
 app and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
-The pop-out window (from the full page) keeps the simpler views: **☰** for just the list, **⛏** for the
-mine, **◧** for the list beside the mine.
+The pop-out window (from the full page) keeps the simpler views: **List** for just the list, **Mine** for the
+mine, **Split** for the list beside the mine.
 
 ### The Folder panel
 
-**Folder** (open it from **▦**) shows a project's files as a tree. By default it follows the chat: the
+**Folder** (open it from **Layout**) shows a project's files as a tree. By default it follows the chat: the
 folder of the open chat's session (the git checkout it runs in, so a session in its own worktree shows that
 worktree), or of the last chat you had open. The list at its top picks a project instead (every project
 Dwarfwatch has seen a session in); **The chat's folder** goes back to following. **All** shows every file
@@ -99,7 +102,7 @@ and what happens when a file you're editing changes on disk (**Ask me**, **Keep 
 session editing the file counts). Its own folder panel is left out: the Folder panel picks the files. It follows changes made on disk,
 a session's edits included, without losing yours. It saves when you choose, or automatically if you turn
 that on. Closing the panel, or the overlay, with edits not saved asks first (Save,
-Don't save, Cancel); Cancel keeps it open. **File** under **▦** opens or closes it. Opening a folder in it
+Don't save, Cancel); Cancel keeps it open. **File** under **Layout** opens or closes it. Opening a folder in it
 also makes it the MRAkdown app's last folder.
 
 A changed file's mark in the Folder panel (**M**, **A**, ...) opens what changed since the last commit in a
@@ -133,9 +136,12 @@ the closed sessions take a moment to appear: every transcript is read once. The 
 the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
 
-**❐** in the bar turns the overlay into a normal window: a title bar, a taskbar button, minimize and
-maximize, not always on top and no snapping of its own (Windows Snap works as usual). **❐** again turns it
-back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
+**Window** in the bar turns the overlay into a normal window: a taskbar button, not always on top and no
+snapping of its own (Windows Snap works as usual). It has no separate title bar: Dwarfwatch's bar is the title
+bar, with **minimize**, **maximize** (restore, when maximized) and **close** at its right edge. Drag its
+empty parts to move the window, double-click them to maximize, or right-click for the window menu; resize from
+any edge. (Hovering maximize doesn't show Windows 11's snap layouts; dragging to a screen edge or Win+arrow
+keys still snap it.) In the window, the button left of those is a pin: it turns it back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
 As a normal window, a docked chat takes its room from the mine instead of widening the window, and its
 taskbar button carries a green badge with how many sessions need your input (9+ above nine; none when
 nothing waits). The window title says it too, for example "(2) Dwarfwatch".
@@ -172,6 +178,12 @@ to Continue here: it leaves the list of sessions to continue, and **Archived** i
 any of your messages but the first (point at it), starts a copy from just before that message and puts the
 message in the box to change and send. Either way the session itself is left as it is, so it also works on
 one that is running elsewhere. The copy is named "Fork of …" or "Rewound: …"; rename it as you like.
+
+Each conversation you open gets a **tab** under the chat's title (the strip shows from two on), next to the
+one you were reading: a click shows it again, its **✕** (or a middle click) closes it, and closing the one
+shown moves to its neighbour, or closes the chat with the last. A tab has its project's colour, as a line
+along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per
+window, at most 12 (the oldest one not shown goes).
 
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
@@ -273,7 +285,8 @@ from other devices or claude.ai in a browser is not included, so the estimate dr
 days the meters' labels turn amber, and the full page says how old the reading is. **Turn off the meters**
 removes the reading.
 
-In the overlay, **Usage** under **▦** opens a panel with more than the meters. For each limit it shows when
+In the overlay, **Usage** under **Layout** opens a panel with more than the meters (while it shows, the meters
+under the bar step aside). For each limit it shows when
 the window started and resets, and a tick on its bar for how much of the window has passed (fill left of the
 tick is under pace). It also gives a forecast for the reset: the 5-hour limit at the last hour's rate (the
 window's so far, in its first hour), the weekly limit at the week's rate so far; when that would reach 100%

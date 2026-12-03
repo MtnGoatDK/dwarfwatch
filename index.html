@@ -133,10 +133,21 @@
   .ov-bar { app-region: drag; -webkit-app-region: drag; } /* moves the window in the overlay app */
   .ov-btn {
     app-region: no-drag; -webkit-app-region: no-drag;
-    flex: none; padding: 0 6px; border: 0; border-radius: 4px; background: transparent;
-    color: #b3a594; font: 14px/20px system-ui, sans-serif; cursor: pointer;
+    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0;
+    border: 0; border-radius: 5px; background: transparent; color: #b3a594; font: 14px/20px system-ui, sans-serif; cursor: pointer;
   }
-  .ov-btn:hover, .ov-btn:focus-visible { background: #2c231d; color: #f3e9dc; }
+  .ov-btn svg { width: 16px; height: 16px; }
+  .ov-btn:hover, .ov-btn:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
+  .ov-btn.ov-win { margin-left: 6px; } /* the window's own buttons, a little apart */
+  .ov-btn.ov-win + .ov-btn.ov-win { margin-left: 0; }
+  /* as a normal window the bar is the title bar: Windows-style minimize, maximize and close at its right edge,
+     the bar's full height (the overlay app draws no caption of its own then; see WindowTitleBar.cs) */
+  body.windowed .ov-bar { padding-right: 0; }
+  .ov-btn.ov-cap { align-self: stretch; width: 46px; height: auto; margin: -4px 0; border-radius: 0; }
+  .ov-btn.ov-cap svg { width: 14px; height: 14px; stroke-width: 1.4; }
+  .ov-btn.ov-cap.ov-win { margin-left: 6px; }
+  .ov-btn.ov-cap + .ov-btn.ov-cap { margin-left: 0; }
+  .ov-btn.ov-cap-close:hover, .ov-btn.ov-cap-close:focus-visible { background: #c42b1c; color: #fff; }
   body.overlay .mine-wrap {
     flex: 1; min-height: 0; margin: 0; border-radius: 0; box-shadow: none;
     /* the world is built a little larger than the window: keep the sky at the top, trim the edges evenly */
@@ -187,6 +198,8 @@
   .dock-pane > .tavern.chat.docked { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; }
   .dock-pane .ch-grip { display: none !important; } /* the dock's own edges resize it */
   body.overlay.has-list .ov-names { visibility: hidden; } /* the list shows them */
+  body.overlay.usage-shown .ov-usage { display: none !important; } /* the Usage panel shows more of the same */
+  body.dock-locked .dv-default-tab .dv-default-tab-action { display: none !important; } /* locked: tabs switch, but don't close */
   .dock-empty { padding: 24px 16px; color: #8a7d6e; font-size: 12.5px; text-align: center; }
   .dockview-theme-abyss.dw-dock {
     --dv-group-view-background-color: #120e0b;
@@ -764,6 +777,22 @@
     border-left: 1px solid #3a2e24; box-shadow: -6px 0 20px rgba(0, 0, 0, .3);
   }
   .ch-dock { padding: 3px 8px; }
+  /* the conversations open in the chat, as tabs (shown from two on), each in its project's colour */
+  .ch-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px max(8px, var(--gutter)) 0; border-bottom: 1px solid #2c231d; background: #1b1511; scrollbar-width: thin; }
+  .ch-tabs[hidden] { display: none; }
+  .ch-tab {
+    --pc: #8a7d6e;
+    flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 70px; max-width: 200px; padding: 4px 6px 5px 8px;
+    border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: transparent; color: #b3a594;
+    font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; box-shadow: inset 0 2px 0 var(--pc);
+  }
+  .ch-tab:hover { background: #241b14; color: #f3e9dc; }
+  .ch-tab[aria-selected="true"] { background: #17120e; border-color: #2c231d; color: #f3e9dc; margin-bottom: -1px; padding-bottom: 6px; }
+  .ch-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); }
+  .ch-tab[data-state="ready"] .ch-tab-dot { background: #3ddc97; box-shadow: 0 0 0 2px rgba(61, 220, 151, .25); }
+  .ch-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-tab-x { flex: none; padding: 0 3px; border-radius: 4px; color: #6b5f52; font-size: 11px; line-height: 16px; }
+  .ch-tab-x:hover { background: #3a2e24; color: #f3e9dc; }
   /* the docked panel's left edge: drag (or arrow keys) to resize, double-click for the default width */
   .ch-grip { display: none; }
   .docked .ch-grip {
@@ -1364,7 +1393,7 @@ const dockPanes = new Map();  // panel id -> the element its view sits in
 const appHost = window.chrome && window.chrome.webview; // present only inside the overlay app
 // the overlay app shown as a normal window (title bar, taskbar, not on top) instead of the overlay: &window=1
 const appWindowed = !!appHost && new URLSearchParams(location.search).has('window');
-const MODE_BTN = ['❐', appWindowed ? 'Back to the overlay: small, always on top' : 'Show as a normal window you can minimize',
+const MODE_BTN = [appWindowed ? 'pin' : 'window', appWindowed ? 'Back to the overlay: small, always on top' : 'Show as a normal window you can minimize',
   () => appHost.postMessage({ type: 'mode' })];
 // who this view is, when polling: the server picks one view (the overlay app first) to report the mining
 const VIEW_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 36);
@@ -1372,6 +1401,26 @@ let pip = null;          // the pop-out window while it is open
 let overlayBar = null;   // the status bar, in whichever document shows the overlay
 let overlayUsage = null; // the slim usage strip under it
 const USAGE_ROWS = [['fiveHour', '5-hour limit', '5h'], ['weekly', 'Weekly · all models', 'Week']];
+
+// The bar's buttons: line icons drawn alike (16 px, the text colour), not text characters, which Windows
+// draws in mixed sizes and some as colour emoji. Mostly Lucide's shapes (ISC licence), as MRAkdown uses.
+const svgIcon = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+  plus: svgIcon('<path d="M12 5v14"/><path d="M5 12h14"/>'),
+  layout: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/><path d="M9.5 12H21"/>'),
+  settings: svgIcon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
+  page: svgIcon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+  window: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>'),
+  pin: svgIcon('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
+  close: svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+  minimize: svgIcon('<path d="M5 12h14"/>'),
+  maximize: svgIcon('<rect x="5" y="5" width="14" height="14" rx="1"/>'),
+  restore: svgIcon('<rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3"/>'),
+  list: svgIcon('<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>'),
+  split: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/>'),
+  pick: svgIcon('<path d="M14.531 12.469 6.619 20.38a1 1 0 1 1-3-3l7.912-7.912"/><path d="M15.686 4.314A12.5 12.5 0 0 0 5.461 2.958 1 1 0 0 0 5.58 4.71a22 22 0 0 1 6.318 3.393"/><path d="M17.7 3.7a1 1 0 0 0-1.4 0l-4.6 4.6a1 1 0 0 0 0 1.4l2.6 2.6a1 1 0 0 0 1.4 0l4.6-4.6a1 1 0 0 0 0-1.4z"/><path d="M19.686 8.314a12.501 12.501 0 0 1 1.356 10.225 1 1 0 0 1-1.751-.119 22 22 0 0 0-3.393-6.319"/>'),
+};
+const setIcon = (b, name) => { b.innerHTML = ICONS[name]; };
 
 function makeOverlayBar(doc, buttons) {
   const bar = doc.createElement('div');
@@ -1385,7 +1434,7 @@ function makeOverlayBar(doc, buttons) {
     const b = doc.createElement('button');
     b.type = 'button';
     b.className = 'ov-btn' + (cls ? ' ' + cls : '');
-    b.textContent = label;
+    if (ICONS[label]) b.innerHTML = ICONS[label]; else b.textContent = label;
     b.title = title;
     b.setAttribute('aria-label', title);
     b.addEventListener('click', onClick);
@@ -1412,12 +1461,25 @@ let listGrip = null;     // its resize grip, in the same document
 // no mine to show panels over: the list alone, or in the dock the mine closed or behind another tab
 const mineHidden = () => dockMode ? !(dock && dock.getPanel('mine') && dock.getPanel('mine').api.isVisible)
   : !!overlayBar && miniOn && !splitOn;
-const MINI_BTN = ['☰', 'Mini view: just the list of sessions', () => setMini(!miniOn || splitOn), 'ov-mini'];
-const SPLIT_BTN = ['◧', 'Split view: the list and the mine side by side', () => setSplit(!splitOn), 'ov-split'];
-const LAYOUT_BTN = ['▦', 'Layout: which views are open, and ready-made layouts', () => toggleDockMenu(), 'ov-layout'];
+const MINI_BTN = ['list', 'Mini view: just the list of sessions', () => setMini(!miniOn || splitOn), 'ov-mini'];
+const SPLIT_BTN = ['split', 'Split view: the list and the mine side by side', () => setSplit(!splitOn), 'ov-split'];
+const LAYOUT_BTN = ['layout', 'Layout: which views are open, and ready-made layouts', () => toggleDockMenu(), 'ov-layout'];
 const VIEW_BTNS = dockMode ? [LAYOUT_BTN] : [MINI_BTN, SPLIT_BTN];
-const SETTINGS_BTN = ['⚙', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
-const NEW_BTN = ['＋', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
+// a normal window's own buttons, in its bar (the app draws no caption then); maximize turns into restore
+const CAPTION_BTNS = [
+  ['minimize', 'Minimize', () => appHost.postMessage({ type: 'minimize' }), 'ov-cap ov-win ov-cap-min'],
+  ['maximize', 'Maximize', () => appHost.postMessage({ type: 'maximize' }), 'ov-cap ov-cap-max'],
+  ['close', 'Close', () => appHost.postMessage({ type: 'close' }), 'ov-cap ov-cap-close'],
+];
+function paintWindowState(maximized) {
+  const b = overlayBar && $('.ov-cap-max', overlayBar);
+  if (!b) return;
+  setIcon(b, maximized ? 'restore' : 'maximize');
+  b.title = maximized ? 'Restore' : 'Maximize';
+  b.setAttribute('aria-label', b.title);
+}
+const SETTINGS_BTN = ['settings', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
+const NEW_BTN = ['plus', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
 // The list: who needs you on top, then everything else by project (its git repository, as the server
 // names it; a worktree or subfolder counts as its repository). A project is one line: its name folds it
 // away, and its "4 finished" and "5 closed" open those sessions under it (all remembered per project).
@@ -1463,7 +1525,7 @@ function paintMini() {
   body.classList.toggle('split', splitOn);
   placeList();
   const b = $('.ov-mini', overlayBar), alone = miniOn && !splitOn;
-  b.textContent = alone ? '⛏' : '☰';
+  setIcon(b, alone ? 'pick' : 'list');
   b.title = alone ? 'Show the mine' : 'Mini view: just the list of sessions';
   b.setAttribute('aria-label', b.title);
   const sb = $('.ov-split', overlayBar);
@@ -1521,12 +1583,12 @@ function makeListGrip(doc) {
 }
 
 if (overlayMode) {
-  document.body.className = 'overlay';
+  document.body.className = 'overlay' + (appWindowed ? ' windowed' : '');
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()], MODE_BTN,
-       ...appWindowed ? [] : [['✕', 'Close the overlay', () => appHost.postMessage({ type: 'close' })]]] // a window has its own ✕
-    : [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['⤢', 'Open the full Dwarfwatch page', () => openFull()]]);
+    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()], [...MODE_BTN.slice(0, 3), 'ov-win'],
+       ...appWindowed ? CAPTION_BTNS : [['close', 'Close the overlay', () => appHost.postMessage({ type: 'close' }), 'ov-win']]]
+    : [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
   miniList = makeMiniList(document);
@@ -1564,7 +1626,7 @@ async function popOut() {
   win.document.title = 'Dwarfwatch';
   win.document.body.className = 'overlay';
 
-  overlayBar = makeOverlayBar(win.document, [NEW_BTN, MINI_BTN, SPLIT_BTN, ['⤢', 'Show the full Dwarfwatch page', () => window.focus()]]);
+  overlayBar = makeOverlayBar(win.document, [NEW_BTN, MINI_BTN, SPLIT_BTN, ['page', 'Show the full Dwarfwatch page', () => window.focus()]]);
   overlayUsage = makeOverlayUsage(win.document);
   miniList = makeMiniList(win.document);
   listGrip = makeListGrip(win.document);
@@ -1905,7 +1967,7 @@ function miniClosedRow(s, now, archived = false) {
     row.addEventListener('click', () => {
       const c = row.session;
       if (!chatDock) setChatDock(true, false);
-      openChat(c.id, false, { name: c.name || c.prompt.slice(0, 60), cwd: c.cwd, missing: c.missing, archived: row.archived });
+      openChat(c.id, false, { name: c.name || c.prompt.slice(0, 60), cwd: c.cwd, missing: c.missing, archived: row.archived, color: c.projectColor || '' });
     });
     miniList.closedRows.set(s.id, row);
   }
@@ -2112,6 +2174,7 @@ if (appHost) {
     const m = e.data;
     if (!m || typeof m !== 'object') return;
     if (m.type === 'next') nextWaiting();
+    if (m.type === 'window-state') paintWindowState(!!m.maximized);
     if (m.type === 'hotkey') {
       hostHotkey = m;
       if (m.tried !== undefined && m.tried !== '' || m.triedState) { paintHotkey(m); return; } // an answer to the settings panel
@@ -2209,6 +2272,7 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
+    '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-ask"></div></div>' +
@@ -2467,6 +2531,77 @@ function setChatSize(i) {
 
 // meta: { name, cwd } for a session Dwarfwatch has just started or continued, which the mine does not know
 // about yet (its session file comes a moment later).
+// --- the chat's tabs: the conversations open in it ------------------------------------
+// Opening a conversation gives it a tab (next to the one shown); a click shows it again, its ✕ closes it (the
+// next one shows, or the chat closes with the last). Each tab has its project's colour, and its dot goes green
+// while the session needs you. Kept per window; the strip shows from two tabs on.
+const CHAT_TABS_KEY = 'dwarfwatch-chat-tabs';
+const CHAT_TABS_MAX = 12; // past this, the oldest tab not shown goes
+const SESSION_ID = /^[0-9a-f-]{36}$/i;
+let chatTabs = (() => {
+  try {
+    const a = JSON.parse(store.get(CHAT_TABS_KEY) || '[]');
+    return Array.isArray(a) ? a.filter((t) => t && SESSION_ID.test(t.id)).slice(0, CHAT_TABS_MAX) : [];
+  } catch { return []; }
+})(); // [{ id, name, cwd, color, missing?, archived? }]
+const saveChatTabs = () => store.set(CHAT_TABS_KEY, JSON.stringify(chatTabs));
+function addChatTab(id, meta) {
+  const s = sessionsById.get(id);
+  const info = { id, name: (s && s.name) || (meta && meta.name) || 'Session', cwd: (s && s.cwd) || (meta && meta.cwd) || '',
+    color: (s && s.projectColor) || (meta && meta.color) || '', ...(meta && meta.missing ? { missing: true } : {}), ...(meta && meta.archived ? { archived: true } : {}) };
+  const at = chatTabs.findIndex((t) => t.id === id);
+  if (at >= 0) chatTabs[at] = { ...chatTabs[at], ...info, color: info.color || chatTabs[at].color };
+  else {
+    const shown = chatTabs.findIndex((t) => t.id === chat.prevId);
+    chatTabs.splice(shown >= 0 ? shown + 1 : chatTabs.length, 0, info);
+    while (chatTabs.length > CHAT_TABS_MAX) chatTabs.splice(chatTabs.findIndex((t) => t.id !== id), 1);
+  }
+  saveChatTabs();
+  paintChatTabs();
+}
+function showChatTab(t) {
+  const live = sessionsById.has(t.id);
+  openChat(t.id, false, live ? undefined : { name: t.name, cwd: t.cwd, missing: t.missing, archived: t.archived, color: t.color });
+}
+function closeChatTab(id) {
+  const at = chatTabs.findIndex((t) => t.id === id);
+  if (at < 0) return;
+  chatTabs.splice(at, 1);
+  saveChatTabs();
+  if (chat.id === id) {
+    const next = chatTabs[at] || chatTabs[at - 1];
+    if (next) showChatTab(next); else closeChat();
+  }
+  paintChatTabs();
+}
+function paintChatTabs() {
+  const strip = $('.ch-tabs', chatPanel);
+  strip.hidden = chatTabs.length < 2;
+  if (strip.hidden) { strip.replaceChildren(); return; }
+  const tabs = chatTabs.map((t) => {
+    const s = sessionsById.get(t.id);
+    const name = (s && s.name) || t.name, color = (s && s.projectColor) || t.color;
+    const b = make('div', 'ch-tab');
+    b.setAttribute('role', 'tab');
+    b.tabIndex = 0;
+    b.setAttribute('aria-selected', String(t.id === chat.id));
+    paintProjectColor(b, color);
+    if (s) b.dataset.state = stateOf(s);
+    b.title = `${name}\n${(s && s.cwd) || t.cwd}${s && stateOf(s) === 'ready' ? '\nNeeds you' : ''}`;
+    const x = make('span', 'ch-tab-x', '✕');
+    x.title = 'Close this tab';
+    x.addEventListener('click', (e) => { e.stopPropagation(); closeChatTab(t.id); });
+    b.append(make('span', 'ch-tab-dot'), make('span', 'ch-tab-name', name), x);
+    b.addEventListener('click', () => { if (t.id !== chat.id) showChatTab(t); });
+    b.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeChatTab(t.id); } }); // middle click
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } });
+    return b;
+  });
+  strip.replaceChildren(...tabs);
+  const active = $('.ch-tab[aria-selected="true"]', strip);
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function openChat(id, fromCard, meta) {
   if (!sessionsById.has(id) && !meta) return;
   if (!chatDock) { // over the mine, it would cover these
@@ -2475,6 +2610,7 @@ function openChat(id, fromCard, meta) {
     closeSettings();
   }
   if (chat.id !== id) {
+    chat.prevId = chat.id;
     Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
     $('.ch-list', chatPanel).replaceChildren();
     $('.ch-ask', chatPanel).replaceChildren();
@@ -2482,6 +2618,7 @@ function openChat(id, fromCard, meta) {
     renderTasks(null);
   }
   if (meta) chat.meta = meta;
+  addChatTab(id, meta);
   showNewView(false);
   chatPanel.hidden = false;
   placeChat();
@@ -2510,6 +2647,7 @@ function closeChat() {
   placeChat();
 }
 function paintChatHead() {
+  paintChatTabs();
   if (chat.id === null) return;
   const s = sessionsById.get(chat.id), c = chat.control;
   const name = s ? s.name : chat.meta ? chat.meta.name : 'Session';
@@ -3449,7 +3587,7 @@ async function loadRecent(box, folders) {
       b.title = `${s.cwd}\n${s.name ? s.name + '\nLast asked: ' : ''}${s.prompt}` +
         (s.missing ? '\nIts folder no longer exists: click to read it' : '\nClick to read it, then continue it from there');
       // read first: Continue here in the chat starts it
-      b.addEventListener('click', () => openChat(s.id, false, { name: s.name || s.prompt.slice(0, 60), cwd: s.cwd, missing: s.missing, archived }));
+      b.addEventListener('click', () => openChat(s.id, false, { name: s.name || s.prompt.slice(0, 60), cwd: s.cwd, missing: s.missing, archived, color: s.projectColor || '' }));
       box.append(b);
     }
   }
@@ -5253,6 +5391,10 @@ const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Led
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
+// Locked: the panels stay where they are (no dragging, no closing from their tabs), and a panel alone in its
+// group shows no tab bar. They can still be resized, and opened or closed from the ▦ menu. Remembered with
+// the layout's key; a saved layout doesn't carry it.
+let dockLocked = store.get(DOCK_KEY + '-locked') === '1';
 const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
@@ -5263,14 +5405,15 @@ function initDock() {
     defaultRenderer: 'always', // a tab behind another keeps its view (the mine keeps drawing, the chat its scroll)
     disableFloatingGroups: true,
     disableAutoResizing: true, // sized below, so a resized window keeps the side panels' widths
-    getTabContextMenuItems: () => ['close', 'maximize'],
+    getTabContextMenuItems: () => (dockLocked ? ['maximize'] : ['close', 'maximize']),
+    disableDnd: dockLocked,
     createComponent: ({ id, name }) => {
       const pane = document.createElement('div');
       pane.className = 'dock-pane';
       dockPanes.set(id, pane);
       return { element: pane, init() { const v = dockView(name); if (v) pane.append(v); } };
     },
-    createWatermarkComponent: () => ({ element: make('div', 'dock-empty', 'Nothing open: pick a view under ▦ in the bar.'), init() {} }),
+    createWatermarkComponent: () => ({ element: make('div', 'dock-empty', 'Nothing open: pick a view under Layout in the bar.'), init() {} }),
   });
   // The window resized: the widest panel (the mine, mostly) takes the difference, like an editor's
   // document area, instead of every panel scaling. Sized at once too, so the panels added next get their widths.
@@ -5297,8 +5440,8 @@ function initDock() {
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
-  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); }); // shown again: at once, not at the next poll
-  dock.onDidLayoutChange(() => placeEditor());
+  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); syncDock(); }); // shown again: at once, not at the next poll
+  dock.onDidLayoutChange(() => { placeEditor(); paintUsageStrip(); });
   // while a tab is dragged, the editor's frame lets the drop through to the dock under it
   dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
   dock.onWillDragGroup(() => document.body.classList.add('dock-dragging'));
@@ -5324,6 +5467,8 @@ function applyLayout(layout, fallback = 'mine') {
       try { dock.fromJSON(layout); ok = dock.panels.length > 0; } catch (err) { console.warn('could not apply the layout:', err); }
     }
     if (!ok) fillDock(fallback);
+    // titles as they are named now, not as the layout was saved (the diff view's keeps its file's name)
+    for (const p of dock.panels) if (p.id !== 'file' && DOCK_TITLES[p.id] && p.title !== DOCK_TITLES[p.id]) p.api.setTitle(DOCK_TITLES[p.id]);
     const c = dock.getPanel('chat');
     if (c && (chatPanel.hidden || !chatDock)) { rememberChatSpot(c); c.api.close(); }
     else if (!c && !chatPanel.hidden && chatDock) addDockPanel('chat');
@@ -5370,6 +5515,28 @@ function syncDock() {
   if (list && !miniOn) { miniOn = true; loadMiniClosed(true); }
   miniOn = list;
   document.body.classList.toggle('has-list', list);
+  paintUsageStrip();
+  paintDockLock();
+}
+// the strip under the bar hides while the Usage panel shows (asked a moment later: a panel just added or
+// brought to the front is not visible yet when dockview says so)
+function paintUsageStrip() {
+  setTimeout(() => document.body.classList.toggle('usage-shown', dockShown('usage')), 0);
+}
+// the lock's look: a group with one panel hides its tab bar while locked (one with more keeps its tabs to
+// switch between them)
+function paintDockLock() {
+  document.body.classList.toggle('dock-locked', dockLocked);
+  for (const g of dock.groups) {
+    const hide = dockLocked && g.panels.length <= 1;
+    if (g.header.hidden !== hide) g.header.hidden = hide;
+  }
+}
+function setDockLocked(on) {
+  dockLocked = on;
+  store.set(DOCK_KEY + '-locked', on ? '1' : '');
+  dock.updateOptions({ disableDnd: on });
+  paintDockLock();
 }
 let dockSaveTimer = 0;
 function saveDock() {
@@ -5486,7 +5653,8 @@ function toggleDockMenu() {
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
     item('Sessions alone', null, () => applyPreset('list')),
-    item('Sessions beside the mine', null, () => applyPreset('split')));
+    item('Sessions beside the mine', null, () => applyPreset('split')),
+    item('Lock layout', dockLocked, () => setDockLocked(!dockLocked)));
   const mine = savedLayouts();
   if (mine.length) m.append(make('div', 'dock-mhead', 'Saved'));
   for (const x of mine) {

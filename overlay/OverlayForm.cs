@@ -46,7 +46,10 @@ sealed partial class OverlayForm : Form
         _saved = LoadSaved();
         _windowed = _saved?.Windowed ?? false;
         Text = "Dwarfwatch";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); // the dwarf from icon.ico, for Alt+Tab
+        // the dwarf from icon.ico, with all its sizes, for the taskbar and Alt+Tab: read from the copy built into
+        // the exe, not through Windows' icon cache (which can hand back an older icon after a rebuild)
+        using (var ico = typeof(OverlayForm).Assembly.GetManifestResourceStream("dwarfwatch-icon.ico"))
+            Icon = ico is not null ? new Icon(ico) : Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(18, 14, 11);
         FormBorderStyle = FormBorderStyle.Sizable;
         // As an overlay, no maximize/minimize styles: without WS_MAXIMIZEBOX, Windows Snap leaves the window
@@ -132,12 +135,14 @@ sealed partial class OverlayForm : Form
         core.Settings.IsNonClientRegionSupportEnabled = true; // app-region: drag on the status bar moves the window
         core.WebMessageReceived += OnWebMessage;
         InitEditor(core); // the File panel's MRAkdown (EditorHost.cs)
+        InitWindowTitleBar(); // as a normal window, the page's bar is its title bar (WindowTitleBar.cs)
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
         core.NavigationCompleted += (_, e) =>
         {
             if (e.IsSuccess && core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase))
             {
                 TellPageHotkey(); // the page names the key in its hints, and says so when it is taken
+                UpdateWindowState(tell: true); // a normal window: maximized or not, for the page's button
                 return;
             }
             if (e.IsSuccess || !core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
@@ -241,6 +246,12 @@ sealed partial class OverlayForm : Form
                     break;
                 case "waiting": // how many sessions need you, whenever that changes
                     SetWaiting(Math.Clamp(root.GetProperty("n").GetInt32(), 0, 999));
+                    break;
+                case "minimize" when _windowed: // the window buttons in the page's bar (WindowTitleBar.cs)
+                    WindowState = FormWindowState.Minimized;
+                    break;
+                case "maximize" when _windowed:
+                    WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
                     break;
                 case "chat": // the docked chat panel opened (width in CSS px) or closed (0)
                     SetChatWidth(Math.Clamp(root.GetProperty("width").GetInt32(), 0, 1200));
@@ -884,8 +895,8 @@ sealed partial class OverlayForm : Form
     {
         base.OnHandleCreated(e);
         RegisterJumpHotkey();
-        if (_windowed) return; // a normal window keeps its title bar
-        // Recalculate the frame now, so the caption is gone from the first paint.
+        // Recalculate the frame now, so the caption is gone from the first paint: the page's bar takes its place
+        // (in the overlay, and in a normal window, where the bar has the window's buttons; see WindowTitleBar.cs).
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020);
     }
 
@@ -893,7 +904,7 @@ sealed partial class OverlayForm : Form
     {
         if (m.Msg == WM_HOTKEY && (int)m.WParam == HotkeyId) { OnJumpHotkey(); return; }
         if (m.Msg == WM_TASKBARBUTTONCREATED && WM_TASKBARBUTTONCREATED != 0) { base.WndProc(ref m); ShowBadge(); return; }
-        if (_windowed) { base.WndProc(ref m); return; } // a normal window: no caption tricks, Windows snaps it
+        if (_windowed) { WindowedWndProc(ref m); return; } // a normal window: its caption is the page's bar, Windows snaps it
         switch (m.Msg)
         {
             case WM_MOVING:
