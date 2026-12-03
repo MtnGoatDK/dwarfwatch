@@ -1,0 +1,257 @@
+'use strict';
+// Smoke tests for the page: it is opened in a real browser (Chrome or Edge, headless, already on the machine)
+// against a real server on a throwaway data folder, and driven through the browser's DevTools protocol with
+// Node's own WebSocket, so no browser library is installed for it. Where there is no such browser, or no
+// WebSocket in this Node (before 22), they are skipped, saying why. They check that the page's parts start
+// and work together without errors (the dock and its views, the menus, the settings dialog, chat tabs, the
+// full page and a chat panel's page); what the server reads is covered by server.test.js.
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+// before the data folders below are pointed at the throwaway one (LOCALAPPDATA is one of them)
+function findBrowser() {
+  if (process.env.DWARFWATCH_BROWSER) return fs.existsSync(process.env.DWARFWATCH_BROWSER) ? process.env.DWARFWATCH_BROWSER : null;
+  const pf = process.env.ProgramFiles || 'C:\\Program Files', pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const candidates = process.platform === 'win32' ? [
+    path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+  ] : process.platform === 'darwin' ? [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  ] : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'];
+  return candidates.find((f) => f && fs.existsSync(f)) || null;
+}
+const BROWSER = findBrowser();
+const skip = typeof WebSocket !== 'function' ? 'no WebSocket in this Node (22 or later has one)'
+  : !BROWSER ? 'no Chrome or Edge found (set DWARFWATCH_BROWSER to one)' : false;
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dwarfwatch-smoke-'));
+process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
+process.env.DWARFWATCH_ROSTER = path.join(tmp, 'data', 'roster.json');
+process.env.DWARFWATCH_CALIBRATION = path.join(tmp, 'data', 'usage-calibration.json');
+process.env.LOCALAPPDATA = path.join(tmp, 'appdata');
+const dw = require('../server.js');
+
+// --- a small DevTools protocol client ---------------------------------------------------
+function connect(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let next = 0;
+    const waiting = new Map(), listeners = [];
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && waiting.has(m.id)) {
+        const { ok, fail } = waiting.get(m.id);
+        waiting.delete(m.id);
+        if (m.error) fail(new Error(m.error.message)); else ok(m.result);
+      } else for (const fn of listeners) fn(m);
+    };
+    ws.onerror = () => reject(new Error('could not reach the browser'));
+    ws.onopen = () => resolve({
+      send(method, params = {}, sessionId) {
+        const id = ++next;
+        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        return new Promise((ok, fail) => waiting.set(id, { ok, fail }));
+      },
+      on(fn) { listeners.push(fn); },
+      close() { ws.close(); },
+    });
+  });
+}
+
+let server, port, browser, cdp, session, profile;
+const errors = []; // uncaught errors and console.error calls in the page
+
+before(async () => {
+  if (skip) return;
+  server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  port = server.address().port;
+  profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dwarfwatch-browser-'));
+  browser = spawn(BROWSER, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--no-default-browser-check', '--disable-gpu', '--window-size=1400,900', ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []), // (CI runners' Chrome)
+    'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const wsUrl = await new Promise((resolve, reject) => {
+    let text = '';
+    const timer = setTimeout(() => reject(new Error('the browser did not start: ' + text.slice(-400))), 20000);
+    browser.stderr.on('data', (d) => {
+      text += d;
+      const m = /DevTools listening on (ws:\/\/\S+)/.exec(text);
+      if (m) { clearTimeout(timer); resolve(m[1]); }
+    });
+  });
+  cdp = await connect(wsUrl);
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  ({ sessionId: session } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }));
+  cdp.on((m) => {
+    if (m.sessionId !== session) return;
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  });
+  await cdp.send('Runtime.enable', {}, session);
+  await cdp.send('Page.enable', {}, session);
+});
+
+after(async () => {
+  if (cdp) cdp.close();
+  // the browser's profile can go once it has exited and let go of its files
+  if (browser && browser.exitCode === null) await new Promise((r) => { browser.once('exit', r); browser.kill(); setTimeout(r, 5000); });
+  if (server) await new Promise((r) => server.close(r));
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (profile) { try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* still held: left to the temp folder */ } }
+});
+
+// Runs code in the page (an async function body) and gives back what it returns.
+async function page(body) {
+  const r = await cdp.send('Runtime.evaluate', { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true }, session);
+  if (r.exceptionDetails) throw new Error('in the page: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+}
+async function waitFor(expr, what, ms = 15000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await page(`return !!(${expr});`).catch(() => false)) return;
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+// a fresh page: nothing remembered from a test before
+async function open(pathAndQuery, ready, what) {
+  await cdp.send('Page.navigate', { url: `http://localhost:${port}/` }, session);
+  await waitFor('document.readyState === "complete"', 'the page');
+  await page('localStorage.clear();');
+  errors.length = 0;
+  await cdp.send('Page.navigate', { url: `http://localhost:${port}${pathAndQuery}` }, session);
+  await waitFor('document.readyState === "complete"', 'the page');
+  await waitFor(ready, what);
+}
+const noErrors = () => assert.deepEqual(errors, [], 'errors in the page');
+const ID = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+const opts = { skip, timeout: 60000 };
+
+test('overlay: the dock starts with the mine, without errors', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page('return { panels: dock.panels.map((p) => p.id), title: dock.getPanel("mine").title, body: document.body.className };');
+  assert.deepEqual(r.panels, ['mine']);
+  assert.equal(r.title, 'Mine');
+  assert.match(r.body, /docking/);
+  noErrors();
+});
+
+test('overlay: every view in the Layout menu opens a panel with its name, and closes again', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const views = { Sessions: 'list', Ledger: 'ledger', Crew: 'crew', Folder: 'folder', Usage: 'usage' };
+  const items = await page('document.querySelector(".ov-layout").click(); const t = [...document.querySelectorAll(".dock-item")].map((b) => b.textContent.replace("✓", "")); closeDockMenu(); return t;');
+  for (const name of ['Mine', 'Chat', ...Object.keys(views), 'Mine alone', 'Sessions alone', 'Sessions beside the mine']) assert.ok(items.includes(name), `the menu has ${name}`);
+  for (const [name, id] of Object.entries(views)) {
+    const pick = `document.querySelector(".ov-layout").click(); [...document.querySelectorAll(".dock-item")].find((b) => b.textContent.endsWith(${JSON.stringify(name)})).click();`;
+    await page(pick);
+    await waitFor(`dock.getPanel(${JSON.stringify(id)})`, `the ${name} panel`);
+    assert.equal(await page(`return dock.getPanel(${JSON.stringify(id)}).title;`), name);
+    await page(pick);
+    await waitFor(`!dock.getPanel(${JSON.stringify(id)})`, `the ${name} panel to close`);
+  }
+  noErrors();
+});
+
+test('overlay: ready-made layouts, and a lone panel\'s tab bar that shows at its top edge', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const ids = async () => (await page('return dock.panels.map((p) => p.id).sort();'));
+  await page('applyPreset("split");');
+  assert.deepEqual(await ids(), ['list', 'mine']);
+  await page('applyPreset("list");');
+  assert.deepEqual(await ids(), ['list']);
+  await page('applyPreset("split");');
+  const tab = await page(`
+    const g = dock.getPanel('list').group, bar = g.element.querySelector(':scope > .dv-tabs-and-actions-container');
+    const r = g.element.getBoundingClientRect(), op = () => getComputedStyle(bar).opacity;
+    await new Promise((d) => setTimeout(d, 250)); // its fade out, the layout just made
+    const atRest = op();
+    revealTabBar(r.left + 40, r.top + 2);
+    await new Promise((d) => setTimeout(d, 250));
+    const atEdge = op();
+    revealTabBar(r.left + 40, r.top + 150);
+    return { solo: g.element.classList.contains('dw-solo'), atRest, atEdge };`);
+  assert.equal(tab.solo, true);
+  assert.equal(tab.atRest, '0');
+  assert.equal(tab.atEdge, '1');
+  noErrors();
+});
+
+test('overlay: settings opens as a dialog, and Esc or a click beside it closes it', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    document.querySelector('.ov-settings').click();
+    const dlg = document.querySelector('.st-dialog'), shown = !dlg.hidden;
+    const sections = [...dlg.querySelectorAll('.st-sec h3')].map((h) => h.firstChild.textContent.trim());
+    dlg.querySelector('.tavern.settings').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const afterEsc = dlg.hidden;
+    openSettings();
+    dlg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    return { shown, sections, afterEsc, afterBeside: dlg.hidden };`);
+  assert.equal(r.shown, true);
+  assert.ok(r.sections.includes('Alerts') && r.sections.includes('About'));
+  assert.ok(!r.sections.includes('Chat'), 'no chat section in the dock: the chat is a panel there');
+  assert.equal(r.afterEsc, true);
+  assert.equal(r.afterBeside, true);
+  noErrors();
+});
+
+test('overlay: chat tabs: two conversations, reordered, closed', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    openChat('${ID(1)}', false, { name: 'First', cwd: '' });
+    openChat('${ID(2)}', false, { name: 'Second', cwd: '' });
+    await new Promise((d) => setTimeout(d, 300));
+    const names = () => [...document.querySelectorAll('.ch-tab .ch-tab-name')].map((e) => e.textContent);
+    const two = { panel: !!dock.getPanel('chat'), names: names(), shown: chat.id === '${ID(2)}' };
+    moveChatTab('${ID(1)}', 2);
+    paintChatTabs();
+    const moved = names();
+    closeChatTab('${ID(2)}');
+    return { two, moved, afterClose: { strip: document.querySelector('.ch-tabs').hidden, shown: chat.id === '${ID(1)}' } };`);
+  assert.deepEqual(r.two, { panel: true, names: ['First', 'Second'], shown: true });
+  assert.deepEqual(r.moved, ['Second', 'First']);
+  assert.deepEqual(r.afterClose, { strip: true, shown: true }, 'one tab left: no strip, and its conversation shows');
+});
+
+test('overlay: a conversation moves to a Chat panel of its own', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  await page(`openChat('${ID(3)}', false, { name: 'Third', cwd: '' }); await new Promise((d) => setTimeout(d, 200)); splitChat();`);
+  await waitFor(`dock.getPanel('chat:${ID(3)}')`, 'the chat panel');
+  await waitFor(`[...chatFloats.values()][0].frame.contentDocument?.body.classList.contains('chatonly')`, 'the chat panel\'s page');
+  const r = await page(`return { title: dock.getPanel('chat:${ID(3)}').title, inMain: chatTabs.some((t) => t.id === '${ID(3)}') };`);
+  assert.deepEqual(r, { title: 'Third', inMain: false });
+});
+
+test('full page: loads without errors, with settings as a dialog', opts, async () => {
+  await open('/', 'document.querySelector("#settings-btn")', 'the page');
+  const r = await page(`
+    await new Promise((d) => setTimeout(d, 1500)); // a poll or two
+    document.querySelector('#settings-btn').click();
+    const dlg = document.querySelector('.st-dialog');
+    const r = { dockMode, shown: !dlg.hidden, chatSection: [...dlg.querySelectorAll('.st-sec h3')].some((h) => h.firstChild.textContent.trim() === 'Chat') };
+    closeSettings();
+    return r;`);
+  assert.deepEqual(r, { dockMode: false, shown: true, chatSection: true });
+  noErrors();
+});
+
+test('chat panel page: only the chat, for its session', opts, async () => {
+  await open(`/?chatonly=${ID(4)}&name=Fourth`, 'document.body.classList.contains("chatonly")', 'the chat-only page');
+  const r = await page(`return { chat: !document.querySelector('.tavern.chat').hidden, title: document.querySelector('.tavern.chat h2').textContent,
+    shown: [...document.body.children].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.className) };`);
+  assert.equal(r.chat, true);
+  assert.equal(r.title, 'Fourth');
+  assert.deepEqual(r.shown, ['tavern chat docked']);
+  noErrors();
+});

@@ -55,8 +55,15 @@ covers `page-lib.js`, the Markdown renderer and the diffs included, against a sm
 Starting and steering sessions is tested against `tools/fake-claude.js`, a stand-in that speaks the CLI's
 protocol without calling any model. CI runs them on every push, along with a build of the overlay.
 
-The page's parts that build elements or hold page state (the panels, the cards, the question and
-permission cards) aren't covered; check those in a browser.
+`test/smoke.test.js` opens the page itself in a real browser, against a real server on a throwaway data
+folder: the overlay's dock and each view in the Layout menu, the ready-made layouts and the tab bars that show
+on hover, the settings dialog, chat tabs and Chat panels, the full page, and a Chat panel's page, failing on
+any error the page throws or logs. It drives Chrome or Edge, headless, through the DevTools protocol with
+Node's own WebSocket, so nothing is installed for it; it is skipped (saying why) where neither browser is
+found or Node is older than 22. `DWARFWATCH_BROWSER` points it at another Chromium-based browser. CI runs it
+on Linux and Windows with the current Node.
+
+The cards and the question and permission cards aren't covered yet; check those in a browser.
 
 ## Trying out overlay changes
 
