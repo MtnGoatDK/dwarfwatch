@@ -3859,11 +3859,11 @@ const crewPanel = (() => {
   el.innerHTML = '<div class="tv-head"><h2>🍺 The crew</h2><span class="tv-count"></span>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="tv-list"></div>';
-  $('.tv-close', el).addEventListener('click', () => closeCrew());
+  $('.tv-close', el).addEventListener('click', () => closeCrew(true));
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
-    if (crewEditing) { crewEditing = null; loadCrew(); } else closeCrew();
+    if (crewEditing) { crewEditing = null; loadCrew(); } else closeCrew(true);
   });
   mineEl.append(el);
   return el;
@@ -3875,15 +3875,21 @@ async function openCrew() {
   closeLedger();
   if (!chatDock) closeChat();
   crewPanel.hidden = false;
+  if (dock) addDockPanel('crew');
   await loadCrew();
   $('.tv-close', crewPanel).focus();
   clearInterval(crewTimer);
   crewTimer = setInterval(() => { if (!crewEditing && !crewPanel.hidden) loadCrew(); }, 5000);
 }
-function closeCrew() {
+// Over the mine, whatever else opens there closes it; in the dock it has its own panel, closed only on
+// purpose (its ✕, Esc, its tab, the Layout menu): really.
+function closeCrew(really = !dockMode) {
+  if (crewPanel.hidden || !really) return;
   crewPanel.hidden = true;
   crewEditing = null;
   clearInterval(crewTimer);
+  const p = dock && dock.getPanel('crew');
+  if (p) quietly(() => p.api.close());
 }
 async function loadCrew() {
   try {
@@ -5427,7 +5433,7 @@ function renderUsagePanel() {
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
 // In the app, File is MRAkdown (editor) and Changes the diff view (file); without it, File is the diff view.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File', usage: 'Usage' };
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', crew: 'Crew', folder: 'Folder', file: appHost ? 'Changes' : 'File', editor: 'File', usage: 'Usage' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
@@ -5499,7 +5505,7 @@ window.addEventListener('message', (e) => {
   }
 });
 
-const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
+const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, crew: crewPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
 
 function initDock() {
@@ -5540,6 +5546,7 @@ function initDock() {
     if (!dockQuiet) {
       if (p.id === 'chat') { rememberChatSpot(p); if (!chatPanel.hidden) closeChat(); }
       if (p.id === 'ledger') closeLedger(true);
+      if (p.id === 'crew') closeCrew(true);
       if (p.id === 'file') { file.path = ''; file.data = null; store.set('dwarfwatch-file-open', ''); renderFolder(); }
       if (p.id === 'editor') { store.set('dwarfwatch-editor-open', ''); closeEditorSafely(); }
     }
@@ -5582,6 +5589,7 @@ function applyLayout(layout, fallback = 'mine') {
     else if (!c && !chatPanel.hidden && chatDock) addDockPanel('chat');
   });
   if (dock.getPanel('ledger')) { if (ledgerPanel.hidden) openLedger(); } else closeLedger(true);
+  if (dock.getPanel('crew')) { if (crewPanel.hidden) openCrew(); } else closeCrew(true);
   if (dock.getPanel('file') && !file.path && !restoreFile()) quietly(() => dock.getPanel('file').api.close());
   if (editor.frame && !dock.getPanel('editor')) quietly(() => addDockPanel('editor')); // an open editor stays
   if (dock.getPanel('editor') && !editor.frame) { // the file it had open, again
@@ -5699,7 +5707,7 @@ function addDockPanel(id) {
   let position = null;
   if (id === 'list' && mine) position = { referencePanel: mine, direction: 'left' };
   else if (id === 'mine' && list) position = { referencePanel: list, direction: 'right' };
-  else if (id === 'ledger' && mine) position = { referencePanel: mine, direction: 'within' };
+  else if ((id === 'ledger' || id === 'crew') && mine) position = { referencePanel: mine, direction: 'within' };
   else if (id === 'folder' && list) position = { referencePanel: list, direction: 'within' };
   else if (id === 'usage' && list) position = { referencePanel: list, direction: 'within' };
   else if (id === 'usage' && mine) position = { referencePanel: mine, direction: 'right' };
@@ -5744,6 +5752,7 @@ function applyPreset(preset) {
   quietly(() => {
     fillDock(preset);
     if (!ledgerPanel.hidden) addDockPanel('ledger');
+    if (!crewPanel.hidden) addDockPanel('crew');
     if (!chatPanel.hidden && chatDock) addDockPanel('chat');
     if (editor.frame) addDockPanel('editor'); // an open editor comes along (it may hold unsaved edits)
   });
@@ -5786,6 +5795,7 @@ function toggleDockMenu() {
     item('Sessions', !!dock.getPanel('list'), () => toggleView('list')),
     item('Chat', !chatPanel.hidden, () => (!chatPanel.hidden ? closeChat() : reopenChat())),
     item('Ledger', !ledgerPanel.hidden, () => (ledgerPanel.hidden ? openLedger() : closeLedger(true))),
+    item('Crew', !crewPanel.hidden, () => (crewPanel.hidden ? openCrew() : closeCrew(true))),
     item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
     item('Usage', !!dock.getPanel('usage'), () => toggleView('usage')),
     ...!appHost ? [] : [item('File', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')

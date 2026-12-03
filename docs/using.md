@@ -62,7 +62,7 @@ corners, remembers where you put it, and starts the server itself if nothing is 
 Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
 
 Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat**, **Ledger**, **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder** and **File** (see [below](#the-folder-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -72,7 +72,7 @@ to drag or close it (and it shows on every panel while you drag one). A group wi
 to switch between them. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
 under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
-layout opens or closes the Ledger as it was; an open chat keeps its panel, in the layout's spot for it.
+layout opens or closes the Ledger and the Crew as they were; an open chat keeps its panel, in the layout's spot for it.
 The current layout is remembered too. Both are kept in the window's own browser storage, so the overlay
 app and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
