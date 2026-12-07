@@ -10,41 +10,33 @@ using Microsoft.Web.WebView2.WinForms;
 namespace Dwarfwatch.Overlay;
 
 /// <summary>
-/// An always-on-top window with no title bar that shows http://localhost:4777/?overlay=1.
-/// The page's status bar is a drag region (CSS app-region: drag, handled by WebView2), and its buttons
-/// post "open" and "close" messages here. Like MRAkdown, the window keeps its normal frame so it can
-/// be resized from the sides and bottom and keeps its shadow and rounded corners; only the caption is
-/// given to the page. If nothing answers on the port, the window starts server.js itself and stops it
-/// again when it closes.
-/// Its ❐ button switches to a normal window (title bar, taskbar button, minimize and maximize, not on top,
-/// no snapping) and back; each mode keeps its own spot, and the mode is remembered.
-/// A global hotkey (Win+Shift+D unless overlay.json says otherwise) brings it to the front and tells the
-/// page to open the session that has waited longest for you; pressing it again moves to the next one.
-/// As a normal window, its taskbar button carries a badge with how many sessions need you.
+/// One of the app's two windows (DwarfwatchApp holds them), each showing http://localhost:4777/?overlay=1:
+/// the overlay, always on top with no title bar and only the mine, or the Dwarfwatch window (&amp;window=1), a
+/// normal window with a taskbar button whose page holds the panels. The page's bar is the caption (CSS
+/// app-region: drag, handled by WebView2) and its buttons post messages here. Like MRAkdown, the window keeps
+/// its normal frame so it can be resized from the sides and bottom and keeps its shadow and rounded corners.
+/// If nothing answers on the port, the first window starts server.js; the app stops it when it ends.
+/// Each window keeps its own spot. As the Dwarfwatch window, its taskbar button carries a badge with how many
+/// sessions need you.
 /// </summary>
 sealed partial class OverlayForm : Form
 {
     static readonly string Port = Environment.GetEnvironmentVariable("DWARFWATCH_PORT") ?? Environment.GetEnvironmentVariable("AGENT_WATCH_PORT") ?? "4777";
     static readonly string Origin = $"http://localhost:{Port}";
-    static readonly string DataDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Dwarfwatch");
-    static readonly string BoundsFile = Path.Combine(DataDir, "overlay.json");
+    static readonly string DataDir = Saved.DataDir;
 
     readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(18, 14, 11) };
     readonly System.Windows.Forms.Timer _retry = new() { Interval = 3000 };
     readonly System.Windows.Forms.Timer _saveSoon = new() { Interval = 500 }; // saves the position shortly after a move
     bool _placed; // set once the saved position has been applied, so that first move is not saved back
-    static Process? _server; // only set when this app started the server; kept across a switch of mode
-    SavedBounds? _saved; // as loaded or last saved, so saving one mode keeps the other's spot
-    readonly bool _windowed; // a normal window rather than the overlay
+    static Process? _server; // only set when this app started the server
+    readonly SavedBounds? _saved; // as loaded: where to open
+    readonly bool _windowed; // the Dwarfwatch window rather than the overlay
 
-    /// <summary>Closed to reopen in the other mode (Program then starts the next form).</summary>
-    public bool Switching { get; private set; }
-
-    public OverlayForm()
+    public OverlayForm(bool windowed)
     {
-        _saved = LoadSaved();
-        _windowed = _saved?.Windowed ?? false;
+        _saved = Saved.Load();
+        _windowed = windowed;
         Text = "Dwarfwatch";
         // the dwarf from icon.ico, with all its sizes, for the taskbar and Alt+Tab: read from the copy built into
         // the exe, not through Windows' icon cache (which can hand back an older icon after a rebuild)
@@ -68,8 +60,7 @@ sealed partial class OverlayForm : Form
             catch (Win32Exception) { /* node could not start; the waiting page stays up */ }
             Navigate();
         };
-        FormClosing += (_, _) => { SaveBounds(); _builds?.Dispose(); if (!Switching) StopServer(); };
-        _buildSettled.Tick += (_, _) => { _buildSettled.Stop(); UpdateToNewBuild(); };
+        FormClosing += (_, _) => SaveBounds();
         // Save as soon as it has been moved or resized (dragging, snapping, a monitor change), not only on
         // close, so the spot survives the app being killed or Windows shutting down.
         _saveSoon.Tick += (_, _) => { _saveSoon.Stop(); SaveBounds(); };
@@ -106,7 +97,6 @@ sealed partial class OverlayForm : Form
             _anchor = ok ? (Edge)_saved!.Anchor : Edge.Right | Edge.Bottom;
         }
         _placed = true;
-        WatchForBuilds();
         try
         {
             await EnsureServerAsync();
@@ -136,13 +126,17 @@ sealed partial class OverlayForm : Form
         core.WebMessageReceived += OnWebMessage;
         InitEditor(core); // the File panel's MRAkdown (EditorHost.cs)
         InitWindowTitleBar(); // as a normal window, the page's bar is its title bar (WindowTitleBar.cs)
-        InitTerminalTools(); // Claude's terminal tools reach the page through here (TerminalTools.cs)
+        if (_windowed) InitTerminalTools(); // Claude's terminal tools reach the window's page through here (TerminalTools.cs)
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
+        core.NavigationStarting += (_, _) => _pageUp = false;
         core.NavigationCompleted += (_, e) =>
         {
             if (e.IsSuccess && core.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase))
             {
-                TellPageHotkey(); // the page names the key in its hints, and says so when it is taken
+                _pageUp = true;
+                foreach (var json in _forPage) core.PostWebMessageAsJson(json);
+                _forPage.Clear();
+                DwarfwatchApp.Current.TellHotkey(this); // the page names the key in its hints, and says so when it is taken
                 UpdateWindowState(tell: true); // a normal window: maximized or not, for the page's button
                 return;
             }
@@ -157,68 +151,29 @@ sealed partial class OverlayForm : Form
 
     void Navigate()
     {
-        SetChatWidth(0); // a fresh page has no chat open
-        SetWaiting(0);   // nor a count, until it says
+        SetWaiting(0); // no count until the page says
         _web.CoreWebView2?.Navigate(Origin + "/?overlay=1" + (_windowed ? "&window=1" : ""));
     }
 
-    /* ---------- room for the docked chat ---------- */
-    // Opening the page's docked chat panel widens the window by the panel's width, so the mine keeps its
-    // size. Resizing the panel then takes the room from the mine and leaves the window alone, until the
-    // mine would get narrower than MinMine: only then does the window grow. The window grows away from the
-    // screen edge it is snapped to (or towards the side with more room) and only as far as the screen
-    // allows; closing the chat takes all the added width back, from the side that is not snapped. The saved
-    // position never includes it.
+    // Messages for the page, kept until it has loaded (a window just opened to show a session).
+    readonly List<string> _forPage = new();
+    bool _pageUp;
 
-    const int MinMine = 200; // CSS px of mine kept before a wider chat grows the window
-    int _chatExtra;          // device px added for the chat
-    bool _chatGrewLeft;      // which side it was added on
-
-    void SetChatWidth(int cssWidth)
+    public void TellPage(string json)
     {
-        if (_windowed || WindowState != FormWindowState.Normal) return; // a normal window keeps the size you gave it
-        int want;
-        if (cssWidth <= 0) want = 0; // closed
-        else if (_chatExtra == 0) want = LogicalToDeviceUnits(cssWidth); // opened: room for all of it
-        else
-        {
-            // resized: the panel takes the mine's room first
-            int deficit = LogicalToDeviceUnits(MinMine) - (ClientSize.Width - LogicalToDeviceUnits(cssWidth));
-            if (deficit <= 0) return;
-            want = _chatExtra + deficit;
-        }
-        if (want == _chatExtra) return;
-        bool opening = _chatExtra == 0, side = ChatSideLeft(); // the side the width is on now
-        var b = WithoutChat(Bounds);
-        _chatExtra = 0;
-        if (want > 0)
-        {
-            var ins = Insets();
-            var wa = Screen.FromRectangle(b).WorkingArea;
-            int roomLeft = b.Left + ins.Left - wa.Left, roomRight = wa.Right - (b.Right - ins.Right);
-            // A side is chosen when the chat opens; a resize grows on the side the width is already on, so a
-            // window that was moved since does not jump.
-            _chatGrewLeft = opening ? _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && roomLeft > roomRight) : side;
-            want = Math.Min(want, Math.Max(0, _chatGrewLeft ? roomLeft : roomRight));
-            if (_chatGrewLeft) b.X -= want;
-            b.Width += want;
-            _chatExtra = want;
-        }
-        Bounds = b;
+        if (_pageUp && _web.CoreWebView2 is { } core) core.PostWebMessageAsJson(json);
+        else _forPage.Add(json);
     }
 
-    /// <summary>The window as it would be without the chat's extra width.</summary>
-    Rectangle WithoutChat(Rectangle r)
+    /// <summary>To the front, from wherever it was (minimized, behind other windows).</summary>
+    public void BringUp()
     {
-        if (_chatExtra <= 0) return r;
-        if (ChatSideLeft()) r.X += _chatExtra;
-        r.Width = Math.Max(MinimumSize.Width, r.Width - _chatExtra);
-        return r;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        Activate();
+        SetForegroundWindow(Handle);
+        _web.Focus();
     }
-
-    /// <summary>Which side the chat's width is taken back from (and a resize adds to): the side that is not
-    /// snapped to a screen edge, in case it was dragged to another edge since; unsnapped, where it was added.</summary>
-    bool ChatSideLeft() => _anchor.HasFlag(Edge.Right) || (!_anchor.HasFlag(Edge.Left) && _chatGrewLeft);
 
     void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -232,14 +187,20 @@ sealed partial class OverlayForm : Form
                     Close();
                     break;
                 case "set-hotkey": // the settings panel: another jump hotkey, or "" for none
-                    SetHotkey(root.GetProperty("key").GetString() ?? "");
+                    DwarfwatchApp.Current.SetHotkey(this, root.GetProperty("key").GetString() ?? "");
                     break;
                 case "get-node": // the "Node.js is missing" page: its download page, in your browser
                     Process.Start(new ProcessStartInfo("https://nodejs.org/") { UseShellExecute = true });
                     break;
-                case "mode": // the ❐ button: reopen as a normal window, or back as the overlay
-                    Switching = true; // closing saves the other mode as the one to start in
-                    Close();
+                case "show-window": // the overlay's button: the Dwarfwatch window, opened or brought up
+                    DwarfwatchApp.Current.Open(windowed: true);
+                    break;
+                case "show-overlay": // the window's button: the overlay
+                    DwarfwatchApp.Current.Open(windowed: false);
+                    break;
+                case "to-window": // the overlay sends something to the window's page (open a chat, a new session, a view)
+                    var msg = root.GetProperty("msg");
+                    if (msg.ValueKind == JsonValueKind.Object) DwarfwatchApp.Current.Open(windowed: true).TellPage(msg.GetRawText());
                     break;
                 case "open":
                     var hash = root.TryGetProperty("hash", out var h) ? h.GetString() ?? "" : "";
@@ -253,9 +214,6 @@ sealed partial class OverlayForm : Form
                     break;
                 case "maximize" when _windowed:
                     WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
-                    break;
-                case "chat": // the docked chat panel opened (width in CSS px) or closed (0)
-                    SetChatWidth(Math.Clamp(root.GetProperty("width").GetInt32(), 0, 1200));
                     break;
                 case "mrakdown": // the File panel's MRAkdown asks its host something (EditorHost.cs)
                     OnEditorMessage(root.GetProperty("msg"));
@@ -360,17 +318,27 @@ sealed partial class OverlayForm : Form
         }
     }
 
+    // Both windows start at once: one start of the server, which both wait for.
+    static Task<string?>? _starting;
+
     /// <summary>Starts server.js (found next to or above this program) when nothing answers on the port.</summary>
     async Task EnsureServerAsync()
     {
-        _problem = null;
-        if (await ServerUpAsync()) return;
-        if (_server is { HasExited: false }) return; // ours is still starting up
+        _starting ??= StartServerAsync();
+        try { _problem = await _starting; }
+        finally { _starting = null; }
+    }
+
+    /// <summary>Why the server can't be started, as a page; null when it is up, or starting.</summary>
+    static async Task<string?> StartServerAsync()
+    {
+        if (await ServerUpAsync()) return null;
+        if (_server is { HasExited: false }) return null; // ours is still starting up
         var script = FindServerScript();
-        if (script is null) { _problem = NoServerPage; return; } // one started by hand is still picked up
+        if (script is null) return NoServerPage; // one started by hand is still picked up
         var node = await Task.Run(NodeVersion);
-        if (!node.Found) { _problem = NoNodePage; return; }
-        if (node.Major < 18) { _problem = OldNodePage(node.Version); return; }
+        if (!node.Found) return NoNodePage;
+        if (node.Major < 18) return OldNodePage(node.Version);
         _server = Process.Start(new ProcessStartInfo("node", $"\"{script}\"")
         {
             UseShellExecute = false,
@@ -380,9 +348,10 @@ sealed partial class OverlayForm : Form
         });
         if (_server is not null) KillWithThisApp(_server);
         for (var i = 0; i < 20 && _server is not { HasExited: true } && !await ServerUpAsync(); i++) await Task.Delay(250);
+        return null;
     }
 
-    static string? FindServerScript()
+    internal static string? FindServerScript()
     {
         var env = Environment.GetEnvironmentVariable("DWARFWATCH_SERVER") ?? Environment.GetEnvironmentVariable("AGENT_WATCH_SERVER");
         if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
@@ -394,7 +363,7 @@ sealed partial class OverlayForm : Form
         return null;
     }
 
-    void StopServer()
+    internal static void StopServer()
     {
         try
         {
@@ -458,66 +427,6 @@ sealed partial class OverlayForm : Form
     [DllImport("kernel32.dll")]
     static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
-    /* ---------- new builds ---------- */
-    // For working on Dwarfwatch itself: a build published to overlay\app-next, next to this app's folder,
-    // takes over from this one. The app starts scripts\refresh-overlay.ps1 and closes; the script copies the
-    // build over this folder and starts it. A session that Dwarfwatch drives can't do that swap itself:
-    // whatever it starts is in the server's job object and ends with this app. Release builds have no
-    // scripts folder next to server.js, so they never watch.
-
-    FileSystemWatcher? _builds;
-    readonly System.Windows.Forms.Timer _buildSettled = new() { Interval = 3000 }; // after the publish's last write
-    string _here = "", _next = "", _refreshScript = "";
-
-    void WatchForBuilds()
-    {
-        _here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-        var parent = Path.GetDirectoryName(_here);
-        var server = FindServerScript();
-        if (parent is null || server is null) return;
-        _next = Path.Combine(parent, "app-next");
-        _refreshScript = Path.Combine(Path.GetDirectoryName(server)!, "scripts", "refresh-overlay.ps1");
-        if (!File.Exists(_refreshScript) || string.Equals(_here, _next, StringComparison.OrdinalIgnoreCase)) return;
-        // the parent, as app-next may not exist yet; changes under bin\ and obj\ are left out below
-        _builds = new FileSystemWatcher(parent, "Dwarfwatch.dll")
-        {
-            IncludeSubdirectories = true,
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-            SynchronizingObject = this,
-        };
-        FileSystemEventHandler changed = (_, e) =>
-        {
-            if (!string.Equals(Path.GetDirectoryName(e.FullPath), _next, StringComparison.OrdinalIgnoreCase)) return;
-            _buildSettled.Stop();
-            _buildSettled.Start();
-        };
-        _builds.Created += changed;
-        _builds.Changed += changed;
-        _builds.Renamed += (s, e) => changed(s, e);
-        _builds.EnableRaisingEvents = true;
-    }
-
-    void UpdateToNewBuild()
-    {
-        try
-        {
-            var dll = Path.Combine(_next, "Dwarfwatch.dll");
-            if (!File.Exists(dll) || File.ReadAllBytes(dll).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(_here, "Dwarfwatch.dll"))))
-                return; // the same build as this one
-            Process.Start(new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{_refreshScript}\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            });
-            Close();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
-        {
-            // still being written, or PowerShell would not start: the next write tries again
-        }
-    }
-
     /* ---------- position ---------- */
 
     Rectangle DefaultBounds()
@@ -542,21 +451,6 @@ sealed partial class OverlayForm : Form
     static bool OnScreen(Rectangle rect) =>
         !rect.IsEmpty && Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(rect) &&
             Rectangle.Intersect(s.WorkingArea, rect).Width > 80);
-
-    static SavedBounds? LoadSaved()
-    {
-        try
-        {
-            // the project used to be called Agent Watch: bring its saved window position over once
-            var old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentWatch", "overlay.json");
-            if (!File.Exists(BoundsFile) && File.Exists(old)) { Directory.CreateDirectory(DataDir); File.Copy(old, BoundsFile); }
-            return JsonSerializer.Deserialize<SavedBounds>(File.ReadAllText(BoundsFile));
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
 
     /* ---------- the taskbar badge ---------- */
     // As a normal window, the taskbar button shows how many sessions need you, as a small green disc with
@@ -654,138 +548,17 @@ sealed partial class OverlayForm : Form
         void SetThumbnailClip(IntPtr hwnd, IntPtr clip);
     }
 
-    /* ---------- the jump hotkey ---------- */
-    // Registered for this window's handle (so again after a switch of mode, which makes a new window).
-    // Windows lets a program that receives its hotkey take the foreground, so this works from any app.
-
-    const string DefaultHotkey = "Win+Shift+D";
-    const int WM_HOTKEY = 0x0312, HotkeyId = 1;
-    const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
-    string Hotkey => _saved?.Hotkey ?? DefaultHotkey; // "" turns it off
-    bool _hotkeyOn;
-
-    /// <summary>"Win+Shift+D", "Ctrl+Alt+F9" and the like: modifiers, then one key named as in
-    /// System.Windows.Forms.Keys. Null when it is not one.</summary>
-    static (uint Mods, Keys Key)? ParseHotkey(string text)
-    {
-        uint mods = 0;
-        var parts = text.Split('+', StringSplitOptions.TrimEntries);
-        for (int i = 0; i < parts.Length - 1; i++)
-        {
-            switch (parts[i].ToLowerInvariant())
-            {
-                case "ctrl": case "control": mods |= MOD_CONTROL; break;
-                case "alt": mods |= MOD_ALT; break;
-                case "shift": mods |= MOD_SHIFT; break;
-                case "win": case "windows": mods |= MOD_WIN; break;
-                default: return null;
-            }
-        }
-        var last = parts[^1];
-        if (last.Length == 1 && char.IsDigit(last[0])) last = "D" + last; // "Ctrl+Alt+1": the D1 key
-        if (mods == 0 || !Enum.TryParse<Keys>(last, true, out var key) || (key & Keys.Modifiers) != 0 || key == Keys.None) return null;
-        return (mods, key);
-    }
-
-    void RegisterJumpHotkey()
-    {
-        if (Hotkey.Length == 0) return;
-        var hk = ParseHotkey(Hotkey);
-        _hotkeyOn = hk is { } k && RegisterHotKey(Handle, HotkeyId, k.Mods | MOD_NOREPEAT, (uint)k.Key);
-    }
-
-    void TellPageHotkey(string tried = "", string triedState = "")
-    {
-        var state = Hotkey.Length == 0 ? "off" : _hotkeyOn ? "on" : ParseHotkey(Hotkey) is null ? "invalid" : "taken";
-        _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "hotkey", key = Hotkey, state, tried, triedState }));
-    }
-
-    /// <summary>From the settings panel: takes the new key at once and saves it, or keeps the old one when
-    /// the new one is taken or not a hotkey; the page is told either way (tried, triedState).</summary>
-    void SetHotkey(string key)
-    {
-        key = key.Trim();
-        var parsed = key.Length == 0 ? null : ParseHotkey(key);
-        if (key.Length > 0 && parsed is null) { TellPageHotkey(key, "invalid"); return; }
-        var wasOn = _hotkeyOn;
-        if (_hotkeyOn) { UnregisterHotKey(Handle, HotkeyId); _hotkeyOn = false; }
-        if (parsed is { } k && !RegisterHotKey(Handle, HotkeyId, k.Mods | MOD_NOREPEAT, (uint)k.Key))
-        {
-            if (wasOn) RegisterJumpHotkey(); // taken: the old one stays
-            TellPageHotkey(key, "taken");
-            return;
-        }
-        _hotkeyOn = parsed is not null;
-        var saved = LoadSaved() ?? _saved ?? FromRect(DefaultBounds(), Edge.Right | Edge.Bottom);
-        WriteSaved(saved with { Hotkey = key });
-        TellPageHotkey(key, key.Length == 0 ? "off" : "on");
-    }
-
-    void OnJumpHotkey()
-    {
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Show();
-        Activate();
-        SetForegroundWindow(Handle);
-        _web.Focus();
-        _web.CoreWebView2?.PostWebMessageAsJson("{\"type\":\"next\"}");
-    }
-
-    protected override void OnHandleDestroyed(EventArgs e)
-    {
-        if (_hotkeyOn) UnregisterHotKey(Handle, HotkeyId);
-        _hotkeyOn = false;
-        base.OnHandleDestroyed(e);
-    }
-
-    [DllImport("user32.dll")]
-    static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
-
-    [DllImport("user32.dll")]
-    static extern bool UnregisterHotKey(IntPtr hwnd, int id);
-
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hwnd);
 
     void SaveBounds()
     {
         var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-        var startWindowed = _windowed != Switching; // the mode to start in next: the other one when switching
-        // written out even when it is the default, so the file shows where to change it; one edited into the
-        // file while the app runs is kept (it applies from the next start)
-        var hotkey = LoadSaved()?.Hotkey ?? Hotkey;
         if (_windowed)
-        {
-            var b = _saved ?? FromRect(DefaultBounds(), Edge.Right | Edge.Bottom); // no overlay spot yet: its default
-            WriteSaved(b with { Windowed = startWindowed, Window = new SavedWindow(r.X, r.Y, r.Width, r.Height, WindowState == FormWindowState.Maximized), Hotkey = hotkey });
-        }
-        else WriteSaved(FromRect(WithoutChat(r), _anchor) with { Windowed = startWindowed, Window = _saved?.Window, Hotkey = hotkey });
+            Saved.Update(s => s with { Window = new SavedWindow(r.X, r.Y, r.Width, r.Height, WindowState == FormWindowState.Maximized) });
+        else
+            Saved.Update(s => s with { X = r.X, Y = r.Y, Width = r.Width, Height = r.Height, Anchor = (int)_anchor });
     }
-
-    static SavedBounds FromRect(Rectangle r, Edge anchor) => new(r.X, r.Y, r.Width, r.Height, (int)anchor);
-
-    // plain "+" in the hotkey (the default encoder writes +), as people edit this file by hand
-    static readonly JsonSerializerOptions SaveJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-
-    void WriteSaved(SavedBounds b)
-    {
-        _saved = b;
-        try
-        {
-            Directory.CreateDirectory(DataDir);
-            File.WriteAllText(BoundsFile, JsonSerializer.Serialize(b, SaveJson));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // not worth bothering anyone about
-        }
-    }
-
-    // X to Anchor: the overlay's spot; Anchor: the screen edges it was snapped to (Edge flags), none in files
-    // from before snapping. Windowed: start as a normal window, at Window (none until it has been one).
-    // Hotkey: the jump hotkey ("Win+Shift+D" when missing, "" for none).
-    sealed record SavedBounds(int X, int Y, int Width, int Height, int Anchor = 0, bool Windowed = false, SavedWindow? Window = null, string? Hotkey = null);
-    sealed record SavedWindow(int X, int Y, int Width, int Height, bool Maximized);
 
     /* ---------- snapping to the screen's edges and corners ---------- */
     // Dragged or resized within SnapDistance of an edge of the screen's work area (the screen minus the
@@ -901,7 +674,6 @@ sealed partial class OverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        RegisterJumpHotkey();
         // Recalculate the frame now, so the caption is gone from the first paint: the page's bar takes its place
         // (in the overlay, and in a normal window, where the bar has the window's buttons; see WindowTitleBar.cs).
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020);
@@ -909,7 +681,6 @@ sealed partial class OverlayForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WM_HOTKEY && (int)m.WParam == HotkeyId) { OnJumpHotkey(); return; }
         if (m.Msg == WM_TASKBARBUTTONCREATED && WM_TASKBARBUTTONCREATED != 0) { base.WndProc(ref m); ShowBadge(); return; }
         if (_windowed) { WindowedWndProc(ref m); return; } // a normal window: its caption is the page's bar, Windows snaps it
         switch (m.Msg)

@@ -15,7 +15,12 @@ Then open <http://localhost:4777>.
 
 ## The desktop overlay
 
-`overlay/` is the small borderless, always-on-top window (WinForms + WebView2) that shows just the mine.
+`overlay/` is the desktop app (WinForms + WebView2): two windows on the same page, the overlay (small,
+borderless, always on top, just the mine: `?overlay=1`, where the page routes clicks to Claude or to the window)
+and the Dwarfwatch window (`?overlay=1&window=1`, the dock with the panels). `DwarfwatchApp.cs` holds them and
+what they share: the server it starts, the jump hotkey (`JumpHotkey.cs`), the watch for new builds, and
+`overlay.json` (`Saved.cs`); each window is an `OverlayForm`. The overlay sends the window's page messages
+through the app (`to-window`), kept until that page has loaded.
 It needs the .NET 10 SDK and the WebView2 runtime (part of current Windows), and MRAkdown in
 `external/MRAkdown`, a git submodule: clone with `git clone --recurse-submodules`, or run
 `git submodule update --init` in a clone you have. The build stops with that hint when it's missing.
@@ -64,7 +69,9 @@ protocol without calling any model. CI runs them on every push, along with a bui
 
 `test/smoke.test.js` opens the page itself in a real browser, against a real server on a throwaway data
 folder: the overlay's dock and each view in the Layout menu, the ready-made layouts and the tab bars that show
-on hover, the settings dialog, chat tabs and Chat panels, the full page, and a Chat panel's page, failing on
+on hover, the settings dialog, chat tabs and Chat panels, the app's two windows (with its `chrome.webview`
+bridge faked: the mine-only overlay's routing, and the window taking what it sends), the full page, and a Chat
+panel's page, failing on
 any error the page throws or logs. It drives Chrome or Edge, headless, through the DevTools protocol with
 Node's own WebSocket, so nothing is installed for it; it is skipped (saying why) where neither browser is
 found or Node is older than 22. `DWARFWATCH_BROWSER` points it at another Chromium-based browser. CI runs it

@@ -800,11 +800,9 @@
   }
   .ch-jump:hover, .ch-jump:focus-visible { background: #e0aa38; }
   .ch-jump[hidden] { display: none; }
-  /* docked: a column down the right of the window instead of over the mine, which narrows to make room.
-     In the overlay app the window widens by exactly --chat-w, so the mine keeps its size there. */
+  /* docked: a column down the right of the window instead of over the mine, which narrows to make room. */
   :root { --chat-w: clamp(260px, 42vw, 520px); }
   body.overlay { --chat-w: min(360px, 55vw); }
-  body.overlay.app { --chat-w: 360px; }
   body.chat-docked { padding-right: var(--chat-w); }
   .tavern.chat.docked {
     position: fixed; inset: 0 0 0 auto; width: var(--chat-w); z-index: 5;
@@ -1349,12 +1347,18 @@ function placeInOrder(parent, wanted) {
 }
 
 const sessionsById = new Map(); // the latest data for each session, for click handlers
+let openWhenKnown = null; // { id, focusAsk }: a chat the overlay asked for before this page had the sessions
 let sentWaiting = -1; // the count of sessions needing you last sent to the overlay app
 
 function render(state) {
   const now = Date.now();
   sessionsById.clear();
   for (const s of state.sessions) sessionsById.set(s.id, s);
+  if (openWhenKnown && sessionsById.has(openWhenKnown.id)) {
+    const o = openWhenKnown;
+    openWhenKnown = null;
+    setTimeout(() => openFromApp(o.id, o.focusAsk)); // once this render is done
+  }
   const seen = new Set();
   const groups = { ready: [], busy: [], done: [] };
 
@@ -1432,8 +1436,6 @@ for (const li of document.querySelectorAll('.legend li')) li.prepend(clone('#pic
 
 const mineEl = $('#mine');
 const overlayMode = new URLSearchParams(location.search).has('overlay');
-// the overlay app and ?overlay=1 lay their views out in a dock (dockview, from vendor/); without it, the old way
-const dockMode = overlayMode && !!window['dockview-core'];
 let dock = null;              // its api, once initDock has made it (at the end of this script)
 let dockQuiet = 0;            // > 0 while the code rearranges it: a removed panel is not a close
 const dockPanes = new Map();  // panel id -> the element its view sits in
@@ -1442,8 +1444,15 @@ const chatOnly = (() => { const q = new URLSearchParams(location.search); const 
 const appHost = !chatOnly && window.chrome && window.chrome.webview; // present only inside the overlay app (not in a chat panel's frame)
 // the overlay app shown as a normal window (title bar, taskbar, not on top) instead of the overlay: &window=1
 const appWindowed = !!appHost && new URLSearchParams(location.search).has('window');
-const MODE_BTN = [appWindowed ? 'pin' : 'window', appWindowed ? 'Back to the overlay: small, always on top' : 'Show as a normal window you can minimize',
-  () => appHost.postMessage({ type: 'mode' })];
+// the app's overlay (small, on top): only the mine, a bar of shortcuts that opens each session where it runs
+// (in Claude, or in the Dwarfwatch window) and sends the rest (new session, crew, ledger) to the window
+const mineOnly = overlayMode && !!appHost && !appWindowed;
+// the Dwarfwatch window and ?overlay=1 tabs lay their views out in a dock (dockview, from vendor/); without it, the old way
+const dockMode = overlayMode && !mineOnly && !!window['dockview-core'];
+// the app's two windows open each other: the window shows the overlay, the overlay the window
+const OTHER_BTN = appWindowed
+  ? ['pin', 'Show the overlay: the mine, small and always on top', () => appHost.postMessage({ type: 'show-overlay' }), 'ov-win']
+  : ['window', 'Open the Dwarfwatch window: chats, folders, files, terminals', () => appHost.postMessage({ type: 'show-window' }), 'ov-win'];
 // who this view is, when polling: the server picks one view (the overlay app first) to report the mining
 const VIEW_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 36);
 let pip = null;          // the pop-out window while it is open
@@ -1503,8 +1512,8 @@ function openFull(hash = '') {
 // Split view: the list and the mine side by side (a docked chat makes it three panes); miniOn is then
 // true too, as the list is shown. Remembered; ?mini=1 starts in the list alone.
 const startMini = new URLSearchParams(location.search).has('mini');
-let splitOn = !startMini && store.get('dwarfwatch-split') === '1';
-let miniOn = splitOn || startMini || store.get('dwarfwatch-mini') === '1';
+let splitOn = !mineOnly && !startMini && store.get('dwarfwatch-split') === '1';
+let miniOn = !mineOnly && (splitOn || startMini || store.get('dwarfwatch-mini') === '1');
 let miniList = null;     // the list, in whichever document shows the overlay
 let listGrip = null;     // its resize grip, in the same document
 // no mine to show panels over: the list alone, or in the dock the mine closed or behind another tab
@@ -1513,7 +1522,7 @@ const mineHidden = () => dockMode ? !(dock && dock.getPanel('mine') && dock.getP
 const MINI_BTN = ['list', 'Sessions: just the list, without the mine', () => setMini(!miniOn || splitOn), 'ov-mini'];
 const SPLIT_BTN = ['split', 'Split view: the list and the mine side by side', () => setSplit(!splitOn), 'ov-split'];
 const LAYOUT_BTN = ['layout', 'Layout: which views are open, and ready-made layouts', () => toggleDockMenu(), 'ov-layout'];
-const VIEW_BTNS = dockMode ? [LAYOUT_BTN] : [MINI_BTN, SPLIT_BTN];
+const VIEW_BTNS = mineOnly ? [] : dockMode ? [LAYOUT_BTN] : [MINI_BTN, SPLIT_BTN];
 // a normal window's own buttons, in its bar (the app draws no caption then); maximize turns into restore
 const CAPTION_BTNS = [
   ['minimize', 'Minimize', () => appHost.postMessage({ type: 'minimize' }), 'ov-cap ov-win ov-cap-min'],
@@ -1568,7 +1577,7 @@ function setSplit(on) {
   if (on) loadMiniClosed(true);
 }
 function paintMini() {
-  if (!overlayBar || dockMode) return;
+  if (!overlayBar || dockMode || mineOnly) return;
   const body = overlayBar.ownerDocument.body;
   body.classList.toggle('mini', miniOn && !splitOn);
   body.classList.toggle('split', splitOn);
@@ -1646,7 +1655,7 @@ if (overlayMode) {
   }, true);
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()], [...MODE_BTN.slice(0, 3), 'ov-win'],
+    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()], OTHER_BTN,
        ...appWindowed ? CAPTION_BTNS : [['close', 'Close the overlay', () => appHost.postMessage({ type: 'close' }), 'ov-win']]]
     : [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()]]);
   mineEl.dataset.fit = 'both';
@@ -2189,7 +2198,8 @@ function nextWaiting() {
   const { i, s } = next;
   jump.seen.add(s.id);
   jumpNote(`${i + 1} of ${queue.length} waiting · ${s.name} · ${fmtAge(now - sinceOf(s))}`);
-  if (s.driven) {
+  if (mineOnly) openWhereItRuns(s.id, true);
+  else if (s.driven) {
     // the mini view hides the mine the chat would cover: docked at the side, for this one chat only
     if (mineHidden() && !chatDock) setChatDock(true, false);
     openChat(s.id);
@@ -2234,6 +2244,10 @@ if (appHost) {
     const m = e.data;
     if (!m || typeof m !== 'object') return;
     if (m.type === 'next') nextWaiting();
+    if (m.type === 'open-chat' && typeof m.id === 'string') openFromApp(m.id, !!m.focusAsk); // from the overlay
+    if (m.type === 'new-session') openNewSession();
+    if (m.type === 'crew') openCrew();
+    if (m.type === 'ledger') openLedger();
     if (m.type === 'window-state') paintWindowState(!!m.maximized);
     if (m.type === 'hotkey') {
       hostHotkey = m;
@@ -2266,6 +2280,24 @@ function showCard(id) {
   return true;
 }
 
+// The overlay opens a session where it runs: a desktop-app session in Claude, anything else (the sessions
+// Dwarfwatch runs, and ones it can only show) at its chat in the Dwarfwatch window, which the app opens
+// if it is closed. focusAsk: Allow, or the first option, gets the focus there once its card is drawn.
+function openWhereItRuns(id, focusAsk = false) {
+  const s = sessionsById.get(id);
+  if (s && s.openable && !s.driven) { openInClaude(id); return; }
+  toWindow({ type: 'open-chat', id, focusAsk });
+}
+// a message for the Dwarfwatch window's page (see "if (appHost)" below), through the app
+function toWindow(msg) { appHost.postMessage({ type: 'to-window', msg }); }
+
+// The window's page, asked by the overlay to show a session's chat: now, or once the sessions are in.
+function openFromApp(id, focusAsk) {
+  if (!sessionsById.has(id)) { openWhenKnown = { id, focusAsk }; return; }
+  openChat(id);
+  if (focusAsk) chat.focusAsk = id;
+}
+
 // Asks the server to open a session in the Claude desktop app (the server runs the claude:// link, so the
 // browser never shows its "open external app?" prompt). Only desktop-app sessions can be opened.
 function openInClaude(id) {
@@ -2278,6 +2310,7 @@ function openInClaude(id) {
 // the session's card (from an overlay: the full page at that card). The mine itself is hidden in mini
 // mode, so the chat panel (which lives over the mine) is not used there.
 function jumpToSession(id) {
+  if (mineOnly) { openWhereItRuns(id); return; }
   if (chatDock) { openChat(id); return; } // docked at the side, the chat needs no mine
   const s = sessionsById.get(id);
   if (s && s.openable) {
@@ -2493,15 +2526,10 @@ setChatSize(chatSize);
 
 // Docked or over the mine: remembered. Docked, the panel lives in the body of whichever document shows the
 // mine (the page, the overlay, the pop-out) and that body makes room for it; over the mine, it lives in the
-// mine element like the tavern. The overlay app is told the panel's width while a docked chat is open
-// ({ type: 'chat', width }; 0 when it closes): it widens the window for it on opening, takes a resize out of
-// the mine first, and gives all the added width back on closing.
-const CHAT_APP_W = 360; // css px, until you resize it; matches --chat-w in the overlay app
+// mine element like the tavern.
+const CHAT_PANEL_W = 360; // css px: a chat panel's width in the dock, until you resize it
 // docked: in its own panel (in the dock, always), or at the side; else over the mine
 let chatDock = dockMode || store.get('dwarfwatch-chat-dock') === '1';
-let chatAppWidth = -1; // what the overlay app was last asked to add (-1: nothing said yet, so a reload resets it)
-const appGrows = appHost && !appWindowed; // the overlay app widens its window for the chat; as a normal window it does not
-if (appGrows) document.body.classList.add('app');
 
 let dockedForNow = false; // docked by a jump in the mini view, not by you: undone when the chat closes
 function setChatDock(on, remember = true) {
@@ -2515,10 +2543,10 @@ function setChatDock(on, remember = true) {
   const scroller = $('.ch-scroll', chatPanel);
   scroller.scrollTop = scroller.scrollHeight;
 }
-// The docked width you dragged to, remembered separately for the full page, the small windows (overlay
-// tab, pop-out) and the overlay app; none saved means the default from the CSS (--chat-w).
+// The docked width you dragged to, remembered separately for the full page and the small windows (overlay
+// tab, pop-out); none saved means the default from the CSS (--chat-w).
 const CHAT_MIN_W = 260;
-const chatWidthKey = () => 'dwarfwatch-chat-w-' + (appGrows ? 'app' : overlayMode || pip ? 'small' : 'page');
+const chatWidthKey = () => 'dwarfwatch-chat-w-' + (overlayMode || pip ? 'small' : 'page');
 function savedChatWidth() {
   const w = Number(store.get(chatWidthKey()));
   return w >= CHAT_MIN_W ? w : null;
@@ -2530,13 +2558,9 @@ function maxChatWidth(doc) {
 let chatPlaceFrame = 0;
 function setChatWidth(w) { // null: back to the default
   const doc = mineEl.ownerDocument;
-  // The overlay app takes a wider panel's room from the mine first and widens its window only when the
-  // mine runs short (OverlayForm.cs), so there the width you drag to is kept even before the window has
-  // caught up; it is shown at most maxChatWidth until then.
-  const max = appGrows ? 1000 : maxChatWidth(doc);
-  store.set(chatWidthKey(), w === null ? '' : String(Math.round(Math.min(max, Math.max(CHAT_MIN_W, w)))));
-  // about once a frame at most: each one may resize the overlay app's window (a timer, not
-  // requestAnimationFrame, which never fires while the window is in the background)
+  store.set(chatWidthKey(), w === null ? '' : String(Math.round(Math.min(maxChatWidth(doc), Math.max(CHAT_MIN_W, w)))));
+  // about once a frame at most (a timer, not requestAnimationFrame, which never fires while the window is
+  // in the background)
   if (!chatPlaceFrame) chatPlaceFrame = setTimeout(() => { chatPlaceFrame = 0; placeChat(); }, 16);
 }
 window.addEventListener('resize', () => { if (chatDock && !chatPanel.hidden) placeChat(); if (splitOn) placeList(); });
@@ -2557,13 +2581,11 @@ function placeChat() {
   b.textContent = chatDock ? '▣' : '◨';
   b.title = chatDock ? 'Show the chat over the mine' : 'Dock the chat at the side, next to the mine';
   b.setAttribute('aria-label', b.title);
-  const want = appGrows && chatDock && open ? w || CHAT_APP_W : 0;
-  if (appGrows && want !== chatAppWidth) { chatAppWidth = want; appHost.postMessage({ type: 'chat', width: want }); }
 }
 placeChat();
 
 // In the dock, docked means in its own panel, made when the chat opens and closed with it; over the mine,
-// it lives in the mine as before. The overlay app still widens its window for the panel.
+// it lives in the mine as before.
 function placeChatInDock(open, w) {
   const p = dock.getPanel('chat');
   if (chatDock && open) {
@@ -2578,8 +2600,6 @@ function placeChatInDock(open, w) {
   b.textContent = chatDock ? '▣' : '◨';
   b.title = chatDock ? 'Show the chat over the mine' : 'Dock the chat in its own panel';
   b.setAttribute('aria-label', b.title);
-  const want = appGrows && chatDock && open ? w || CHAT_APP_W : 0;
-  if (appGrows && want !== chatAppWidth) { chatAppWidth = want; appHost.postMessage({ type: 'chat', width: want }); }
 }
 
 function setChatSize(i) {
@@ -2735,6 +2755,7 @@ function paintChatTabs() {
 }
 
 function openChat(id, fromCard, meta) {
+  if (mineOnly) { openWhereItRuns(id); return; } // the overlay has no chat
   if (!sessionsById.has(id) && !meta) return;
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
@@ -3518,6 +3539,7 @@ function showNewView(on) {
 }
 
 function openNewSession() {
+  if (mineOnly) { toWindow({ type: 'new-session' }); return; }
   if (mineHidden() && !chatDock) showMine(); // over the mine, the form needs the mine shown
   if (!chatDock) { closeCrew(); closeLedger(); closeSettings(); }
   clearInterval(chat.timer);
@@ -3998,6 +4020,7 @@ const crewPanel = (() => {
 let crewTimer = 0, crewEditing = null, crewData = [];
 
 async function openCrew() {
+  if (mineOnly) { toWindow({ type: 'crew' }); return; } // a panel in the window
   closeSettings();
   closeLedger();
   if (!chatDock) closeChat();
@@ -4317,7 +4340,7 @@ function closeSettings() {
 function openSettings() {
   const body = $('.st-body', settingsPanel);
   body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(),
-    ...dockMode ? [] : [chatSection()], ...appHost ? [filesSection()] : [], aboutSection()); // (in the dock, the chat is a panel)
+    ...dockMode || mineOnly ? [] : [chatSection()], ...appHost && !mineOnly ? [filesSection()] : [], aboutSection()); // (in the dock, the chat is a panel)
   settingsDialog.hidden = false;
   $('.tv-close', settingsPanel).focus();
 }
@@ -4590,6 +4613,7 @@ $('#ledger-btn').addEventListener('click', () => {
 });
 
 async function openLedger() {
+  if (mineOnly) { toWindow({ type: 'ledger' }); return; }
   closeCrew();
   closeSettings();
   if (!chatDock) closeChat();
@@ -6089,7 +6113,7 @@ function addDockPanel(id) {
   const widths = groupWidths();
   const p = dock.addPanel({ id, component: id, title: DOCK_TITLES[id], ...position ? { position } : {} });
   keepWidths(widths); // its room comes from the widest panel
-  const width = (id === 'list' || ((id === 'folder' || id === 'usage') && !list)) && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_APP_W : 0;
+  const width = (id === 'list' || ((id === 'folder' || id === 'usage') && !list)) && mine ? DOCK_LIST_W : id === 'chat' && position && position.direction !== 'within' ? savedChatWidth() || CHAT_PANEL_W : 0;
   if (width) { try { p.group.api.setSize({ width }); } catch { /* not beside anything */ } }
   return p;
 }

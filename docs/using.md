@@ -56,12 +56,22 @@ like the overlay's hotkey (see [below](#the-overlay-app)).
 
 ## The overlay app
 
-A small borderless, always-on-top window (Windows) that shows just the mine. It snaps to screen edges and
-corners, remembers where you put it, and starts the server itself if nothing is running on the port.
+The app (Windows) has two windows, and either or both can be open:
 
-Drag it by its top bar; hold **Alt** while dragging to place it without snapping.
+- The **overlay**: a small borderless, always-on-top window with just the mine, a bar of shortcuts to your
+  sessions. A click on a dwarf or a tunnel sign opens that session where it runs: a Claude desktop app
+  session in Claude, anything else (a session Dwarfwatch runs, or one it can only show) at its chat in the
+  Dwarfwatch window. **＋** in its bar starts a new session there, and the tavern (the crew) and the ore store
+  (the ledger) open there too. Drag the overlay by its top bar; it snaps to screen edges and corners (hold
+  **Alt** while dragging to place it freely). **Window** in its bar opens the Dwarfwatch window; **✕** closes
+  the overlay.
+- The **Dwarfwatch window**: a normal window with your panels (chats, folders, files, terminals), described
+  below. The pin in its bar shows the overlay.
 
-Its views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
+The app starts the server itself if nothing is running on the port, and ends when both windows are closed;
+the next time, it opens the ones that were open then. Each window remembers where you put it.
+
+The window's views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
 **Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **File** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
@@ -73,8 +83,8 @@ to switch between them. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
 under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
 layout opens or closes the Ledger and the Crew as they were; an open chat keeps its panel, in the layout's spot for it.
-The current layout is remembered too. Both are kept in the window's own browser storage, so the overlay
-app and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
+The current layout is remembered too. Both are kept in the window's own browser storage, so the Dwarfwatch
+window and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
 The pop-out window (from the full page) keeps the simpler views: **Sessions** for just the list, **Mine** for the
@@ -91,7 +101,7 @@ git knows (tracked, and new ones it doesn't ignore; outside git, a walk that ski
 says changed since the last commit, marked **M** (modified), **A** (added), **D** (deleted), **R** (renamed)
 or **!** (a conflict). **Find a file** lists the files whose path contains what you type.
 
-In the overlay app, a click on a file opens it in the **File** panel, stacked with the mine: that is
+In the Dwarfwatch window, a click on a file opens it in the **File** panel, stacked with the mine: that is
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown), run inside the app, so the file opens as a page you can
 read and edit. Markdown reads as it looks, and edits as it looks or as source; JSON, XML and CSV show as
 trees and tables; other text and code are coloured by language. Each file you open gets a tab there, and
@@ -101,7 +111,7 @@ app's), and how it saves is under **Files** in Dwarfwatch's [⚙ Settings](#sett
 and what happens when a file you're editing changes on disk (**Ask me**, **Keep mine** or **Take new**; a
 session editing the file counts). Its own folder panel is left out: the Folder panel picks the files. It follows changes made on disk,
 a session's edits included, without losing yours. It saves when you choose, or automatically if you turn
-that on. Closing the panel, or the overlay, with edits not saved asks first (Save,
+that on. Closing the panel, or the window, with edits not saved asks first (Save,
 Don't save, Cancel); Cancel keeps it open. **File** under **Layout** opens or closes it. Opening a folder in it
 also makes it the MRAkdown app's last folder.
 
@@ -136,28 +146,26 @@ the closed sessions take a moment to appear: every transcript is read once. The 
 the mine is hidden, so no ore is missed. If another program
 already uses the port, the server stops and the overlay says so; set `DWARFWATCH_PORT` to a free port.
 
-**Window** in the bar turns the overlay into a normal window: a taskbar button, not always on top and no
-snapping of its own (Windows Snap works as usual). It has no separate title bar: Dwarfwatch's bar is the title
-bar, with **minimize**, **maximize** (restore, when maximized) and **close** at its right edge. Drag its
-empty parts to move the window, double-click them to maximize, or right-click for the window menu; resize from
-any edge. (Hovering maximize doesn't show Windows 11's snap layouts; dragging to a screen edge or Win+arrow
-keys still snap it.) In the window, the button left of those is a pin: it turns it back into the overlay. Each mode remembers its own position, and the app starts in the mode you used last.
-As a normal window, a docked chat takes its room from the mine instead of widening the window, and its
-taskbar button carries a green badge with how many sessions need your input (9+ above nine; none when
-nothing waits). The window title says it too, for example "(2) Dwarfwatch".
+The Dwarfwatch window has a taskbar button and is not always on top; Windows Snap works on it as usual. It has
+no separate title bar: Dwarfwatch's bar is the title bar, with **minimize**, **maximize** (restore, when
+maximized) and **close** at its right edge. Drag its empty parts to move the window, double-click them to
+maximize, or right-click for the window menu; resize from any edge. (Hovering maximize doesn't show Windows
+11's snap layouts; dragging to a screen edge or Win+arrow keys still snap it.) The button left of those is
+the pin that shows the overlay. Its taskbar button carries a green badge with how many sessions need your
+input (9+ above nine; none when nothing waits). The window title says it too, for example "(2) Dwarfwatch".
 
-**Win+Shift+D**, from any app, brings Dwarfwatch to the front and opens the session that has waited longest
-for your input: a session Dwarfwatch runs opens in the chat with **Allow** (or the question's first option)
-ready for the keyboard, a Claude desktop app session opens in Claude. Press it again within 10 seconds for
-the next one; a note under the bar says which one of how many it is, or that nothing needs you. Sessions
-that just finished ("Waiting for you") are left out. With only the Sessions list shown, the chat opens docked at the side for
-that one jump. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
+**Win+Shift+D**, from any app, brings up the overlay (the Dwarfwatch window when the overlay is closed) and
+opens the session that has waited longest for your input, where it runs: a session Dwarfwatch runs opens at
+its chat in the Dwarfwatch window with **Allow** (or the question's first option) ready for the keyboard, a
+Claude desktop app session opens in Claude. Press it again within 10 seconds for the next one; a note under
+the bar says which one of how many it is, or that nothing needs you. Sessions that just finished ("Waiting
+for you") are left out. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
 `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json`, which can also be edited while Dwarfwatch is
-closed.) If another app already has the key when Dwarfwatch starts, the overlay says so.
+closed.) If another app already has the key when Dwarfwatch starts, Dwarfwatch says so.
 
 ### The Terminal panel
 
-In the overlay app, **New terminal** under **Layout** opens a **Terminal** panel below the mine: a shell
+In the Dwarfwatch window, **New terminal** under **Layout** opens a **Terminal** panel below the mine: a shell
 (PowerShell 7 when it's installed, else Windows PowerShell) in the Folder panel's folder, or else the chat's.
 Open as many as you like; each is named after its folder. The app runs the shell in a Windows pseudo console,
 so colours, prompts and full-screen programs work as in Windows Terminal. **Ctrl+C** copies what you've
@@ -183,7 +191,7 @@ are tools like any other: in your permission mode Claude asks before using them,
 terminal is the session's (as for **▶ Terminal**); `terminal_run` opens one in its folder if it has none. Whatever
 the terminal shows goes to Claude when it reads it, so don't read secrets there out loud to it. Sessions in the
 Claude desktop app don't get them: Dwarfwatch can only add tools to sessions it starts or continues. They work
-while the overlay app runs (the terminals are its); set `DWARFWATCH_TERMINAL_TOOLS=0` to leave them out.
+while the Dwarfwatch window is open (the terminals are in it); set `DWARFWATCH_TERMINAL_TOOLS=0` to leave them out.
 
 ## Reading a session's conversation
 
@@ -215,7 +223,7 @@ shown moves to its neighbour, or closes the chat with the last. A tab has its pr
 along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per
 window, at most 12 (the oldest one not shown goes). Drag a tab along the strip to put it in another place.
 
-In the overlay, **⧉** in the chat's header moves the conversation shown to a **Chat panel of its own**, next
+In the Dwarfwatch window, **⧉** in the chat's header moves the conversation shown to a **Chat panel of its own**, next
 to the Chat panel (or drag its tab out of the strip onto the panels: it lands where you drop it, beside a panel
 or stacked with it, like a panel's tab), so you can keep two or more side by side, stacked or wherever you drag them; the Chat
 panel goes on with its next tab. Each such panel shows one conversation, with everything the chat has
@@ -226,12 +234,11 @@ When Claude keeps a task list, it shows above the message box: how many tasks ar
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
 
-In the overlay, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
+In the Dwarfwatch window, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
 moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
 at the side instead (remembered).
 Drag the docked panel's left edge to resize it (or focus it and use the arrow keys); double-click the
-edge for the default width. The width is remembered. In the overlay, resizing takes the room from the
-mine and keeps the window's size, until the mine is down to 200px; only then does the window grow.
+edge for the default width. The width is remembered.
 
 ## Typing into sessions
 
@@ -321,7 +328,7 @@ from other devices or claude.ai in a browser is not included, so the estimate dr
 days the meters' labels turn amber, and the full page says how old the reading is. **Turn off the meters**
 removes the reading.
 
-In the overlay, **Usage** under **Layout** opens a panel with more than the meters (while it shows, the meters
+In the Dwarfwatch window, **Usage** under **Layout** opens a panel with more than the meters (while it shows, the meters
 under the bar step aside). For each limit it shows when
 the window started and resets, and a tick on its bar for how much of the window has passed (fill left of the
 tick is under pace). It also gives a forecast for the reset: the 5-hour limit at the last hour's rate (the
@@ -337,7 +344,7 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
 
 ## Settings
 
-**⚙** in the overlay's bar, or **⚙ Settings** on the full page, opens them in a dialog over the window (Esc,
+**⚙** in the overlay's or the window's bar, or **⚙ Settings** on the full page, opens them in a dialog over the window (Esc,
 **✕** or a click beside it closes it; the page shows dimmed behind it, so the mine shows the hours as you set
 them):
 
@@ -350,7 +357,7 @@ them):
 - **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
   them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
 - **Chat** (the full page and the pop-out): docked at the side or over the mine, and the text size.
-- **Files** (the overlay app): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
+- **Files** (the Dwarfwatch window): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
   what happens when a file you're editing changes on disk. They apply to an open File panel at once.
 - **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
   keeps its data.
@@ -368,7 +375,7 @@ These environment variables are read when the server or the overlay app starts:
 | `DWARFWATCH_SERVER` | found next to the app | the `server.js` the overlay app starts when none is running |
 | `DWARFWATCH_CLAUDE` | `claude` | the command that runs the Claude Code CLI for sessions started from the chat (quote a path with spaces) |
 
-The overlay's own settings (its position, its mode and the hotkey) are in
+The app's own settings (where the overlay and the window are, which are open, and the hotkey) are in
 `%LOCALAPPDATA%\Dwarfwatch\overlay.json`. The old `AGENT_WATCH_*` names of these variables still work.
 
 ## If something is missing

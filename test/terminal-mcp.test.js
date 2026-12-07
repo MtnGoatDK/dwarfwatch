@@ -90,7 +90,7 @@ test('terminal tools: the handshake, the two tools, and a call that reaches the 
     fs.rmSync(toolsFile);
     const off = await mcp.ask('tools/call', { name: 'terminal_read', arguments: {} });
     assert.equal(off.result.isError, true);
-    assert.match(off.result.content[0].text, /isn't running/);
+    assert.match(off.result.content[0].text, /isn't open/);
 
     const unknown = await mcp.ask('nope/nothing', {});
     assert.equal(unknown.error.code, -32601);

@@ -46,7 +46,7 @@ function askApp(request) {
   return new Promise((resolve) => {
     let info;
     try { info = JSON.parse(fs.readFileSync(toolsFile(), 'utf8')); } catch {
-      resolve({ ok: false, text: "Dwarfwatch's overlay app isn't running, so there are no terminals to reach." });
+      resolve({ ok: false, text: "The Dwarfwatch window isn't open, so there are no terminals to reach." });
       return;
     }
     const sock = net.connect(info.pipe);
@@ -60,7 +60,7 @@ function askApp(request) {
       if (i < 0) return;
       try { done(JSON.parse(data.slice(0, i))); } catch { done({ ok: false, text: 'An answer that could not be read.' }); }
     });
-    sock.on('error', () => done({ ok: false, text: "Couldn't reach Dwarfwatch's overlay app. Is it running?" }));
+    sock.on('error', () => done({ ok: false, text: "Couldn't reach the Dwarfwatch window. Is it open?" }));
     sock.on('end', () => { if (!data.includes('\n')) done({ ok: false, text: 'Dwarfwatch closed the connection without answering.' }); });
   });
 }

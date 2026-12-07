@@ -263,6 +263,71 @@ test('overlay: a Terminal panel, which in a browser tab says it needs the app', 
   noErrors();
 });
 
+// The overlay app's bridge (chrome.webview), faked before the page's scripts run: what the page posts is kept
+// in window.sent, and window.fromApp(msg) delivers a message as the app would.
+const FAKE_APP = `window.chrome = window.chrome || {};
+  window.sent = [];
+  const fakeListeners = [];
+  window.chrome.webview = { postMessage: (m) => window.sent.push(m), addEventListener: (t, fn) => fakeListeners.push(fn), removeEventListener() {} };
+  window.fromApp = (data) => fakeListeners.forEach((fn) => fn({ data }));`;
+async function openInApp(pathAndQuery, ready, what) {
+  const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_APP }, session);
+  try { await open(pathAndQuery, ready, what); } finally { await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, session); }
+}
+
+test('app overlay: only the mine, and a session opens where it runs', opts, async () => {
+  await openInApp('/?overlay=1', 'document.querySelector(".ov-bar")', 'the overlay');
+  const r = await page(`
+    const bar = [...document.querySelectorAll('.ov-bar button')].map((b) => b.getAttribute('aria-label') || b.title);
+    const toWindow = () => sent.filter((m) => m.type === 'to-window').map((m) => m.msg);
+    sent.length = 0;
+    document.querySelector('.ov-new').click();
+    openCrew();
+    openChat('${ID(7)}'); // one Dwarfwatch can only show: its chat in the window
+    const opened = [];
+    openInClaude = (id) => opened.push(id); // (instead of asking the server to open it)
+    sessionsById.set('${ID(8)}', { id: '${ID(8)}', openable: true }); // a desktop-app session: in Claude
+    openChat('${ID(8)}');
+    sessionsById.set('${ID(9)}', { id: '${ID(9)}', driven: true }); // one Dwarfwatch runs: in the window
+    openChat('${ID(9)}');
+    document.querySelector('.ov-bar button[aria-label^="Open the Dwarfwatch window"]').click();
+    return { mineOnly, dockMode, dock: !!document.querySelector('.dock'), mine: getComputedStyle(document.querySelector('#mine')).display !== 'none',
+      chat: !document.querySelector('.tavern.chat').hidden, bar, toWindow: toWindow(), opened, last: sent[sent.length - 1] };`);
+  assert.equal(r.mineOnly, true);
+  assert.equal(r.dockMode, false);
+  assert.equal(r.dock, false, 'no dock in the overlay');
+  assert.equal(r.mine, true);
+  assert.equal(r.chat, false, 'no chat in the overlay');
+  assert.ok(!r.bar.some((t) => /^Layout/.test(t)), 'no Layout button');
+  assert.ok(r.bar.some((t) => /^Open the Dwarfwatch window/.test(t)));
+  assert.deepEqual(r.toWindow, [
+    { type: 'new-session' }, { type: 'crew' },
+    { type: 'open-chat', id: ID(7), focusAsk: false }, { type: 'open-chat', id: ID(9), focusAsk: false },
+  ]);
+  assert.deepEqual(r.opened, [ID(8)]);
+  assert.deepEqual(r.last, { type: 'show-window' });
+  noErrors();
+});
+
+test('app window: the dock, and what the overlay sends it', opts, async () => {
+  await openInApp('/?overlay=1&window=1', 'dock && dock.panels.length', 'the window');
+  const r = await page(`
+    sessionsById.set('${ID(10)}', { id: '${ID(10)}', name: 'Tenth', cwd: '' });
+    fromApp({ type: 'open-chat', id: '${ID(10)}', focusAsk: true });
+    const opened = { panel: !!dock.getPanel('chat'), id: chat.id, focusAsk: chat.focusAsk };
+    fromApp({ type: 'new-session' });
+    const fresh = document.querySelector('.tavern.chat h2').textContent;
+    sent.length = 0;
+    document.querySelector('.ov-bar button[aria-label^="Show the overlay"]').click();
+    return { mineOnly, dockMode, opened, fresh, sent: sent.slice() };`);
+  assert.equal(r.mineOnly, false);
+  assert.equal(r.dockMode, true);
+  assert.deepEqual(r.opened, { panel: true, id: ID(10), focusAsk: ID(10) });
+  assert.equal(r.fresh, 'New session');
+  assert.deepEqual(r.sent, [{ type: 'show-overlay' }]);
+  noErrors();
+});
+
 test('full page: loads without errors, with settings as a dialog', opts, async () => {
   await open('/', 'document.querySelector("#settings-btn")', 'the page');
   const r = await page(`
