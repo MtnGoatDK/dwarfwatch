@@ -491,7 +491,8 @@ test('diffs: a finished Edit or Write keeps its patch, and the chat line says ho
 
 test('output: a finished tool call keeps what it returned, without colour codes, and long output keeps both ends', () => {
   assert.deepEqual(dw.outputOf('\x1b[31mFAIL\x1b[0m a.test\r\n1 failed\n\n'), { text: 'FAIL a.test\n1 failed', lines: 2, cut: 0 });
-  assert.deepEqual(dw.outputOf([text('found 2'), { type: 'image', source: {} }]), { text: 'found 2\n(an image)', lines: 2, cut: 0 });
+  assert.deepEqual(dw.outputOf([text('found 2'), { type: 'image', source: {} }]), { text: 'found 2', lines: 1, cut: 0 }, 'images are shown as images');
+  assert.equal(dw.outputOf([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }]), null);
   assert.equal(dw.outputOf(''), null);
   assert.equal(dw.outputOf('  \n'), null);
   assert.equal(dw.outputOf(undefined), null);
@@ -512,6 +513,54 @@ test('output: a finished tool call keeps what it returned, without colour codes,
   assert.deepEqual([failed.state, failed.out, c.outputs.get(failed.n).text], ['error', 1, 'Exit code 1'], 'an error says why');
   assert.equal(empty.out, undefined, 'nothing to open');
   assert.ok(!JSON.stringify(c.messages).includes('12 tests'), 'the chat itself carries only the line count');
+});
+
+test('visuals: images a tool call returned, and charts Claude drew with show_widget, are kept for the chat', () => {
+  const png = (data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
+  assert.deepEqual(dw.imagesOf([text('panel'), png('AAAA'), { type: 'image', source: { type: 'url', url: 'https://x' } }]),
+    [{ type: 'image/png', data: 'AAAA' }], 'only base64 ones');
+  assert.deepEqual(dw.imagesOf('text'), []);
+
+  const code = '<svg viewBox="0 0 680 100"><text class="t">Latency</text></svg>';
+  const c = dw.freshChat();
+  for (const e of [
+    assistant([toolUse('g1', 'mcp__grafana__get_panel_image', { dashboardUid: 'abc' }), toolUse('g2', 'mcp__grafana__get_panel_image', {})], { id: 'm1' }),
+    user([{ type: 'tool_result', tool_use_id: 'g1', content: [text('Panel 2'), png('AAAA'), png('BBBB')] }]),
+    user([{ type: 'tool_result', tool_use_id: 'g2', content: [png('CCCC')], is_error: true }]),
+    assistant([toolUse('w1', 'mcp__visualize__show_widget', { title: 'p95_latency', loading_messages: ['x'], widget_code: code })], { id: 'm2' }),
+    assistant([toolUse('w2', 'mcp__visualize__show_widget', { title: 'empty', widget_code: '  ' })], { id: 'm3' }),
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  const [panel, failed, widget, empty] = c.messages;
+  assert.equal(panel.images, 2);
+  assert.deepEqual(c.images.get(panel.n).map((i) => i.data), ['AAAA', 'BBBB']);
+  assert.deepEqual([panel.out, c.outputs.get(panel.n).text], [1, 'Panel 2'], 'its text still opens from its line');
+  assert.equal(failed.images, undefined, 'a failed call shows no images');
+  assert.deepEqual([widget.widget, widget.detail, c.widgets.get(widget.n)], [true, 'p95_latency', { code, title: 'p95_latency' }]);
+  assert.equal(empty.widget, undefined, 'nothing to draw');
+  const sent = JSON.stringify(c.messages);
+  assert.ok(!sent.includes('AAAA') && !sent.includes('Latency'), 'the chat itself carries only that there is something to show');
+
+  // a session driving a browser returns a screenshot nearly every call: only the latest are kept
+  const s = dw.freshChat();
+  for (let i = 0; i < 70; i++) {
+    dw.chatIngest(s, JSON.stringify(assistant([toolUse('s' + i, 'mcp__Claude_Browser__computer', {})], { id: 'a' + i })));
+    dw.chatIngest(s, JSON.stringify(user([{ type: 'tool_result', tool_use_id: 's' + i, content: [png('S' + i)] }])));
+  }
+  assert.equal(s.images.size, 60);
+  assert.equal(s.images.has(s.messages[0].n), false, 'the oldest let go');
+  assert.equal(s.images.get(s.messages[69].n)[0].data, 'S69');
+});
+
+test('visuals: a widget runs in a page of its own, sandboxed, with the names the Claude app gives widgets', () => {
+  const page = dw.widgetPage('<div id="x" style="color: var(--text-primary)">hi</div><script>sendPrompt("more")</script>', 'a <b> chart');
+  assert.ok(page.startsWith('<!DOCTYPE html>'));
+  assert.ok(page.includes('<title>a &lt;b&gt; chart</title>'), 'the title escaped');
+  assert.ok(page.indexOf('window.sendPrompt') < page.indexOf('<div id="x"'), 'sendPrompt is there before its code runs');
+  for (const name of ['--text-primary', '--surface-1', '--border', '--bg-neutral', '.c-blue', '.sr-only', 'tabler-icons']) assert.ok(page.includes(name), name);
+  assert.match(dw.WIDGET_CSP, /^sandbox allow-scripts /, 'no origin of its own: it cannot reach the API or the page around it');
+  assert.ok(!/allow-same-origin/.test(dw.WIDGET_CSP));
+  assert.match(dw.WIDGET_CSP, /default-src 'none'/);
+  assert.match(dw.WIDGET_CSP, /connect-src https:\/\/cdnjs\.cloudflare\.com/, 'only the CDNs');
 });
 
 test("tasks: Claude's task list, from the CLI's task tools, TodoWrite and the desktop app's list", () => {
@@ -768,7 +817,7 @@ function request(port, { method = 'GET', url = '/', host = 'localhost', headers 
     const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: { Host: host, ...headers } }, (res) => {
       let data = '';
       res.on('data', (c) => { data += c; });
-      res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
     });
     req.on('error', reject);
     req.end(body);
@@ -1182,6 +1231,24 @@ test('images: sent as image blocks, refused when wrong, shown in the chat and se
     assert.equal((await request(port, { url: `/api/chat/image?id=${id}&g=${c.gen + 1}&n=0&i=0`, host })).status, 404, 'another generation');
     assert.equal((await img('n=0&i=0', { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'not for other sites');
     assert.equal((await request(port, { url: `/api/chat/image?id=nobody&g=${c.gen}&n=0&i=0`, host })).status, 404);
+
+    // a Grafana panel a tool call returned, and a chart Claude drew: the chat serves both
+    fs.appendFileSync(path.join(folder, id + '.jsonl'), jsonl([
+      assistant([toolUse('g1', 'mcp__grafana__get_panel_image', {}), toolUse('w1', 'mcp__visualize__show_widget', { title: 'p95', widget_code: '<p>p95 latency</p>' })], { sec: 3 }),
+      user([{ type: 'tool_result', tool_use_id: 'g1', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] }], { sec: 4 }),
+    ]));
+    const c2 = JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body);
+    const [panel, chart] = c2.messages.slice(-2);
+    assert.deepEqual([panel.images, chart.widget], [1, true]);
+    assert.equal((await img('n=' + panel.n + '&i=0')).status, 200, "a tool call's image, like yours");
+    const widget = (n, headers) => request(port, { url: `/api/chat/widget?id=${id}&g=${c2.gen}&n=${n}`, host, headers });
+    const got2 = await widget(chart.n);
+    assert.equal(got2.status, 200);
+    assert.match(got2.headers['content-type'], /^text\/html/);
+    assert.match(got2.headers['content-security-policy'], /^sandbox allow-scripts/);
+    assert.ok(got2.body.includes('<p>p95 latency</p>'));
+    assert.equal((await widget(panel.n)).status, 404, 'not a widget');
+    assert.equal((await widget(chart.n, { 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'not for other sites');
   } finally {
     dw.endAllDrivers();
     server.close();

@@ -27,6 +27,13 @@ The chat panel reads the same transcripts (`/api/chat`), only while the panel is
 and removed; its diff comes from the patch Claude Code keeps with the result (`structuredPatch`), served
 by `/api/chat/patch` only when you open it. Any other call's result (the `tool_result` Claude got back,
 at most 16 KB of it: the first 4 KB and the end) is kept the same way and served by `/api/chat/output`.
+The base64 images in a result are kept apart (for the latest 60 calls that returned any) and served by
+`/api/chat/image`, like the pictures in your prompts. A `show_widget` call (the Claude app's inline charts
+and diagrams) keeps its HTML or SVG, served by `/api/chat/widget` as a page of its own: its
+`Content-Security-Policy` makes it a sandbox with no origin, so it can't reach Dwarfwatch's API or the page
+around it, and lets it load only from the CDNs the Claude app allows widgets, with no other network
+access. The page gives it the CSS variables, classes, Tabler icons and `sendPrompt()` the app gives
+widgets, in the chat's dark colours, and posts its height up to the chat.
 
 The task list comes with the chat, worked out from the calls that change it once each went through: the
 CLI's `TaskCreate` and `TaskUpdate` (and the older `TodoWrite`), and the Claude desktop app's

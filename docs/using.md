@@ -199,7 +199,10 @@ while the Dwarfwatch window is open (the terminals are in it); set `DWARFWATCH_T
 replies and a line per tool call, kept up to date while it works. A finished Edit or Write shows how many
 lines it added and removed; a click on it opens the change as a diff. A click on any other finished call
 opens what it returned: a command's output, what a search found, the error it failed with (in red). Colour
-codes are taken out, and very long output keeps its start and its end. Sessions you start or continue from
+codes are taken out, and very long output keeps its start and its end. Images a call returned (a Grafana
+panel, for example) show under its line, and so do charts and diagrams Claude drew in the Claude app
+(`show_widget`), live, in a sandboxed frame; a `sendPrompt` button in one puts its text in the message box.
+Screenshots from driving a browser or the desktop stay folded with the calls around them. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
 desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.

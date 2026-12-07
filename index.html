@@ -762,7 +762,11 @@
   .ch-fold::after { content: "▸"; }
   .ch-tools[open] .ch-fold::after { content: "▾"; }
   .ch-fail { flex: none; color: #f97066; }
-  .ch-tools > .ch-tool, .ch-tools > .ch-edit { padding-left: 15px; margin-top: 3px; }
+  .ch-tools > .ch-tool, .ch-tools > .ch-edit, .ch-tools > .ch-shown { padding-left: 15px; margin-top: 3px; }
+  /* a tool call with something to look at: the images it returned, or a chart Claude drew (show_widget) */
+  .ch-shown { display: flex; flex-direction: column; min-width: 0; }
+  .ch-imgs.ch-toolimgs { justify-content: flex-start; margin-top: 4px; }
+  .ch-widget { display: block; width: 100%; height: 120px; margin-top: 6px; border: 0; background: transparent; color-scheme: dark; }
   /* diffs: an Edit or Write on its permission card, and a finished one opened from its line in the chat */
   .ch-edit > .ch-tool { cursor: pointer; border-radius: 6px; padding: 0 6px; margin: 0 -6px; }
   .ch-edit > .ch-tool:hover, .ch-edit > .ch-tool:focus-visible { background: #221a14; outline: none; }
@@ -3846,26 +3850,65 @@ function fmtWhen(at) {
 const noteEl = (text) => make('div', 'ch-note', text);
 const sepEl = (at) => { const e = make('div', 'ch-sep', fmtWhen(at)); e.dataset.at = at; return e; };
 
+// A message's images (your prompt's, or what a tool call returned), each opening in full in a new window.
+function imagesEl(n, count, cls) {
+  const row = make('div', cls);
+  for (let i = 0; i < count; i++) {
+    const src = chatImageUrl(n, i), a = make('a'), img = make('img');
+    a.href = src; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open the image';
+    img.alt = `Image ${i + 1}`;
+    img.addEventListener('load', () => { // it grew the chat: keep following the newest if you were
+      const sc = $('.ch-scroll', chatPanel);
+      if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < img.offsetHeight + 60) sc.scrollTop = sc.scrollHeight;
+    }, { once: true });
+    img.addEventListener('error', () => a.replaceWith(make('span', 'ch-imgmissing', 'Image')), { once: true });
+    img.src = src;
+    a.append(img);
+    row.append(a);
+  }
+  return row;
+}
+
+// A chart or diagram Claude drew in the Claude app (show_widget), drawn here in a sandboxed frame from
+// /api/chat/widget. The frame says how tall it is, and sendPrompt() in it puts its text in the message box.
+function widgetEl(t) {
+  const f = make('iframe', 'ch-widget');
+  f.title = t.detail || 'Chart drawn by Claude';
+  // sandboxed by the page's own CSP header (see widgetPage in server.js), not a sandbox attribute here: some
+  // embedded browsers refuse to load a frame that has one
+  f.setAttribute('referrerpolicy', 'no-referrer');
+  f.src = new URL('/api/chat/widget?id=' + encodeURIComponent(chat.id) + '&g=' + chat.gen + '&n=' + t.n, location.href).href;
+  listenToWidgets(chatDoc().defaultView);
+  return f;
+}
+const widgetWindows = new WeakSet();
+function listenToWidgets(win) {
+  if (widgetWindows.has(win)) return;
+  widgetWindows.add(win);
+  win.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.dwWidget !== true) return;
+    const f = [...win.document.querySelectorAll('iframe.ch-widget')].find((x) => x.contentWindow === e.source);
+    if (!f) return;
+    if (Number.isFinite(d.height)) {
+      const sc = $('.ch-scroll', chatPanel), follow = sc && nearBottom(sc);
+      f.style.height = Math.max(24, Math.min(1600, Math.round(d.height))) + 'px';
+      if (follow) sc.scrollTop = sc.scrollHeight; // it grew the chat: keep following the newest if you were
+    }
+    if (typeof d.prompt === 'string' && d.prompt.trim()) {
+      const form = $('.ch-compose', chatPanel), box = $('.ch-compose textarea', chatPanel);
+      if (!form || form.hidden || !box) return; // a session you can't type into
+      box.value = d.prompt.slice(0, 4000);
+      box.dispatchEvent(new win.Event('input', { bubbles: true }));
+      box.focus();
+    }
+  });
+}
+
 function messageEl(m, label) {
   if (m.kind === 'user') {
     const wrap = make('div', 'ch-user');
-    if (m.images) {
-      const row = make('div', 'ch-imgs');
-      for (let i = 0; i < m.images; i++) {
-        const src = chatImageUrl(m.n, i), a = make('a'), img = make('img');
-        a.href = src; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open the image';
-        img.alt = `Image ${i + 1}`;
-        img.addEventListener('load', () => { // it grew the chat: keep following the newest if you were
-          const sc = $('.ch-scroll', chatPanel);
-          if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < img.offsetHeight + 60) sc.scrollTop = sc.scrollHeight;
-        }, { once: true });
-        img.addEventListener('error', () => a.replaceWith(make('span', 'ch-imgmissing', 'Image')), { once: true });
-        img.src = src;
-        a.append(img);
-        row.append(a);
-      }
-      wrap.append(row);
-    }
+    if (m.images) wrap.append(imagesEl(m.n, m.images, 'ch-imgs'));
     if (m.text) wrap.append(make('div', 'ch-bubble', m.text));
     if (m.rewind) { // start a copy from just before this message, with it in the box to change and send
       const back = make('button', 'ch-rewind', '↶ Rewind');
@@ -3908,7 +3951,14 @@ function toolEl(t) {
   row.dataset.state = t.state;
   row.append(make('b', '', t.tool), make('span', 'ch-detail', t.detail));
   row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
-  return t.change ? editEl(t, row) : t.out ? outputEl(t, row) : row;
+  const el = t.change ? editEl(t, row) : t.out ? outputEl(t, row) : row;
+  if (!t.images && !t.widget) return el;
+  // with something to look at under its line: the images it returned, or the chart it drew
+  const wrap = make('div', 'ch-shown');
+  wrap.append(el);
+  if (t.images) wrap.append(imagesEl(t.n, t.images, 'ch-imgs ch-toolimgs'));
+  if (t.widget) wrap.append(widgetEl(t));
+  return wrap;
 }
 
 // A finished Edit or Write: its line shows the lines added and removed, and opens into the diff.

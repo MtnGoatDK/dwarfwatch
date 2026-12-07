@@ -153,6 +153,17 @@ test('page: the chat is grouped into time lines, runs of tool calls and labelled
   assert.deepEqual(built, ['sep 1000', 'msg 1', 'msg 2 labelled', 'tools t3 3,4', 'msg 5', `sep ${messages[5].at}`, 'msg 6', 'msg 7 labelled']);
 });
 
+test('page: a tool call with a chart or images stands on its own; screenshots from driving a browser stay in the run', () => {
+  const tool = (n, extra = {}) => ({ n, kind: 'tool', tool: 'Bash', state: 'ok', ...extra });
+  const messages = [
+    tool(1), tool(2, { tool: 'grafana: get_panel_image', images: 1 }), tool(3),
+    tool(4, { tool: 'visualize: show_widget', widget: true }),
+    tool(5, { tool: 'Claude_Browser: computer', images: 1 }), tool(6, { tool: 'claude-in-chrome: computer', images: 1 }),
+  ];
+  const units = DW.chatUnits(messages, { sep: () => {}, tools: () => {}, message: () => {} });
+  assert.deepEqual(units.map((u) => `${u.key}|${u.sig}`), ['t1|1ok', 't2|2ok1', 't3|3ok', 't4|4ok', 't5|5ok1,6ok1']);
+});
+
 // --- Markdown -----------------------------------------------------------------------------------
 
 test('markdown: blocks', () => {

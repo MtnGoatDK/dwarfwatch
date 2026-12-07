@@ -116,7 +116,7 @@ function describe(input) {
   if (!input || typeof input !== 'object') return '';
   const pick = input.description
     || (input.file_path && path.basename(String(input.file_path)))
-    || input.pattern || input.query || input.url || input.command || input.skill || input.prompt || '';
+    || input.pattern || input.query || input.url || input.command || input.skill || input.prompt || input.title || '';
   return clip(pick, 120);
 }
 
@@ -323,10 +323,24 @@ const chats = new Map(); // transcript file -> chat
 // generation (gen): the page then draws everything anew instead of keeping messages by number.
 let chatGens = 0;
 // images: message number -> that message's images ({ type, data }, data base64 or '' when the transcript has
-// none), served one by one by /api/chat/image so the chat itself stays small.
+// none), served one by one by /api/chat/image so the chat itself stays small: your prompt's pictures, and
+// those a tool call returned (a screenshot, a Grafana panel).
 // patches and outputs: message number -> a finished tool call's diff or what it returned, served by
 // /api/chat/patch and /api/chat/output when you open the call, likewise.
-const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map(), outputs: new Map(), tasks: [], taskCalls: new Map() });
+// widgets: message number -> what a show_widget call drew in the Claude app ({ code, title }), served as a
+// sandboxed page by /api/chat/widget.
+const freshChat = () => ({ offset: 0, rest: null, ino: 0, used: 0, version: 0, gen: ++chatGens, changed: false, messages: [], tools: new Map(), seen: new Set(), next: 0, images: new Map(), patches: new Map(), outputs: new Map(), widgets: new Map(), toolImages: [], tasks: [], taskCalls: new Map() });
+// The Claude app's tool for drawing a chart, diagram or small app inline in the chat (HTML or SVG it writes).
+const WIDGET_TOOL = 'mcp__visualize__show_widget';
+const WIDGET_MAX = 512 * 1024;
+// Images a tool call returned are kept for the latest TOOL_IMAGES_KEEP calls that returned any (a session
+// driving a browser returns a screenshot nearly every call); older ones are let go, and the page shows a
+// placeholder for them.
+const TOOL_IMAGES_KEEP = 60;
+// The base64 images in a tool result's content, as [{ type, data }].
+const imagesOf = (content) => (Array.isArray(content) ? content : [])
+  .filter((b) => b && b.type === 'image' && b.source && b.source.type === 'base64' && typeof b.source.data === 'string')
+  .map((b) => ({ type: String(b.source.media_type || ''), data: b.source.data }));
 
 // Claude's task list, as the chat shows it: [{ text, status: 'pending' | 'in_progress' | 'completed', active?,
 // id? }], kept up to date from the calls that change it (taskCalls: tool call id -> { name, input } until its
@@ -415,6 +429,7 @@ function chatIngest(c, line) {
         c.images.delete(old.n);
         c.patches.delete(old.n);
         c.outputs.delete(old.n);
+        c.widgets.delete(old.n);
       }
     }
   };
@@ -430,7 +445,11 @@ function chatIngest(c, line) {
       } else if (b.type === 'tool_use' && !c.tools.has(b.id)) {
         const call = { kind: 'tool', id: String(b.id), tool: String(b.name || '').replace(/^mcp__(.+?)__/, '$1: '), detail: describe(b.input), state: 'running', at };
         c.tools.set(b.id, call);
+        // a chart or diagram drawn in the Claude app: its code, for the chat to draw it too
+        const code = b.name === WIDGET_TOOL && b.input && typeof b.input.widget_code === 'string' ? b.input.widget_code : '';
+        if (code.trim() && code.length <= WIDGET_MAX) call.widget = true;
         push(call);
+        if (call.widget && c.messages.includes(call)) c.widgets.set(call.n, { code, title: clip(b.input.title || '', 120) });
         if (TASK_TOOLS.test(String(b.name))) c.taskCalls.set(String(b.id), { name: String(b.name), input: b.input });
       }
     }
@@ -455,6 +474,14 @@ function chatIngest(c, line) {
         // anything else: what it returned (a command's output, an error), likewise fetched when you open it
         const out = call && !patch && outputOf(b.content);
         if (out && c.messages.includes(call)) { call.out = out.lines; c.outputs.set(call.n, out); }
+        // the pictures it returned (a screenshot, a Grafana panel), shown under its line
+        const pics = call && !b.is_error ? imagesOf(b.content) : [];
+        if (pics.length && c.messages.includes(call)) {
+          call.images = pics.length;
+          c.images.set(call.n, pics);
+          c.toolImages.push(call.n);
+          if (c.toolImages.length > TOOL_IMAGES_KEEP) for (const n of c.toolImages.splice(0, c.toolImages.length - TOOL_IMAGES_KEEP)) c.images.delete(n);
+        }
         // a change to Claude's task list, once it went through
         const task = c.taskCalls.get(String(b.tool_use_id));
         if (task) {
@@ -587,14 +614,14 @@ function patchOf(r) {
 }
 
 // What a tool call returned, from its tool_result's content (a string, or text and image blocks), as
-// { text, lines, cut }, or null when it returned nothing. Colour codes are taken out. A long one keeps its
+// { text, lines, cut }, or null when it returned no text (its images are kept apart, see imagesOf). Colour codes are taken out. A long one keeps its
 // start and its end (where a command's errors and summary usually are), OUTPUT_MAX characters in all.
 const OUTPUT_MAX = 16 * 1024, OUTPUT_HEAD = 4 * 1024;
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 function outputOf(content) {
   const parts = typeof content === 'string' ? [content]
     : Array.isArray(content) ? content.map((b) => (!b || typeof b !== 'object' ? ''
-      : b.type === 'text' && typeof b.text === 'string' ? b.text : b.type === 'image' ? '(an image)' : '')) : [];
+      : b.type === 'text' && typeof b.text === 'string' ? b.text : '')) : []; // images are shown as images
   let text = parts.filter(Boolean).join('\n').replace(ANSI, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
   if (!text.trim()) return null;
   const lines = text.split('\n').length;
@@ -620,6 +647,112 @@ async function chatPatch(sessionId, gen, n) {
   const c = file && (chats.get(file) || await readChat(file));
   const p = c && c.gen === gen && c.patches.get(n);
   return p ? { file: p.file, created: p.created, hunks: p.hunks, cut: p.cut } : null;
+}
+
+// A chart or diagram Claude drew with show_widget, as a page of its own for the chat's <iframe>, or null;
+// gen must be the chat's current one.
+async function chatWidget(sessionId, gen, n) {
+  const file = chatFileOf(sessionId);
+  const c = file && (chats.get(file) || await readChat(file));
+  const w = c && c.gen === gen && c.widgets.get(n);
+  return w ? widgetPage(w.code, w.title) : null;
+}
+
+// The page a widget runs in. Its code was written by Claude in a session, so it runs walled off: the
+// response's CSP makes it a sandbox with no origin (it can't reach Dwarfwatch's API or the page around it),
+// and lets it load scripts, styles and fonts only from the CDNs the Claude app allows widgets, with no
+// other network access. The Claude app gives widgets its design tokens (CSS variables such as --text-primary,
+// --surface-1, --border), the c-<ramp> and t/ts/th classes for SVG, Tabler icons and sendPrompt(); here
+// they get the same names in the chat's dark colours, so a widget drawn for the app looks right in the chat.
+// It tells the chat its height (and any sendPrompt text) by postMessage.
+const WIDGET_CDNS = 'https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com';
+const WIDGET_CSP = [
+  'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
+  "default-src 'none'",
+  `script-src 'unsafe-inline' 'unsafe-eval' ${WIDGET_CDNS}`,
+  `style-src 'unsafe-inline' ${WIDGET_CDNS} https://fonts.googleapis.com`,
+  `font-src data: ${WIDGET_CDNS} https://fonts.gstatic.com`,
+  `img-src data: blob: ${WIDGET_CDNS}`,
+  `connect-src ${WIDGET_CDNS}`,
+  "form-action 'none'", "base-uri 'none'",
+].join('; ');
+// [name, fill, stroke, title text, other text]: the Claude app's colour ramps, as they look in dark mode
+const WIDGET_RAMPS = [
+  ['purple', '#3C3489', '#AFA9EC', '#CECBF6', '#AFA9EC'], ['teal', '#085041', '#5DCAA5', '#9FE1CB', '#5DCAA5'],
+  ['coral', '#712B13', '#F0997B', '#F5C4B3', '#F0997B'], ['pink', '#72243E', '#ED93B1', '#F4C0D1', '#ED93B1'],
+  ['gray', '#444441', '#B4B2A9', '#D3D1C7', '#B4B2A9'], ['blue', '#0C447C', '#85B7EB', '#B5D4F4', '#85B7EB'],
+  ['green', '#27500A', '#97C459', '#C0DD97', '#97C459'], ['amber', '#633806', '#EF9F27', '#FAC775', '#EF9F27'],
+  ['red', '#791F1F', '#F09595', '#F7C1C1', '#F09595'],
+];
+const WIDGET_STYLE = `
+:root {
+  --surface-0: #120e0b; --surface-1: #1b1511; --surface-2: #241b14; --surface-3: #2c231d; --surface-popover: #2c231d; --surface-panel: #241b14;
+  --page-bg: transparent; --bg-neutral: rgba(255, 240, 220, .06);
+  --text-primary: #e8dccb; --text-secondary: #b3a594; --text-muted: #8a7d6e; --text-disabled: #5d5246;
+  --text-accent: #6ea8fe; --text-danger: #f97066; --text-success: #3ddc97; --text-warning: #f5b83d; --text-pro: #9887ef;
+  --bg-accent: rgba(110, 168, 254, .14); --bg-danger: rgba(249, 112, 102, .14); --bg-success: rgba(61, 220, 151, .14);
+  --bg-warning: rgba(245, 184, 61, .14); --bg-pro: rgba(152, 135, 239, .14); --bg-accent-muted: rgba(110, 168, 254, .10);
+  --border: rgba(255, 240, 220, .10); --border-strong: rgba(255, 240, 220, .18); --border-stronger: rgba(255, 240, 220, .30);
+  --border-accent: rgba(110, 168, 254, .35); --border-danger: rgba(249, 112, 102, .35); --border-success: rgba(61, 220, 151, .35);
+  --border-warning: rgba(245, 184, 61, .35); --border-pro: rgba(152, 135, 239, .35);
+  --fill-accent: #338ced; --fill-danger: #e5484d; --fill-success: #0aac23; --fill-warning: #d28e05; --fill-pro: #9887ef;
+  --fill-primary: #e8dccb; --on-primary: #1b1511; --fill-secondary: rgba(255, 240, 220, .10);
+  --fill-ghost-hover: rgba(255, 240, 220, .075); --fill-ghost-selected: rgba(255, 240, 220, .15); --fill-field: rgba(255, 240, 220, .05);
+  --font-sans: system-ui, "Segoe UI", sans-serif; --font-voice: Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --radius: 8px; --pad-sm: 4px; --pad-md: 8px; --pad-lg: 12px; --pad-xl: 16px;
+  --gap-xs: 2px; --gap-sm: 4px; --gap-md: 8px; --gap-lg: 12px; --gap-xl: 16px;
+  --p: var(--text-primary); --s: var(--text-secondary); --t: var(--text-muted); --bg2: var(--surface-2); --b: var(--border);
+  color-scheme: dark;
+}
+html, body { margin: 0; padding: 0; background: transparent; }
+body { display: flow-root; color: var(--text-primary); font: 14px/1.6 var(--font-sans); overflow: hidden; }
+h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 16px; }
+h1, h2, h3 { font-weight: 500; color: var(--text-primary); }
+a { color: var(--text-accent); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+button, input, select, textarea { font: inherit; color: var(--text-primary); }
+button { background: transparent; border: .5px solid var(--border-strong); border-radius: var(--radius); padding: 4px 12px; cursor: pointer; }
+button:hover { background: var(--fill-ghost-hover); }
+input[type="text"], input[type="number"], select, textarea { background: var(--fill-field); border: .5px solid var(--border-strong); border-radius: var(--radius); padding: 4px 8px; }
+input[type="range"] { accent-color: var(--fill-accent); }
+svg .t, svg .th { font: 14px var(--font-sans); fill: var(--text-primary); }
+svg .th { font-weight: 500; }
+svg .ts { font: 12px var(--font-sans); fill: var(--text-secondary); }
+svg .box { fill: var(--surface-1); stroke: var(--border-strong); }
+svg .node { cursor: pointer; } svg .node:hover { opacity: .85; }
+svg .arr { stroke: var(--text-muted); stroke-width: 1.5; fill: none; }
+svg .leader { stroke: var(--text-muted); stroke-width: .5; stroke-dasharray: 3 3; fill: none; }
+${WIDGET_RAMPS.map(([r, fill, stroke, title, sub]) =>
+  `.c-${r} > rect, .c-${r} > circle, .c-${r} > ellipse, rect.c-${r}, circle.c-${r}, ellipse.c-${r} { fill: ${fill}; stroke: ${stroke}; }\n` +
+  `.c-${r} > .t, .c-${r} > .th { fill: ${title}; } .c-${r} > .ts { fill: ${sub}; }`).join('\n')}
+`;
+// Runs before the widget's own code: sendPrompt and openLink as the Claude app has them, links opening in
+// a new window, and the page's height sent up whenever it changes.
+const WIDGET_SCRIPT = `
+(() => {
+  const up = (msg) => parent.postMessage(Object.assign({ dwWidget: true }, msg), '*');
+  window.sendPrompt = (text) => up({ prompt: String(text) });
+  window.openLink = (url) => { if (/^https?:/i.test(String(url))) window.open(String(url), '_blank', 'noopener'); };
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (a && /^https?:/i.test(a.href)) { e.preventDefault(); openLink(a.href); }
+  });
+  let last = 0;
+  const size = () => {
+    const h = Math.ceil(document.body ? document.body.getBoundingClientRect().height : 0);
+    if (h !== last) { last = h; up({ height: h }); }
+  };
+  addEventListener('DOMContentLoaded', () => { size(); new ResizeObserver(size).observe(document.body); });
+  addEventListener('load', size);
+})();
+`;
+const TABLER = 'https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3/dist/tabler-icons.min.css';
+function widgetPage(code, title) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  return '<!DOCTYPE html><html lang="en" data-mode="dark"><head><meta charset="utf-8">' +
+    `<title>${esc(title || 'Widget')}</title><link rel="stylesheet" href="${TABLER}">` +
+    `<style>${WIDGET_STYLE}</style><script>${WIDGET_SCRIPT}</script></head><body>\n${code}\n</body></html>`;
 }
 
 // What an Edit, MultiEdit or Write asks to change, for the diff on its permission card: the file and each
@@ -2696,6 +2829,20 @@ const createServer = () => http.createServer((req, res) => {
     }, () => res.writeHead(500).end());
     return;
   }
+  if (url === '/api/chat/widget' && req.method === 'GET') {
+    // ?id=<session>&g=<chat gen>&n=<message>: a chart Claude drew, for the chat panel's <iframe>; not for other
+    // sites, and sandboxed by its CSP (see widgetPage)
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none') { res.writeHead(403).end(); return; }
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    chatWidget(String(q.get('id') || ''), Number(q.get('g')), Number(q.get('n'))).then((page) => {
+      if (!page) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': WIDGET_CSP,
+        'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      res.end(page);
+    }, () => res.writeHead(500).end());
+    return;
+  }
   if (url === '/api/chat/image' && req.method === 'GET') {
     // ?id=<session>&g=<chat gen>&n=<message>&i=<image>, for the chat panel's <img>; not for other sites
     const site = req.headers['sec-fetch-site'];
@@ -2845,7 +2992,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

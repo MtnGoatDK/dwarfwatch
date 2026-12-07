@@ -176,9 +176,16 @@
 
   const CHAT_GAP_MS = 20 * 60 * 1000; // a pause this long gets a time line
 
+  // A tool call with something to look at stands on its own instead of folding into a run of calls: a
+  // chart Claude drew (widget), or images it got back, except screenshots from driving a browser or the
+  // desktop, which come with nearly every call there and stay in the run.
+  const SCREEN_TOOLS = /^(Claude_Browser|claude-in-chrome|computer-use|remote-devices)\b/;
+  const shown = (t) => !!(t.widget || (t.images && !SCREEN_TOOLS.test(t.tool || '')));
+
   // The conversation as units the panel draws and keeps by key (sig changes when one must be redrawn): a
-  // time line after a long pause, a run of tool calls as one unit, and each message, Claude's first reply
-  // of a turn labelled. build: { sep(at), tools(run, key), message(m, label) } make the elements.
+  // time line after a long pause, a run of tool calls as one unit (a call with something to look at as its
+  // own), and each message, Claude's first reply of a turn labelled. build: { sep(at), tools(run, key),
+  // message(m, label) } make the elements.
   function chatUnits(messages, build) {
     const units = [];
     let prevAt = 0, newTurn = true;
@@ -187,10 +194,10 @@
       if (m.at && (!prevAt || m.at - prevAt > CHAT_GAP_MS)) units.push({ key: 'd' + m.n, sig: '', build: () => build.sep(m.at) });
       if (m.kind === 'tool') {
         const run = [m];
-        while (i + 1 < messages.length && messages[i + 1].kind === 'tool') run.push(messages[++i]);
+        if (!shown(m)) while (i + 1 < messages.length && messages[i + 1].kind === 'tool' && !shown(messages[i + 1])) run.push(messages[++i]);
         for (const t of run) if (t.at) prevAt = t.at;
         const key = 't' + m.n;
-        units.push({ key, sig: run.map((t) => t.n + t.state).join(), build: () => build.tools(run, key) });
+        units.push({ key, sig: run.map((t) => t.n + t.state + (t.images || '')).join(), build: () => build.tools(run, key) });
         continue;
       }
       if (m.at) prevAt = m.at;
