@@ -301,6 +301,9 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End** stops the session (continue it later from the same panel or from New session);
+- a message you send while Claude works waits its turn: it shows faded above the box, marked **Waiting**,
+  till Claude gets to it. **Edit** takes it back into the box to change and send again, **✕** drops it; once
+  Claude has started on it, it can't be taken back. Pictures sent with it are not put back: attach them again;
 - Claude's replies show as they are written, under the conversation, like in the Claude app; the part it
   wrote before you press **Stop** goes, as it is not kept in the session. A subagent's replies don't show
   this way. It needs Claude Code 2.1.314 or later (before that, a reply shows once it is done);

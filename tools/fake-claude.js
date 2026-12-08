@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -154,6 +154,16 @@ function backgroundReply() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Started them in the background.' });
 }
 
+// The queue: a message sent with a uuid is reported queued, then started (command_lifecycle). While a "slow"
+// message runs (FAKE_CLAUDE_SLOW_MS, 1.5 s), the next ones wait; cancel_async_message takes one out, and the
+// rest run once it is done (or stopped).
+let slow = null;
+const waiting = [];
+const lifecycle = (uuid, state) => out({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: 'e-' + ++next, session_id: 'fake' });
+function runWaiting() {
+  for (const q of waiting.splice(0)) process.stdin.emit('data', JSON.stringify({ ...q, dequeued: true }) + '\n');
+}
+
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buf += chunk;
@@ -165,6 +175,22 @@ process.stdin.on('data', (chunk) => {
     const m = JSON.parse(line);
     log(m);
     if (m.type === 'user') {
+      if (m.uuid && !m.dequeued) {
+        lifecycle(m.uuid, 'queued');
+        if (slow) { waiting.push(m); continue; }
+      }
+      if (m.uuid) lifecycle(m.uuid, 'started');
+      if (/^slow\b/.test(m.message.content)) {
+        slow = setTimeout(() => {
+          slow = null;
+          out({ type: 'assistant', uuid: require('crypto').randomUUID(), parent_tool_use_id: null, session_id: 'fake',
+            message: { id: 'msg_' + ++next, role: 'assistant', model, content: [{ type: 'text', text: 'Done, slowly.' }] } });
+          out({ type: 'result', subtype: 'success', is_error: false, result: 'Done, slowly.' });
+          if (m.uuid) lifecycle(m.uuid, 'completed');
+          runWaiting();
+        }, Number(process.env.FAKE_CLAUDE_SLOW_MS) || 1500);
+        continue;
+      }
       // the real CLI reports manual as "default"
       if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', cwd, model, permissionMode: !mode || mode === 'manual' ? 'default' : mode, mcp_servers: mcpServers.map((x) => ({ name: x.name, status: x.status })) }); }
       if (/^\/effort /.test(m.message.content)) { // a command: answered at once, no tools
@@ -245,8 +271,13 @@ process.stdin.on('data', (chunk) => {
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt') {
       clearTimeout(streaming); // a reply being written stops where it is
       streaming = null;
+      if (slow) { clearTimeout(slow); slow = null; setTimeout(runWaiting, 10); }
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'cancel_async_message') {
+      const i = waiting.findIndex((q) => q.uuid === m.request.message_uuid);
+      if (i >= 0) { waiting.splice(i, 1); lifecycle(m.request.message_uuid, 'cancelled'); }
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { cancelled: i >= 0 } } });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'rewind_files') {
       // files back to how they were before a message: here always a.txt in the folder, back to "one". Like
       // the real CLI, only with CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true; a message id starting with

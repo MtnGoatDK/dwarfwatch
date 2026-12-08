@@ -986,6 +986,8 @@ function controlOf(sessionId) {
     // background tasks (see taskMessage and tasksOf)
     tasks: tasksOf(d),
     mcpFailed: d.mcpFailed, // MCP servers that failed to connect, for a mark on the MCP button
+    // your messages waiting their turn (see queueMessage): { id, text, images, at }
+    queued: [...d.queued].map(([id, q]) => ({ id, text: clip(q.text, 500), images: q.images, at: q.at })),
 
     // a rewind's files: { state, files, count, insertions, deletions, error } (see filesCheck)
     restore: d.restore && !d.ended ? { state: d.restore.state, files: d.restore.files, count: d.restore.count,
@@ -1071,6 +1073,8 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     restore: null, // a rewind's files: what changed since your message, to put back or keep (see filesCheck)
     tasks: new Map(), // its background tasks, by the CLI's task id (see taskMessage)
     mcpFailed: 0, // how many of its MCP servers failed to connect, as its init message or the last mcp_status said
+    sent: new Map(), // the messages you sent, by the uuid they went with, till the CLI is done with them (see queueMessage)
+    queued: new Map(), // those of them waiting their turn
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -1094,6 +1098,8 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     d.pending.clear();
     d.live = null;
     d.retry = null;
+    d.queued.clear();
+    d.sent.clear();
     for (const t of d.tasks.values()) if (t.status === 'running' || t.status === 'pending' || t.status === 'paused') { t.status = 'ended'; t.endedAt = Date.now(); }
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
@@ -1205,6 +1211,8 @@ function driverLine(d, line) {
     if (typeof m.permissionMode === 'string') d.mode = modeName(m.permissionMode);
   } else if (m.type === 'system' && m.subtype === 'api_retry') {
     d.retry = retryOf(m);
+  } else if (m.type === 'command_lifecycle' && typeof m.command_uuid === 'string') {
+    queueMessage(d, m);
   } else if (m.type === 'system' && TASK_MESSAGES.has(m.subtype)) {
     taskMessage(d, m);
   } else if (m.type === 'stream_event' && m.event && !m.parent_tool_use_id) { // a subagent's are not shown
@@ -1421,6 +1429,37 @@ function diffOf(r) {
   } };
 }
 
+// Messages sent while Claude works wait in the CLI's queue. Each goes with a uuid, and the CLI reports what
+// becomes of it: { type: 'command_lifecycle', command_uuid, state }, state being queued, started, completed,
+// cancelled, discarded or refused. A message shows as waiting from queued till it leaves the queue; one sent
+// while nothing runs is queued and started at once. cancel_async_message { message_uuid } takes one out of
+// the queue ({ cancelled: true }), but not once it has started ({ cancelled: false }). A CLI that doesn't
+// report these shows nothing waiting.
+const QUEUE_KEEP = 50;
+function queueMessage(d, m) {
+  const id = m.command_uuid, sent = d.sent.get(id);
+  if (m.state === 'queued') { if (sent) d.queued.set(id, sent); return; }
+  d.queued.delete(id);
+  if (m.state === 'started') return;
+  d.sent.delete(id);
+  if ((m.state === 'discarded' || m.state === 'refused') && sent) {
+    d.error = `Claude Code dropped a message you sent: "${clip(sent.text || 'images', 80)}"`;
+  }
+}
+// Take a waiting message back: { id, message }; answers with its text, to put back in the box if you like.
+async function driveUnqueue(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return { error: 'This session is not running here.' };
+  const id = String(body.message || ''), q = d.queued.get(id);
+  if (!q) return { error: 'That message is no longer waiting: Claude has started on it.' };
+  const out = await cliAsk(d, { subtype: 'cancel_async_message', message_uuid: id }, MCP_MS);
+  if (out.error) return { error: out.error };
+  if (!out.response || out.response.cancelled !== true) return { error: 'Claude has already started on it.' };
+  d.queued.delete(id);
+  d.sent.delete(id);
+  return { text: q.text, images: q.images };
+}
+
 // One of our control requests, as a promise: { response } or { error } (a refusal, or no answer in ms).
 function cliAsk(d, request, ms) {
   return new Promise((resolve) => {
@@ -1545,7 +1584,11 @@ function writeMessage(d, text, images) {
   const content = images && images.length
     ? [...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })), ...(text ? [{ type: 'text', text }] : [])]
     : text;
-  writeDriver(d, { type: 'user', message: { role: 'user', content } });
+  // with a uuid, so the CLI reports where it is in its queue (command_lifecycle) and it can be taken back
+  const uuid = require('crypto').randomUUID();
+  d.sent.set(uuid, { text: text || '', images: images ? images.length : 0, at: Date.now() });
+  if (d.sent.size > QUEUE_KEEP) d.sent.delete(d.sent.keys().next().value);
+  writeDriver(d, { type: 'user', uuid, message: { role: 'user', content } });
   d.busy = true;
   d.error = '';
   d.interrupted = false;
@@ -3094,6 +3137,7 @@ const createServer = () => http.createServer((req, res) => {
       settings: (b) => ({ error: driveSettings(b) }),
       files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
       task: (b) => ({ error: driveTask(b) }), // stop a background task: { id, task }
+      unqueue: driveUnqueue, // take back a message waiting its turn: { id, message } -> { text, images }
       mcp: async (b) => ({ error: await driveMcp(b) }), // an MCP server: { id, server, op: enable, disable or reconnect }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }

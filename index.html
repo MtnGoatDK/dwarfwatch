@@ -886,6 +886,13 @@
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
   .ch-stop, .ch-resume { padding: 2px 10px; }
+  /* your messages waiting their turn, with Edit and ✕ */
+  .ch-queue { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 6px max(12px, var(--gutter)) 2px; }
+  .ch-queue[hidden] { display: none; }
+  .ch-queued { display: flex; align-items: center; gap: 6px; max-width: min(78%, 640px); min-width: 0; }
+  .ch-queued .ch-bubble { opacity: .6; border-style: dashed; max-height: 4.5em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ch-queued-tag { flex: none; color: #8a7d6e; font-size: 11px; }
+  .ch-queued button { flex: none; padding: 1px 8px; font-size: 11.5px; }
   /* a rewind's files: what changed since the message, to put back or keep */
   .ch-restore { margin: 6px max(12px, var(--gutter)); padding: 8px 10px; border: 1px solid #c8962c; border-radius: 8px; background: #221a12; color: #e9d6b2; font-size: 12.5px; }
   .ch-restore[hidden] { display: none; }
@@ -2484,6 +2491,7 @@ const chatPanel = (() => {
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
       '<div class="ch-restore" hidden></div>' +
+      '<div class="ch-queue" hidden></div>' +
       '<div class="ch-cmds" id="ch-cmds" role="listbox" aria-label="Commands" hidden></div>' +
       '<div class="ch-opts" hidden>' +
         '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
@@ -3314,6 +3322,47 @@ async function forkSession({ at, text, restore } = {}, btn) {
   }
 }
 
+// Your messages waiting their turn while Claude works (see the server's queueMessage), under the conversation,
+// faded: Edit takes one back into the box, ✕ drops it. Built again only when the list changes.
+function renderQueue(list) {
+  const el = $('.ch-queue', chatPanel);
+  const queued = Array.isArray(list) ? list : [];
+  const key = JSON.stringify(queued.map((q) => q.id));
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.hidden = !queued.length;
+  el.replaceChildren(...queued.map((q) => {
+    const row = make('div', 'ch-queued');
+    const take = async (edit) => {
+      for (const b of row.querySelectorAll('button')) b.disabled = true;
+      const out = await sessionAction('unqueue', { id: chat.id, message: q.id });
+      if (out.error) { chatError(out.error); for (const b of row.querySelectorAll('button')) b.disabled = false; return; }
+      row.remove();
+      if (edit && out.text) {
+        const box = $('.ch-compose textarea', chatPanel);
+        box.value = box.value.trim() ? out.text + '\n\n' + box.value : out.text;
+        box.dispatchEvent(new box.ownerDocument.defaultView.Event('input', { bubbles: true })); // (the chat may be in a pop-out)
+        fitBox(box);
+        box.focus();
+      }
+      if (out.images) chatError(`Its ${out.images === 1 ? 'picture was' : out.images + ' pictures were'} dropped: attach ${out.images === 1 ? 'it' : 'them'} again to send.`);
+    };
+    const edit = make('button', 'tv-btn', 'Edit');
+    edit.type = 'button';
+    edit.title = 'Take it back into the box to change it (it is not sent till you send it again)';
+    edit.addEventListener('click', () => take(true));
+    const drop = make('button', 'tv-btn', '✕');
+    drop.type = 'button';
+    drop.title = "Don't send it";
+    drop.setAttribute('aria-label', "Don't send this message");
+    drop.addEventListener('click', () => take(false));
+    const text = q.text || (q.images ? (q.images === 1 ? 'A picture' : q.images + ' pictures') : '');
+    row.append(make('span', 'ch-queued-tag', 'Waiting'), edit, drop, make('div', 'ch-bubble', text));
+    row.title = 'Sent while Claude works: it goes to Claude once Claude is done with what it is doing';
+    return row;
+  }));
+}
+
 // A rewind's files (see the server's filesCheck): what changed since the message, with Restore files and
 // Keep them; afterwards what happened. Built again only when it changes.
 function renderRestore(r) {
@@ -3390,6 +3439,7 @@ function renderControl(c) {
   }
   renderRestore(driven && c.restore);
   renderBackground(driven ? c.tasks : null);
+  renderQueue(driven && !c.ended ? c.queued : null);
   renderOpts(driven && c.canSend ? c : null);
   const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
   foot.hidden = driven && c.canSend;

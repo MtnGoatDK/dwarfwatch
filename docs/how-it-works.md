@@ -117,6 +117,15 @@ the CLI saves in the folder's settings in `~/.claude.json` (`disabledMcpServers`
 CLI's `init` message and from the last `mcp_status`. These requests are in the Agent SDK's types, not
 documented on their own.
 
+Each message goes to the CLI with a `uuid` of its own, and the CLI reports what becomes of it as
+`{ type: 'command_lifecycle', command_uuid, state }`: `queued`, `started`, `completed`, `cancelled`,
+`discarded` or `refused`. A message the CLI reports queued and not yet started shows as waiting (the chat
+gets them with the control as `queued`). **Edit** and **✕** send `{ subtype: 'cancel_async_message',
+message_uuid }`, which answers `{ cancelled: true }` when it took the message out of the queue and `false`
+when Claude had already started on it; the server then gives the page the message's text back. A CLI that
+doesn't report these shows nothing waiting. A message the CLI discards or refuses is said as the session's
+error. These are in the Agent SDK's types, not documented on their own.
+
 The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
 it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
 send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after

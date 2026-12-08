@@ -1125,7 +1125,9 @@ test('http: start a session, answer its permission prompt, stop it and end it', 
     assert.ok(!args.includes('--prompt-suggestions'), 'not to a CLI older than the one it was seen working in');
     // first it asks what can be typed with a / (for the chat's suggestions), then your message goes in
     assert.deepEqual(logged()[1].request, { subtype: 'initialize' });
-    assert.deepEqual(logged()[2], { type: 'user', message: { role: 'user', content: 'make a file' } });
+    const { uuid, ...sent } = logged()[2]; // (with a uuid of its own, for the queue)
+    assert.deepEqual(sent, { type: 'user', message: { role: 'user', content: 'make a file' } });
+    assert.match(uuid, /^[0-9a-f-]{36}$/);
     const commands = JSON.parse((await request(port, { url: '/api/chat/commands?id=' + id, host })).body).commands;
     assert.deepEqual(commands, [
       { name: 'compact', description: 'Free up context by summarizing the conversation so far', hint: '<optional custom summarization instructions>' },
@@ -1835,6 +1837,56 @@ test('http: MCP servers: listed without their config, turned off and on, reconne
     assert.equal((await post('mcp', { id, server: 'nope', op: 'reconnect' })).status, 409);
     assert.equal((await post('mcp', { id, server: 'files', op: 'explode' })).status, 409);
   } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: messages sent while Claude works wait, and can be taken back till they start', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 200; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const userLines = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.type === 'user' && !m.dequeued);
+  const cwd = path.join(tmp, 'drive-queue');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_SLOW_MS = '1500';
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'slow one' })).body);
+    await until(id, (x) => x.busy, 'the slow turn');
+    assert.match(userLines().pop().uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'each message goes with a uuid');
+    assert.deepEqual((await control(id)).queued, [], 'started at once: not waiting');
+
+    await post('send', { id, text: 'second' });
+    await post('send', { id, text: 'third' });
+    let c = await until(id, (x) => x.queued.length === 2, 'two waiting');
+    assert.deepEqual(c.queued.map((q) => [q.text, q.images]), [['second', 0], ['third', 0]]);
+    const [second, third] = c.queued;
+
+    // taken back: its text comes back, and it is not sent
+    const back = await post('unqueue', { id, message: second.id });
+    assert.equal(back.status, 200);
+    assert.deepEqual(JSON.parse(back.body), { text: 'second', images: 0 });
+    assert.deepEqual((await control(id)).queued.map((q) => q.text), ['third']);
+    const cancels = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === 'cancel_async_message');
+    assert.deepEqual(cancels.pop().request, { subtype: 'cancel_async_message', message_uuid: second.id });
+    assert.equal((await post('unqueue', { id, message: second.id })).status, 409, 'not twice');
+
+    // the rest goes once the turn is done, and then it can't be taken back
+    c = await until(id, (x) => !x.queued.length, 'the third to start');
+    const late = await post('unqueue', { id, message: third.id });
+    assert.equal(late.status, 409);
+    assert.match(JSON.parse(late.body).error, /started/);
+    assert.equal((await control(id)).error, '');
+  } finally {
+    delete process.env.FAKE_CLAUDE_SLOW_MS;
     dw.endAllDrivers();
     server.close();
   }
