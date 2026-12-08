@@ -569,9 +569,20 @@ async function chatOf(sessionId, haveVersion) {
   if (file === undefined) return null;
   const c = file && await readChat(file);
   const control = controlOf(sessionId);
-  if (!c) return { version: -1, gen: 0, control, messages: [] };
-  return haveVersion === c.version ? { version: c.version, gen: c.gen, control, same: true }
-    : { version: c.version, gen: c.gen, control, messages: c.messages, tasks: c.tasks };
+  const live = liveOf(drivers.get(sessionId), c), and = live ? { live } : {};
+  if (!c) return { version: -1, gen: 0, control, ...and, messages: [] };
+  return haveVersion === c.version ? { version: c.version, gen: c.gen, control, ...and, same: true }
+    : { version: c.version, gen: c.gen, control, ...and, messages: c.messages, tasks: c.tasks };
+}
+
+// The reply a session Dwarfwatch runs is writing, for the chat to show under the conversation: { id, text },
+// or null (then the chat's answer has no live). A finished block stays until the transcript (just read into c) has it, so it is never shown twice
+// nor missing for a moment.
+function liveOf(d, c) {
+  const l = d && d.live;
+  if (!l) return null;
+  if (l.uuid && ((c && c.seen.has(l.uuid)) || Date.now() - l.doneAt > LIVE_KEEP_MS)) { d.live = null; return null; }
+  return l.text.trim() ? { id: l.seq, text: cut(l.text.trim()) } : null;
 }
 
 // One image of a message in the chat, as { type, body }, or null. gen must be the chat's current one, since
@@ -854,6 +865,13 @@ let cliVersion = '';  // from the last check, for flags only newer CLIs take
 // your next message, which the chat shows in the empty box. Seen working in 2.1.314; an older CLI may not
 // know the flag and would refuse to start, so it is passed from that version on.
 const SUGGEST_FROM = '2.1.314';
+// --include-partial-messages: the reply as it is written, as stream_event lines (the API's own stream events:
+// content_block_start, content_block_delta with a text_delta, content_block_stop), for the chat to show live.
+// Each finished block then comes as an assistant message with the uuid the transcript files it under. Tried
+// with 2.1.314, so passed from that version on, like --prompt-suggestions.
+const STREAM_FROM = '2.1.314';
+const LIVE_TEXT_MAX = 200000; // characters of a reply being written that are kept
+const LIVE_KEEP_MS = 15000;   // a finished block the transcript has not shown by then is dropped anyway
 const atLeast = (v, min) => {
   const a = String(v).split('.').map(Number), b = min.split('.').map(Number);
   if (a.length !== 3 || a.some((n) => !Number.isInteger(n))) return false;
@@ -925,6 +943,9 @@ function controlOf(sessionId) {
     mode: d.mode,
     // the CLI's guess at your next message, while nothing is going on
     suggestion: d.busy || d.ended || d.pending.size ? '' : d.suggestion,
+    // the API failed and the CLI tries again: { attempt, max, status, cause, inMs } (inMs: till the next try)
+    retry: d.retry && d.busy ? { attempt: d.retry.attempt, max: d.retry.max, status: d.retry.status, cause: d.retry.cause,
+      inMs: Math.max(0, d.retry.until - Date.now()) } : null,
   };
 }
 
@@ -988,6 +1009,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   if (effort) args.push('--effort', effort);
   if (mode) args.push('--permission-mode', mode);
   if (atLeast(cliVersion, SUGGEST_FROM)) args.push('--prompt-suggestions', 'true');
+  if (atLeast(cliVersion, STREAM_FROM)) args.push('--include-partial-messages');
   const tools = terminalToolsConfig(id);
   if (tools) args.push('--mcp-config', `"${tools}"`);
   // its own process group outside Windows, so killTree can end the shell and the CLI together
@@ -998,6 +1020,10 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     asked: model || '', // the model as picked (an alias), for resuming it; model is what the CLI reports
     interrupted: false, // a restart of Dwarfwatch cut its last turn off; cleared by the next message
     suggestion: '', // the CLI's guess at your next message; cleared by the next message
+    // the text block Claude is writing: { seq, text, uuid, doneAt }; uuid once it is finished, until the
+    // transcript has it (see liveOf)
+    live: null, liveSeq: 0,
+    retry: null, // the API failed and the CLI will try again: { attempt, max, status, cause, until } (see retryOf)
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -1019,6 +1045,8 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     d.ended = { code, at: Date.now() };
     d.busy = false;
     d.pending.clear();
+    d.live = null;
+    d.retry = null;
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
@@ -1083,9 +1111,30 @@ function driverLine(d, line) {
     // transcript is filed under and a resume must start in
     if (m.subtype === 'init' && typeof m.cwd === 'string' && m.cwd !== d.cwd && path.isAbsolute(m.cwd) && isDir(m.cwd)) { d.cwd = m.cwd; keepDriven(d); }
     if (typeof m.permissionMode === 'string') d.mode = modeName(m.permissionMode);
+  } else if (m.type === 'system' && m.subtype === 'api_retry') {
+    d.retry = retryOf(m);
+  } else if (m.type === 'stream_event' && m.event && !m.parent_tool_use_id) { // a subagent's are not shown
+    const e = m.event;
+    if (e.type === 'message_start') d.retry = null; // the API answers again
+    if (e.type === 'content_block_start' && e.content_block && e.content_block.type === 'text') {
+      d.live = { seq: ++d.liveSeq, text: '', uuid: '', doneAt: 0 };
+    } else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta' && typeof e.delta.text === 'string'
+      && d.live && !d.live.uuid && d.live.text.length < LIVE_TEXT_MAX) {
+      d.live.text += e.delta.text;
+    }
+  } else if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
+    d.retry = null; // a reply came, so the API answers again (also without --include-partial-messages)
+    if (m.parent_tool_use_id) return;
+    // the block just written, finished: shown live until the transcript, which files it under this uuid, has it
+    if (d.live && !d.live.uuid && typeof m.uuid === 'string' && m.message.content.some((b) => b && b.type === 'text')) {
+      d.live.uuid = m.uuid;
+      d.live.doneAt = Date.now();
+    }
   } else if (m.type === 'result') {
     d.busy = false;
     d.pending.clear();
+    d.retry = null; // done: a turn that gave up says why in its result (d.error below)
+    if (d.live && !d.live.uuid) d.live = null; // stopped halfway: that text is not kept anywhere
     keepDriven(d);
     // a failed turn (not logged in, an API error) says why in its result; a stopped one needs no message
     d.error = m.is_error && m.subtype !== 'error_during_execution' && typeof m.result === 'string' ? clip(m.result, 300) : '';
@@ -1094,6 +1143,23 @@ function driverLine(d, line) {
     // a second or so after the turn's result; one that comes after you have sent something is too late
     d.suggestion = clip(m.suggestion, 500);
   }
+}
+
+// The CLI's api_retry, sent when an API request failed and will be tried again: { attempt, max_retries,
+// retry_delay_ms, error_status (null without an HTTP answer, such as no connection), error: one of
+// API_ERRORS }. Kept as { attempt, max, status, cause, until } for the chat's status line; the turn's result
+// says why if it gives up.
+const API_ERRORS = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'verification_required', 'billing_error',
+  'rate_limit', 'overloaded', 'invalid_request', 'model_not_found', 'server_error', 'unknown', 'max_output_tokens', 'cloud_credential_error'];
+const whole = (n) => (Number.isInteger(n) && n >= 0 ? n : 0);
+function retryOf(m) {
+  return {
+    attempt: whole(m.attempt),
+    max: whole(m.max_retries),
+    status: Number.isInteger(m.error_status) ? m.error_status : null,
+    cause: API_ERRORS.includes(m.error) ? m.error : 'unknown',
+    until: Date.now() + Math.min(whole(m.retry_delay_ms), 60 * 60 * 1000),
+  };
 }
 
 // An MCP server's question (elicitation), as the CLI hands it over: { mcp_server_name, message, mode: 'form',
@@ -1161,6 +1227,7 @@ function writeMessage(d, text, images) {
   d.error = '';
   d.interrupted = false;
   d.suggestion = '';
+  d.retry = null;
   keepDriven(d);
 }
 

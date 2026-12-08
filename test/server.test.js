@@ -923,6 +923,94 @@ test('http: guards, the page and the state of a live session', async () => {
 
 // --- running sessions from the chat ------------------------------------------------------------------
 
+test('http: a new enough CLI streams the reply as it is written, until the transcript has it', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const chatNow = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body);
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await chatNow(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 30)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const replies = (c) => (c.messages || []).filter((m) => m.kind === 'assistant').map((m) => m.text);
+  const cwd = path.join(tmp, 'drive-stream');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_VERSION = '2.1.314';
+  await dw.checkCli(true);
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'stream it' })).body);
+
+    // as it is written, without the subagent's text that came in between
+    let c = await until(id, (x) => x.live && x.live.text.startsWith('Hello'), 'the reply so far');
+    assert.equal(c.live.text, 'Hello, wor');
+    const args = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.args && m.args.includes(id)).pop().args;
+    assert.ok(args.includes('--include-partial-messages'), 'asks the CLI for the reply as it is written');
+    assert.deepEqual(replies(c), []);
+    // finished, not in the transcript yet: still shown live, and only there
+    c = await until(id, (x) => x.live && x.live.text === 'Hello, world', 'the finished block');
+    assert.deepEqual(replies(c), []);
+    // the transcript has it: a message, and no longer live
+    c = await until(id, (x) => replies(x).length, 'the transcript to have it');
+    assert.deepEqual(replies(c), ['Hello, world']);
+    assert.equal(c.live, undefined);
+    await until(id, (x) => !x.control.busy, 'the turn to end');
+
+    // stopped halfway: what it had written goes, and nothing is added
+    assert.equal((await post('send', { id, text: 'stream again' })).status, 200);
+    await until(id, (x) => x.live && x.live.text === 'Hello, wor', 'the second reply so far');
+    assert.equal((await post('stop', { id })).status, 200);
+    c = await until(id, (x) => !x.control.busy && !x.live, 'the stop');
+    assert.deepEqual(replies(c), ['Hello, world']);
+  } finally {
+    delete process.env.FAKE_CLAUDE_VERSION;
+    await dw.checkCli(true);
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: a failed API request the CLI tries again is shown until the API answers or the turn ends', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 30)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const cwd = path.join(tmp, 'drive-retry');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'retry now' })).body);
+    // the first try got no answer (no status), the second a 529: the latest one, with the time till the next
+    let c = await until(id, (x) => x.retry && x.retry.attempt === 2, 'the second try');
+    const { inMs, ...rest } = c.retry;
+    assert.deepEqual(rest, { attempt: 2, max: 10, status: 529, cause: 'overloaded' });
+    assert.ok(inMs > 0 && inMs <= 800, 'counts down to the next try');
+    assert.equal(c.busy, true);
+    // the API answered and the turn ended: no longer shown
+    c = await until(id, (x) => !x.busy, 'the reply');
+    assert.equal(c.retry, null);
+    assert.equal(c.error, '');
+
+    // stopped while it waits to try again
+    assert.equal((await post('send', { id, text: 'retry again' })).status, 200);
+    await until(id, (x) => x.retry, 'a failed try');
+    assert.equal((await post('stop', { id })).status, 200);
+    c = await until(id, (x) => !x.busy, 'the stop');
+    assert.equal(c.retry, null);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: a new enough CLI suggests your next message after a turn, until you send one', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

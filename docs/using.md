@@ -261,6 +261,13 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End** stops the session (continue it later from the same panel or from New session);
+- Claude's replies show as they are written, under the conversation, like in the Claude app; the part it
+  wrote before you press **Stop** goes, as it is not kept in the session. A subagent's replies don't show
+  this way. It needs Claude Code 2.1.314 or later (before that, a reply shows once it is done);
+- when a request to the API fails and Claude Code tries again (no connection, the API overloaded or rate
+  limiting, a server error), the line above the box says so in amber instead of "Claude is working…": what
+  went wrong, which try comes next and in how many seconds. It goes as soon as the API answers; if Claude
+  Code gives up, the turn ends with its error in red;
 - after a turn, Claude often suggests what you might say next: it shows greyed in the empty box, and
   **Tab** puts it in the box to change or send (it is never sent by itself). Not every turn gets one (never
   the first, and fewer when you keep ignoring them). It needs Claude Code 2.1.314 or later;

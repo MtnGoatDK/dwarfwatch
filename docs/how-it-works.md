@@ -60,6 +60,23 @@ does, and keeps the commands in its answer (name, description, argument hint, al
 suggestions, served by `/api/chat/commands` when you first type a **/**. Nothing else from that answer is
 kept (it also names the logged-in account). A CLI that doesn't answer it just means no suggestions.
 
+Replies show as they are written thanks to the CLI's `--include-partial-messages`: it sends the API's stream
+events as `stream_event` lines (`content_block_start`, `content_block_delta` with a `text_delta`,
+`content_block_stop`), and each finished block again as an `assistant` message, with the `uuid` the
+transcript files it under. The server keeps the text block being written (not a subagent's, which carry a
+`parent_tool_use_id`) and sends it with `/api/chat` as `live`; once the transcript has that `uuid`, the block
+is an ordinary message and `live` goes, so it is never shown twice or missing for a moment. A turn stopped
+halfway drops it. While such a session works, the chat asks for `/api/chat` four times a second instead of
+once. Like the suggested reply, the flag is passed from Claude Code 2.1.314 on.
+
+When an API request fails and will be tried again, the CLI sends `{ type: 'system', subtype: 'api_retry',
+attempt, max_retries, retry_delay_ms, error_status, error }`: `error_status` is null without an HTTP answer
+(no connection), `error` is a cause such as `overloaded`, `rate_limit` or `server_error`. The server keeps the
+latest for the session and sends it with the chat's control as `retry`, with the time left till the next try;
+it goes when the API answers again (a `message_start` stream event or a reply), when the turn ends, or when
+you send something. A turn that gives up ends with an error result, shown as before. The CLI sends these
+without any flag.
+
 The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
 it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
 send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after

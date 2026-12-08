@@ -150,6 +150,23 @@
     return 'Allow, and ' + parts.join('; ');
   }
 
+  // The chat's status line while the API fails and the CLI tries again (control.retry: { attempt, max, status,
+  // cause, inMs }): what went wrong, which try is next and when.
+  const RETRY_CAUSES = {
+    overloaded: 'The API is overloaded',
+    rate_limit: 'The API is rate limiting',
+    server_error: 'The API had an error',
+    authentication_failed: 'The API refused the login',
+    billing_error: 'The API reports a billing problem',
+  };
+  function retryText(r) {
+    const why = r.status === null && r.cause === 'unknown' ? "Can't reach the API"
+      : (RETRY_CAUSES[r.cause] || 'The API request failed') + (r.status ? ` (HTTP ${r.status})` : '');
+    const secs = Math.ceil((r.inMs || 0) / 1000);
+    const which = r.max ? `try ${r.attempt} of ${r.max}` : `try ${r.attempt}`;
+    return `${why}. Trying again (${which})${secs > 0 ? ` in ${secs} s` : ''}…`;
+  }
+
   // The commands to suggest while you type one ("/comp"): null when the box doesn't hold just the start of a
   // command (no / first, or a space already typed), else up to max of them, those whose name (or an alias)
   // starts with what was typed first, then those that only contain it, each group in the CLI's order.
@@ -650,7 +667,7 @@
     fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf,
     resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf, parseHM, fmtHM,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-    MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt,
+    MODEL_CHOICES, modelLabel, modelAlias, suggestionText, retryText, commandMatches, mentionAt,
     CHAT_GAP_MS, chatUnits, renderMarkdown,
     diffLines: (a, b) => { const id = numbering(); return diff(a.map(id), b.map(id)); },
     linesOf, hunksOf, patchStats, wordSpans, renderPatch, DIFF_SHOW_MAX,

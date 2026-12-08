@@ -117,6 +117,15 @@ test('page: the jump goes longest waiting first, then on, then from the top', ()
 
 // --- models and permission prompts --------------------------------------------------------------
 
+test('page: the status line while the API fails and the CLI tries again', () => {
+  // no answer at all (no connection), as the CLI reports it: status null, cause unknown
+  assert.equal(DW.retryText({ attempt: 3, max: 10, status: null, cause: 'unknown', inMs: 2415 }), "Can't reach the API. Trying again (try 3 of 10) in 3 s…");
+  assert.equal(DW.retryText({ attempt: 1, max: 10, status: 529, cause: 'overloaded', inMs: 500 }), 'The API is overloaded (HTTP 529). Trying again (try 1 of 10) in 1 s…');
+  assert.equal(DW.retryText({ attempt: 2, max: 0, status: 500, cause: 'server_error', inMs: 0 }), 'The API had an error (HTTP 500). Trying again (try 2)…');
+  assert.equal(DW.retryText({ attempt: 4, max: 10, status: 418, cause: 'unknown', inMs: 0 }), 'The API request failed (HTTP 418). Trying again (try 4 of 10)…');
+  assert.equal(DW.retryText({ attempt: 1, max: 10, status: null, cause: 'model_not_found', inMs: 0 }), 'The API request failed. Trying again (try 1 of 10)…');
+});
+
 test('page: model names and the words on the "allow, and ..." button', () => {
   assert.deepEqual(['claude-opus-5-5', 'claude-haiku-4-5-20251001', 'claude-sonnet-5[1m]', 'claude-fable-5-2', 'gpt-x'].map(DW.modelLabel),
     ['Opus 5.5', 'Haiku 4.5', 'Sonnet 5', 'Fable 5.2', 'gpt-x']);

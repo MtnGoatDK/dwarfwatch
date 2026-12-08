@@ -5,7 +5,10 @@
 // AskUserQuestion instead, one starting with "elicit" passes on an MCP server's form question (elicitation),
 // one starting with "plan" presents a plan with ExitPlanMode, one starting with
 // "edit" asks to Edit a.txt, one starting with "logout" fails
-// like a logged-out CLI); an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
+// like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
+// as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
+// starting with "retry" reports two failed API requests before it answers);
+// an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
 // FAKE_CLAUDE_LOG, with its arguments first.
@@ -48,7 +51,55 @@ if (argAfter('--worktree')) {
   cwd = require('path').join(cwd, '.claude', 'worktrees', argAfter('--worktree'));
   fs.mkdirSync(cwd, { recursive: true });
 }
-let next = 0, started = false, buf = '';
+let next = 0, started = false, buf = '', streaming = null;
+
+// "stream": the reply in pieces, as the real CLI sends them with --include-partial-messages; the rest a second
+// later (an interrupt before then stops it), the finished block as an assistant message, and the transcript
+// line with the same uuid 600 ms after that, then the turn's result.
+function streamReply() {
+  const ev = (event, parent) => out({ type: 'stream_event', event, parent_tool_use_id: parent || null, uuid: 'e-' + ++next, session_id: 'fake' });
+  const delta = (text, parent) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, parent);
+  ev({ type: 'message_start', message: { id: 'msg_' + next } });
+  ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  delta('Hello');
+  delta('SUBAGENT', 'toolu_sub'); // a subagent writing at the same time
+  delta(', wor');
+  streaming = setTimeout(() => {
+    delta('ld');
+    const uuid = require('crypto').randomUUID();
+    const message = { id: 'msg_' + next, role: 'assistant', model, content: [{ type: 'text', text: 'Hello, world' }] };
+    out({ type: 'assistant', uuid, parent_tool_use_id: null, session_id: 'fake', message });
+    ev({ type: 'content_block_stop', index: 0 });
+    ev({ type: 'message_stop' });
+    streaming = setTimeout(() => {
+      streaming = null;
+      const id = argAfter('--session-id') || argAfter('--resume');
+      const dir = require('path').join(process.env.CLAUDE_CONFIG_DIR || '', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(require('path').join(dir, id + '.jsonl'), JSON.stringify({ type: 'assistant', uuid, sessionId: id, cwd, timestamp: new Date().toISOString(), message }) + '\n');
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'Hello, world' });
+    }, 600);
+  }, Number(process.env.FAKE_CLAUDE_STREAM_MS) || 1000); // longer, to look at it in the page
+}
+
+// "retry": two failed API requests, as the real CLI reports them (the first got no answer, the second a 529),
+// then the reply after the second one's delay (FAKE_CLAUDE_RETRY_MS, longer to look at it in the page).
+function retryReply() {
+  const delay = Number(process.env.FAKE_CLAUDE_RETRY_MS) || 800;
+  const failed = (attempt, status, error, ms) => out({ type: 'system', subtype: 'api_retry', attempt, max_retries: 10,
+    retry_delay_ms: ms, error_status: status, error, session_id: 'fake', uuid: 'e-' + ++next });
+  failed(1, null, 'unknown', 100);
+  streaming = setTimeout(() => {
+    failed(2, 529, 'overloaded', delay);
+    streaming = setTimeout(() => {
+      streaming = null;
+      out({ type: 'assistant', uuid: require('crypto').randomUUID(), parent_tool_use_id: null, session_id: 'fake',
+        message: { id: 'msg_' + next, role: 'assistant', model, content: [{ type: 'text', text: 'Back again' }] } });
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'Back again' });
+    }, delay);
+  }, 100);
+}
+
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buf += chunk;
@@ -67,6 +118,8 @@ process.stdin.on('data', (chunk) => {
         out({ type: 'result', subtype: 'success', is_error: false, result: 'Set effort level' });
         continue;
       }
+      if (/^stream\b/.test(m.message.content) && process.argv.includes('--include-partial-messages')) { streamReply(); continue; }
+      if (/^retry\b/.test(m.message.content)) { retryReply(); continue; }
       if (/^ask\b/.test(m.message.content)) { // Claude's AskUserQuestion, as the CLI hands it over for an answer
         out({ type: 'control_request', request_id: 'r-' + ++next, request: {
           subtype: 'can_use_tool', tool_name: 'AskUserQuestion', display_name: 'AskUserQuestion',
@@ -135,6 +188,8 @@ process.stdin.on('data', (chunk) => {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { mode: m.request.mode } } });
       out({ type: 'system', subtype: 'status', status: null, permissionMode: m.request.mode });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt') {
+      clearTimeout(streaming); // a reply being written stops where it is
+      streaming = null;
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'initialize') {

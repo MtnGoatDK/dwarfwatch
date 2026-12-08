@@ -678,6 +678,9 @@
     max-width: var(--col); margin: 0 auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px;
     font-size: var(--ch-font); line-height: 1.6; color: #efe4d4;
   }
+  /* the reply being written: right under the conversation, one gap below its last message */
+  .ch-livebox { margin-top: -14px; padding-top: 0; }
+  .ch-livebox[hidden] { display: none; }
   .ch-sep { display: flex; align-items: center; gap: 10px; color: #8a7d6e; font-size: .78em; }
   .ch-sep::before, .ch-sep::after { content: ""; flex: 1; height: 1px; background: #33281f; }
   .ch-user { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
@@ -865,6 +868,12 @@
   .ch-status[data-k="busy"] .ch-status-text::before {
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
     background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite;
+  }
+  /* the API failed and the CLI tries again: still working, in amber */
+  .ch-status[data-k="retry"] { color: #e8c27a; }
+  .ch-status[data-k="retry"] .ch-status-text::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
+    background: #e8c27a; animation: ch-pulse 1.2s ease-in-out infinite;
   }
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
@@ -2373,7 +2382,8 @@ const chatPanel = (() => {
     '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
-    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-ask"></div></div>' +
+    // the reply Claude is writing goes under the conversation, styled like it, until the transcript has it
+    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div><div class="ch-ask"></div></div>' +
     '<div class="ch-bottom">' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
       '<details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
@@ -2772,6 +2782,7 @@ function openChat(id, fromCard, meta) {
     $('.ch-list', chatPanel).replaceChildren();
     $('.ch-ask', chatPanel).replaceChildren();
     $('.ch-jump', chatPanel).hidden = true;
+    renderLive(null);
     renderTasks(null);
   }
   if (meta) chat.meta = meta;
@@ -2786,8 +2797,13 @@ function openChat(id, fromCard, meta) {
   $('.tv-close', chatPanel).focus({ preventScroll: true });
   loadChat();
   clearInterval(chat.timer);
-  // every second while Dwarfwatch runs the session (its questions should not wait), else every two
-  chat.timer = setInterval(() => { chat.tick = (chat.tick || 0) + 1; if ((chat.control && chat.control.driven) || chat.tick % 2) loadChat(); }, 1000);
+  // every quarter second while a session Dwarfwatch runs is working (its reply shows as it is written), every
+  // second while it waits (its questions should not wait), else every two
+  chat.timer = setInterval(() => {
+    chat.tick = (chat.tick || 0) + 1;
+    const c = chat.control, every = c && c.driven ? (c.busy && !(c.pending && c.pending.length) ? 1 : 4) : 8;
+    if (chat.tick % every === 0) loadChat();
+  }, 250);
 }
 let lastChat = null; // the conversation last closed, { id, meta }: the ▦ menu's Chat opens it again
 function rememberChat() {
@@ -2832,14 +2848,14 @@ async function loadChat() {
   try {
     const res = await fetch('/api/chat?id=' + encodeURIComponent(id) + (chat.version === null ? '' : '&v=' + chat.version), { cache: 'no-store' });
     if (id !== chat.id) return; // switched to another session meanwhile
-    if (res.status === 404) { chat.control = null; renderControl(null); renderTasks(null); chatNote('This session is no longer running.'); return; }
+    if (res.status === 404) { chat.control = null; renderControl(null); renderTasks(null); renderLive(null); chatNote('This session is no longer running.'); return; }
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     if (id !== chat.id) return;
     chat.control = data.control || null;
     renderControl(chat.control);
     paintChatHead();
-    if (data.same) return;
+    if (data.same) { renderLive(data.live); return; }
     if (data.gen !== chat.gen) { // read again from the start: numbers mean other messages now
       if (chat.gen !== null) clearChat();
       chat.gen = data.gen;
@@ -2848,9 +2864,11 @@ async function loadChat() {
     if (data.version === -1 && chat.control && chat.control.driven) { // started, nothing written yet
       if (!$('.ch-list', chatPanel).children.length) $('.ch-list', chatPanel).append(noteEl('Starting…'));
       chat.version = null;
+      renderLive(data.live);
       return;
     }
     renderChat(data.messages || []);
+    renderLive(data.live); // after the messages: the one it was writing may be among them now
     renderTasks(data.tasks);
   } catch {
     if (id === chat.id) chatNote('Could not reach the server.');
@@ -3202,9 +3220,10 @@ function renderControl(c) {
   const err = chat.localError || (c && c.error) || '';
   const working = driven && c.busy && !(c.pending && c.pending.length);
   const cutOff = driven && c.interrupted && !working;
+  const retry = working && c.retry; // the API failed and the CLI tries again
   status.hidden = !working && !err && !cutOff;
-  status.dataset.k = err ? 'error' : working ? 'busy' : 'cut';
-  set(statusText, err || (working ? 'Claude is working…' : 'Dwarfwatch restarted in the middle of this turn, so it stopped.'));
+  status.dataset.k = err ? 'error' : retry ? 'retry' : working ? 'busy' : 'cut';
+  set(statusText, err || (retry ? DW.retryText(retry) : working ? 'Claude is working…' : 'Dwarfwatch restarted in the middle of this turn, so it stopped.'));
   $('.ch-stop', chatPanel).hidden = !working;
   $('.ch-resume', chatPanel).hidden = !cutOff;
 
@@ -3776,6 +3795,7 @@ function renderTasks(list) {
 
 function clearChat() {
   $('.ch-list', chatPanel).replaceChildren();
+  renderLive(null);
   Object.assign(chat, { version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false });
 }
 function chatNote(text) {
@@ -3800,11 +3820,36 @@ function renderChat(messages) {
   for (const el of [...list.children]) if (!keep.has(el)) el.remove();
   placeInOrder(list, els);
   chat.units = next;
+  // no reply from Claude since your last message: one being written gets the "Claude" label, as it will
+  // when the transcript has it (page-lib.js chatUnits)
+  chat.newTurn = true;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const k = messages[i].kind;
+    if (k === 'assistant') { chat.newTurn = false; break; }
+    if (k === 'user' || k === 'event') break;
+  }
   const lastN = messages.length ? messages[messages.length - 1].n : -1;
   if (follow) scroller.scrollTop = scroller.scrollHeight;
   else if (lastN !== chat.lastN) $('.ch-jump', chatPanel).hidden = false;
   chat.lastN = lastN;
   chat.drawn = true;
+}
+
+// The reply Claude is writing ({ id, text } from the server, or null), under the conversation and drawn like
+// one of its replies; redrawn only when it changes, following it down unless you scrolled up.
+function renderLive(live) {
+  const box = $('.ch-livebox', chatPanel), label = chat.newTurn !== false;
+  const key = live ? live.id + (label ? 'l' : '') + '\n' + live.text : '';
+  if (key === (chat.liveKey || '')) return;
+  chat.liveKey = key;
+  if (!live) { box.hidden = true; box.replaceChildren(); return; }
+  const scroller = $('.ch-scroll', chatPanel), follow = nearBottom(scroller) || !chat.drawn;
+  const el = make('div', 'ch-reply');
+  if (label) el.append(make('div', 'ch-label', 'Claude'));
+  renderMarkdown(el, live.text);
+  box.replaceChildren(el);
+  box.hidden = false;
+  if (follow) scroller.scrollTop = scroller.scrollHeight;
 }
 
 // What to draw (page-lib.js groups the messages; these make the elements).
