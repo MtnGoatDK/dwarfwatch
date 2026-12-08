@@ -2038,6 +2038,48 @@ test('http: side questions, MCP sign-in, permission rules, thinking budget and c
   }
 });
 
+test('http: a session ending fails what was still asked of it, and takes its terminal-tools config with it', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const cwd = path.join(tmp, 'drive-ending');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'hello' })).body);
+    const config = path.join(dw.toolsDir(), id + '.json');
+    assert.ok(fs.existsSync(config), 'written for the session');
+    // a side question the CLI never answers, then End: answered at once, not after 3 minutes
+    const asked = post('side', { id, question: 'hang' });
+    await new Promise((r) => setTimeout(r, 200));
+    const t0 = Date.now();
+    await post('end', { id });
+    const r = await asked;
+    assert.equal(r.status, 409);
+    assert.equal(JSON.parse(r.body).error, 'The session ended.');
+    assert.ok(Date.now() - t0 < 10000, 'not at its timeout');
+    for (let i = 0; i < 100 && fs.existsSync(config); i++) await new Promise((res) => setTimeout(res, 25));
+    assert.ok(!fs.existsSync(config), 'removed once the CLI exited');
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('startup: terminal-tools configs left by a crash are removed', () => {
+  fs.mkdirSync(dw.toolsDir(), { recursive: true });
+  const left = path.join(dw.toolsDir(), '12345678-1234-1234-1234-123456789abc.json');
+  const other = path.join(dw.toolsDir(), 'keep.txt');
+  fs.writeFileSync(left, '{}');
+  fs.writeFileSync(other, 'x');
+  dw.clearToolsConfigs();
+  assert.ok(!fs.existsSync(left));
+  assert.ok(fs.existsSync(other), 'only its own configs');
+  fs.rmSync(other);
+});
+
 test('http: Send now: a waiting message goes at once, the turn before it stopped', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

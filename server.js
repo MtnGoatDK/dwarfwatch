@@ -1034,8 +1034,15 @@ function inputPreview(input) {
 // server for it alone, with its id, in a config file of its own (passed with --mcp-config; the command line goes
 // through a shell, where JSON would need quoting). The terminals are the overlay app's, so on Windows only, unless
 // DWARFWATCH_TERMINAL_TOOLS says otherwise (1 or 0). The file's path, or '' for none.
+const toolsDir = () => path.join(path.dirname(ROSTER_FILE), 'mcp'); // next to the roster (defined further down)
+// At startup, before sessions are resumed: configs left by CLIs that did not exit through us (a crash, a kill).
+function clearToolsConfigs() {
+  let names = [];
+  try { names = fs.readdirSync(toolsDir()); } catch { return; }
+  for (const name of names) if (/^[0-9a-f-]{36}\.json$/i.test(name)) fs.rmSync(path.join(toolsDir(), name), { force: true });
+}
 function terminalToolsConfig(id) {
-  const MCP_DIR = path.join(path.dirname(ROSTER_FILE), 'mcp'); // (next to the roster, defined further down)
+  const MCP_DIR = toolsDir();
   const want = process.env.DWARFWATCH_TERMINAL_TOOLS;
   if (want === '0' || (process.platform !== 'win32' && want !== '1')) return '';
   const file = path.join(MCP_DIR, id + '.json');
@@ -1064,6 +1071,7 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
   if (atLeast(cliVersion, STREAM_FROM)) args.push('--include-partial-messages');
   const tools = terminalToolsConfig(id);
   if (tools) args.push('--mcp-config', `"${tools}"`);
+  const toolsFile = tools;
   // its own process group outside Windows, so killTree can end the shell and the CLI together
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -1081,7 +1089,8 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
     mcpFailed: 0, // how many of its MCP servers failed to connect, as its init message or the last mcp_status said
     sent: new Map(), // the messages you sent, by the uuid they went with, till the CLI is done with them (see queueMessage)
     queued: new Map(), // those of them waiting their turn
-    userEnded: false };
+    userEnded: false,
+    toolsFile }; // its terminal-tools config (see terminalToolsConfig), removed when the CLI exits
   drivers.set(id, d);
   keepDriven(d);
   proc.stdout.setEncoding('utf8');
@@ -1106,6 +1115,11 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
     d.retry = null;
     d.queued.clear();
     d.sent.clear();
+    // what was asked of it and not answered (a side question, Context, a sign-in): failed now, not at its timeout
+    const open = [...d.calls.values()];
+    d.calls.clear();
+    for (const call of open) if (call.fail) { try { call.fail('The session ended.'); } catch (err) { console.warn('a request failed badly:', err.message); } }
+    if (d.toolsFile) fs.rm(d.toolsFile, { force: true }, () => {}); // written again if it is resumed
     for (const t of d.tasks.values()) if (t.status === 'running' || t.status === 'pending' || t.status === 'paused') { t.status = 'ended'; t.endedAt = Date.now(); }
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
@@ -1395,8 +1409,8 @@ function taskOutput(d, taskId) {
   return new Promise((resolve) => {
     const t = d.tasks.get(taskId);
     if (!t || !t.background || !taskHasOutput(t.type)) { resolve(null); return; }
-    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer.' }), TASK_OUTPUT_MS);
-    controlCall(d, { subtype: 'get_task_output', task_id: t.id }, (r) => {
+    const timer = setTimeout(() => { d.calls.delete(rid); resolve({ error: 'The CLI did not answer.' }); }, TASK_OUTPUT_MS);
+    const rid = controlCall(d, { subtype: 'get_task_output', task_id: t.id }, (r) => {
       clearTimeout(timer);
       resolve({ output: plainOutput(typeof r.output === 'string' ? r.output : ''), total: whole(r.total_bytes), truncated: r.truncated === true });
     }, true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI could not read it.', 300) }); });
@@ -1418,8 +1432,8 @@ function plainOutput(text) {
 const DIFF_MS = 20000, DIFF_LINES_MAX = 3000, DIFF_FILE_STATUS = ['added', 'modified', 'removed', 'renamed', 'copied'];
 function sessionDiff(d) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer in time.' }), DIFF_MS);
-    controlCall(d, { subtype: 'get_workspace_diff' }, (r) => { clearTimeout(timer); resolve(diffOf(r)); },
+    const timer = setTimeout(() => { d.calls.delete(rid); resolve({ error: 'The CLI did not answer in time.' }); }, DIFF_MS);
+    const rid = controlCall(d, { subtype: 'get_workspace_diff' }, (r) => { clearTimeout(timer); resolve(diffOf(r)); },
       true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI could not make the diff.', 300) }); });
   });
 }
@@ -1621,8 +1635,8 @@ async function driveSendNow(body) {
 // One of our control requests, as a promise: { response } or { error } (a refusal, or no answer in ms).
 function cliAsk(d, request, ms) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer in time.' }), ms);
-    controlCall(d, request, (response) => { clearTimeout(timer); resolve({ response }); },
+    const timer = setTimeout(() => { d.calls.delete(rid); resolve({ error: 'The CLI did not answer in time.' }); }, ms);
+    const rid = controlCall(d, request, (response) => { clearTimeout(timer); resolve({ response }); },
       true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI refused that.', 300) }); });
   });
 }
@@ -1795,10 +1809,12 @@ const pickFrom = (list, v) => (v === undefined || v === null || v === '' ? '' : 
 // One of our control requests to the CLI; done(response) gets its answer. A refusal shows as the session's
 // error, unless quiet (something nice to have, such as the command list).
 // fail(error), when given, takes a refusal instead.
+// Returns the request's id; when the CLI exits, those still open get fail('The session ended.').
 function controlCall(d, request, done, quiet = false, fail = null) {
   const rid = 'dw-' + ++d.next;
   d.calls.set(rid, { done, quiet, fail });
   writeDriver(d, { type: 'control_request', request_id: rid, request });
+  return rid;
 }
 
 // The commands you can type with a / (skills too), from the CLI's answer to initialize: [{ name,
@@ -3635,6 +3651,7 @@ function start() {
     process.exit(2);
   }).listen(PORT, '127.0.0.1', () => {
     console.log(`Dwarfwatch running at http://localhost:${PORT}`);
+    clearToolsConfigs(); // the port is ours, so no other Dwarfwatch runs sessions with them
     resumeDriven();
   });
 }
@@ -3642,7 +3659,7 @@ function start() {
 if (require.main === module) start();
 
 module.exports = {
-  rulesOf, contextOf,
+  rulesOf, contextOf, clearToolsConfigs, toolsDir,
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,

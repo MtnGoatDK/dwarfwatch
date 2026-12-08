@@ -2593,7 +2593,7 @@ const chatPanel = (() => {
   $('.ch-mcp', el).addEventListener('click', () => { if (sideView() === 'mcp') showSideView(null); else openMcp(); });
   $('.ch-ctx', el).addEventListener('click', () => { if (sideView() === 'context') showSideView(null); else openInfo('context'); });
   $('.ch-rules', el).addEventListener('click', () => { if (sideView() === 'rules') showSideView(null); else openInfo('rules'); });
-  $('.ch-btw', el).addEventListener('click', (e) => { if (e.target.closest('.ch-btwclose')) { chat.btw = null; renderBtw(); } });
+  $('.ch-btw', el).addEventListener('click', (e) => { if (e.target.closest('.ch-btwclose')) { sideQuestions.delete(chat.id); renderBtw(); } });
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
@@ -2937,6 +2937,7 @@ function openChat(id, fromCard, meta) {
     renderTasks(null);
     renderBackground(null);
     showSideView(null);
+    renderBtw();
   }
   if (meta) chat.meta = meta;
   addChatTab(id, meta);
@@ -3998,16 +3999,23 @@ async function loadMcp() {
 async function mcpSignIn(server) {
   const mv = chat.mcp;
   if (!mv || mv.busy) return;
+  // a browser allows a new window only during the click; asking Claude Code for the page can take longer
+  // (it may first look up the server's sign-in and register with it), so the window is opened now. Not in
+  // the overlay app, which opens each new window in your browser at once: there it waits for the address.
+  const inApp = (() => { try { return !!(window.top.chrome && window.top.chrome.webview); } catch { return false; } })();
+  const win = inApp ? null : window.open('', '_blank');
   mv.busy = server;
   mv.problem = '';
   renderMcp();
   const out = await sessionAction('mcp-auth', { id: mv.id, server });
+  // the window opened for it gets the sign-in page, or goes (an error, or nothing to sign in to)
+  if (win) { if (out.url) { win.opener = null; win.location.href = out.url; } else win.close(); }
   if (chat.mcp !== mv) return;
   mv.busy = '';
   if (out.error) mv.problem = server + ': ' + out.error;
   else if (out.url) {
     mv.signin = { server, url: out.url, back: out.back };
-    window.open(out.url, '_blank', 'noopener');
+    if (!win) window.open(out.url, '_blank', 'noopener');
     clearInterval(mv.poll);
     const until = Date.now() + 5 * 60 * 1000;
     mv.poll = setInterval(() => {
@@ -4223,10 +4231,11 @@ function rulesParts(d) {
 }
 
 // Side questions (/btw): asked beside the conversation, answered from it, and kept out of it. Each one goes
-// with the ones before it, so they can follow on; ✕ drops them.
+// with the ones before it, so they can follow on; ✕ drops them. Kept per session (by id) while the page is open.
+const sideQuestions = new Map(); // session id -> { id, items: [{ question, answer, error }] }
 function renderBtw() {
   const box = $('.ch-btw', chatPanel);
-  const bt = chat.btw && chat.btw.id === chat.id ? chat.btw : null;
+  const bt = chat.id ? sideQuestions.get(chat.id) : null;
   box.hidden = !bt || !bt.items.length;
   if (box.hidden) { box.replaceChildren(); return; }
   const head = make('div', 'ch-btwhead');
@@ -4247,15 +4256,15 @@ function renderBtw() {
   box.scrollTop = box.scrollHeight;
 }
 async function askSide(question) {
-  if (!chat.btw || chat.btw.id !== chat.id) chat.btw = { id: chat.id, items: [] };
-  const bt = chat.btw;
+  let bt = sideQuestions.get(chat.id);
+  if (!bt) { bt = { id: chat.id, items: [] }; sideQuestions.set(chat.id, bt); }
   const history = bt.items.filter((x) => x.answer).map((x) => ({ question: x.question, response: x.answer }));
   const item = { question, answer: '', error: '' };
   bt.items.push(item);
   renderBtw();
   const out = await sessionAction('side', { id: bt.id, question, history });
   if (out.error) item.error = out.error; else item.answer = out.answer;
-  if (chat.btw === bt) renderBtw();
+  if (chat.id === bt.id) renderBtw(); // else shown when you come back to it
 }
 
 function openNewSession() {
@@ -4265,6 +4274,7 @@ function openNewSession() {
   clearInterval(chat.timer);
   rememberChat();
   Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
+  renderBtw();
   chatPanel.hidden = false;
   placeChat();
   set($('h2', chatPanel), 'New session');

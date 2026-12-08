@@ -367,7 +367,8 @@ process.stdin.on('data', (chunk) => {
         setTimeout(() => { server.status = 'connected'; server.tools = [{ name: 'find' }]; }, Number(process.env.FAKE_CLAUDE_AUTH_MS) || 1500);
       }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'side_question') {
-      // answered from the conversation, as the real CLI does, without adding to it
+      // answered from the conversation, as the real CLI does, without adding to it ("hang": never answered)
+      if (m.request.question === 'hang') continue;
       const h = Array.isArray(m.request.history) ? m.request.history.length : 0;
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id,
         response: { response: 'On the side: ' + m.request.question + (h ? ` (after ${h} before)` : ''), synthetic: false } } });

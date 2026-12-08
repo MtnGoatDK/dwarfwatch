@@ -235,10 +235,13 @@ sealed partial class OverlayForm : Form
         }
     }
 
+    // A new window the page asks for (window.open, a link with target=_blank): our own page, a web link in the
+    // chat or an MCP server's sign-in page, in your browser. Nothing else: a file: or app protocol would hand a
+    // link in Claude's reply to whatever program claims it.
     static void OpenExternal(string url)
     {
-        if (!url.StartsWith(Origin + "/", StringComparison.OrdinalIgnoreCase)) return; // only our own page
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "mailto")) return;
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
 
     // A page of its own in the window, for when the mine can't be shown: what is wrong, and buttons (web
