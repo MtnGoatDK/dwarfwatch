@@ -119,8 +119,31 @@ its `status` (`connected`, `failed`, `needs-auth`, `pending` or `disabled`), `er
 `type`, never the rest. **Turn off** / **Turn on** send `{ subtype: 'mcp_toggle', serverName, enabled }`, which
 the CLI saves in the folder's settings in `~/.claude.json` (`disabledMcpServers`), and **Reconnect**
 `{ subtype: 'mcp_reconnect', serverName }`. The mark on the button comes from the `mcp_servers` list in the
-CLI's `init` message and from the last `mcp_status`. These requests are in the Agent SDK's types, not
+CLI's `init` message and from the last `mcp_status`. **Sign in** sends `{ subtype: 'mcp_authenticate',
+serverName }`, which answers as soon as the CLI has the sign-in page: `{ authUrl, requiresUserAction,
+callbackExpected, callbackPort }`, or `requiresUserAction: false` when there is nothing to do. The CLI waits
+on `localhost:callbackPort` for the browser to come back and then connects the server by itself; for a
+claude.ai connector `authUrl` is its page on claude.ai and nothing comes back (`callbackExpected: false`).
+Only an http(s) address goes to the page, which opens it. These requests are in the Agent SDK's types, not
 documented on their own.
+
+**Context** asks for `{ subtype: 'get_context_usage' }` (served by `/api/chat/context`), what `/context`
+shows: `categories` (`name`, `tokens`, `kind`: `used`, `deferred`, `buffer` or `free`), `totalTokens`,
+`maxTokens`, `percentage`, `autoCompactThreshold`, and per part `memoryFiles`, `mcpTools` (per tool, with
+its server and whether it is loaded), `agents`, `skills` and `messageBreakdown`. The server passes on
+names, paths and token counts only (MCP tools added up per server), never what the files say. **Rules** asks
+for `{ subtype: 'list_permission_rules' }` (served by `/api/chat/rules`), what `/permissions` lists:
+`state.rules` (`behavior`, `source`, `rule` as written, and `description`: `{ prefix, emphasis, suffix }`,
+its plain-words reading), `workspaceDirectories` and `originalCwd`. A rule can hold characters that can't
+be seen; the page shows them as `\u{..}`.
+
+The **thinking budget** is `{ subtype: 'set_max_thinking_tokens', max_thinking_tokens }`: `0` turns thinking
+off, a number is the budget (the CLI takes at least 1024) and `null` puts back the session's own. Unlike
+effort, it has a request of its own and takes effect at once. It is saved with the session, and set again
+with the same request when Dwarfwatch starts the session again. A **side question** (`/btw` in the box) is
+`{ subtype: 'side_question', question, history: [{ question, response }] }`, which answers `{ response }`
+from the conversation without adding to it, also while a turn runs; the page keeps the side questions
+asked so far and sends them as `history`, so one can follow on from another.
 
 Each message goes to the CLI with a `uuid` of its own, and the CLI reports what becomes of it as
 `{ type: 'command_lifecycle', command_uuid, state }`: `queued`, `started`, `completed`, `cancelled`,

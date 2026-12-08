@@ -277,9 +277,22 @@ one git doesn't know yet shows only its counts.
 failed (with why), connecting, off or waiting for you to sign in, where it is set up (yours, this folder, the
 project's `.mcp.json`, claude.ai) and how many tools it gives Claude. **Reconnect** connects one again, and
 **Turn off** / **Turn on** switch it. Claude Code saves that for the folder, as its `/mcp` does, so later
-sessions there start the same way. The button turns red (**MCP !**) when a server failed to connect. Signing in
-to a server can't be done from Dwarfwatch: use `/mcp` in Claude Code in a terminal, or connect a claude.ai
-connector on claude.ai.
+sessions there start the same way. The button turns red (**MCP !**) when a server failed to connect. A server
+waiting for you to sign in has **Sign in**: its sign-in page opens in your browser, and once you are done
+there Claude Code connects it by itself (the list reads itself again every few seconds). A claude.ai
+connector is connected on claude.ai instead: **Sign in** opens its page there; press **Reconnect** after.
+
+**Context** shows what fills the session's context window, as `/context` does in Claude Code: how much of it
+is used, as a bar and per part (system prompt, tools, MCP tools, memory files, skills, messages, the buffer
+kept free for compacting), and when Claude Code compacts the conversation. Tools that are only loaded when
+Claude needs them are listed but not counted. Below, folded: messages by kind, each MCP server's tools, the
+memory files, skills and agents, with their tokens.
+
+**Rules** lists the session's permission rules, as `/permissions` does: what Claude may do without asking,
+what it asks you about first and what it may not do, each in plain words with the rule as written and where
+it comes from (your settings, the project's, your organization's, how the session started, or allowed while
+it runs), and the folders Claude works in. To change them, edit the settings files (or `/permissions` in
+Claude Code).
 
 In the Dwarfwatch window, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
 moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
@@ -327,10 +340,15 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 - an **@** (at the start or after a space) lists the files in the session's folder as you type a name or
   path (git's list in a repository, so ignored files stay out); picking one puts `@path` in the box (quoted
   when it has a space), which Claude Code attaches to your message;
-- like the bar under the Claude app's message box, three pickers above it choose the **model** (Opus,
+- like the bar under the Claude app's message box, pickers above it choose the **model** (Opus,
   Sonnet, Haiku, Fable), the **effort** (low to max) and the **permission mode** (Ask, Accept edits, Auto,
   Plan, Don't ask), also when starting; they can be changed while the session runs (an effort change is
-  sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered;
+  sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered. While it
+  runs, a fourth sets the **thinking budget**: the most tokens Claude may think with before it answers (4k,
+  16k or 32k), **No thinking**, or **Default thinking**, the session's own;
+- `/btw` and a question asks Claude a **side question**: answered from the conversation so far, also while
+  Claude works, without becoming part of it. The answer shows in a box above the message box; more `/btw`
+  questions follow on from the ones before, and **✕** closes them;
 - when Claude wants to run a command or edit a file you have not allowed, the question shows in the
   chat with **Allow**, **Allow, and …** (the CLI's own suggestion, such as accepting edits for the rest of
   the session) and **Deny**; the dwarf climbs up for it like for any question. An Edit or Write shows as a
@@ -355,7 +373,7 @@ Sessions open in the desktop app or a terminal belong to that process and stay r
 **Open in Claude** instead.
 
 The sessions Dwarfwatch runs end when it stops (closing or updating the overlay app, a crash), but they
-come back on its next start, with the model, effort and permission mode they had. One that was in the
+come back on its next start, with the model, effort, permission mode and thinking budget they had. One that was in the
 middle of a turn says so in the chat, with a **Continue** button; it is not continued by itself, since the
 turn may have been cut off halfway through a command (Claude runs that command again when you continue,
 asking first as usual). Sessions you **End**, ones that stopped by themselves, and ones you have since

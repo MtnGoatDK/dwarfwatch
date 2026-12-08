@@ -1432,7 +1432,7 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
   try {
     // started: saved with what was picked, busy while its turn runs, idle once it is done
     const { id } = JSON.parse((await post('start', { cwd, text: 'make a file', model: 'haiku', effort: 'high', mode: 'plan' })).body);
-    assert.deepEqual({ ...saved(id), startedAt: 0 }, { id, cwd, model: 'haiku', effort: 'high', mode: 'plan', busy: true, startedAt: 0 });
+    assert.deepEqual({ ...saved(id), startedAt: 0 }, { id, cwd, model: 'haiku', effort: 'high', mode: 'plan', thinking: '', busy: true, startedAt: 0 });
     let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
     await post('answer', { id, request: c.pending[0].id, decision: 'allow' });
     await until(id, (x) => !x.busy, 'the turn to end');
@@ -1458,7 +1458,7 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     transcript(elsewhere, cwd);
     fs.writeFileSync(liveFile, JSON.stringify({ pid: process.pid, sessionId: elsewhere, cwd, status: 'idle', startedAt: 1 }));
     fs.writeFileSync(dw.drivenFile(), JSON.stringify([
-      { id: cut, cwd, model: 'sonnet', effort: 'low', mode: 'acceptEdits', busy: true },
+      { id: cut, cwd, model: 'sonnet', effort: 'low', mode: 'acceptEdits', thinking: '4000', busy: true },
       { id: gone, cwd, model: '', effort: '', mode: '', busy: false },
       { id: elsewhere, cwd, model: '', effort: '', mode: '', busy: false },
       { id: 'not-a-session', cwd },
@@ -1469,6 +1469,10 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     const { args } = startedWith();
     for (const flag of ['--resume', cut, '--model', 'sonnet', '--effort', 'low', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(flag), 'passes ' + flag);
     assert.ok(!logged().some((m) => m.args && (m.args.includes(gone) || m.args.includes(elsewhere))), 'skipped');
+    // the thinking budget has no flag: it is set again once the CLI runs
+    for (let i = 0; i < 100 && !logged().some((m) => m.request && m.request.subtype === 'set_max_thinking_tokens' && m.request.max_thinking_tokens === 4000); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(logged().some((m) => m.request && m.request.subtype === 'set_max_thinking_tokens' && m.request.max_thinking_tokens === 4000), 'thinking budget set again');
+    assert.equal(saved(cut).thinking, '4000');
     assert.equal(saved(gone), undefined);
     assert.equal(saved(elsewhere), undefined);
     assert.equal(saved(cut).busy, true, 'still cut off');
@@ -1818,6 +1822,7 @@ test('http: MCP servers: listed without their config, turned off and on, reconne
       { name: 'files', status: 'connected', error: '', scope: 'user', type: 'http', tools: 3, version: '1.2.0', own: false },
       { name: 'broken', status: 'failed', error: 'Connection closed', scope: 'local', type: 'stdio', tools: 0, version: '', own: false },
       { name: 'claude.ai Gmail', status: 'needs-auth', error: '', scope: 'claudeai', type: 'claudeai-proxy', tools: 0, version: '', own: false },
+      { name: 'tickets', status: 'needs-auth', error: '', scope: 'project', type: 'http', tools: 0, version: '', own: false },
       { name: 'dwarfwatch', status: 'connected', error: '', scope: 'dynamic', type: 'stdio', tools: 2, version: '1.0.0', own: true },
     ]);
 
@@ -1941,6 +1946,93 @@ test('http: Move to background: what Claude waits on goes on in the background, 
   } finally {
     delete process.env.FAKE_CLAUDE_SLOW_MS;
     delete process.env.FAKE_CLAUDE_TASK_MS;
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: side questions, MCP sign-in, permission rules, thinking budget and context usage', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const get = async (what, id) => { const r = await request(port, { url: '/api/chat/' + what + '?id=' + id, host }); return { status: r.status, body: JSON.parse(r.body || '{}') }; };
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const asked = (subtype) => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === subtype);
+  const cwd = path.join(tmp, 'drive-rest');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_AUTH_MS = '100';
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'hello' })).body);
+
+    // a side question, then one that follows on: the earlier ones go with it
+    let r = await post('side', { id, question: '  what did we decide? ' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.body), { answer: 'On the side: what did we decide?' });
+    r = await post('side', { id, question: 'and why?', history: [{ question: 'what did we decide?', response: 'X' }, { question: 1 }] });
+    assert.deepEqual(JSON.parse(r.body), { answer: 'On the side: and why? (after 1 before)' });
+    assert.deepEqual(asked('side_question').pop().request, { subtype: 'side_question', question: 'and why?', history: [{ question: 'what did we decide?', response: 'X' }] });
+    assert.equal((await post('side', { id, question: '   ' })).status, 409);
+
+    // MCP sign-in: the page gets the sign-in page; the server connects once the browser came back
+    r = await post('mcp-auth', { id, server: 'tickets' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.body), { url: 'https://tickets.example/authorize?state=s1', back: true });
+    assert.deepEqual(asked('mcp_authenticate').pop().request, { subtype: 'mcp_authenticate', serverName: 'tickets' });
+    assert.deepEqual(JSON.parse((await post('mcp-auth', { id, server: 'claude.ai Gmail' })).body), { url: 'https://claude.ai/settings/connectors?server=gmail', back: false });
+    r = await post('mcp-auth', { id, server: 'nope' });
+    assert.equal(r.status, 409);
+    assert.match(JSON.parse(r.body).error, /Server not found/);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal((await get('mcp', id)).body.servers.find((x) => x.name === 'tickets').status, 'connected');
+    assert.deepEqual(JSON.parse((await post('mcp-auth', { id, server: 'tickets' })).body), { url: '' }, 'signed in already: nothing to open');
+
+    // permission rules: as written, with where they come from; a rule that makes no sense is left out
+    r = await get('rules', id);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.rules.map((x) => [x.behavior, x.source, x.rule]), [['allow', 'userSettings', 'Bash(npm run test:*)'], ['allow', 'session', 'Edit'],
+      ['ask', 'projectSettings', 'WebFetch'], ['deny', 'policySettings', 'Read(./.env\u200b)']]);
+    assert.deepEqual(r.body.rules[0].description, { prefix: 'Any Bash command starting with ', emphasis: 'npm run test', suffix: '' });
+    assert.equal(r.body.rules[2].description, null);
+    assert.deepEqual(r.body.folders, ['D:\\shared']);
+    assert.equal(r.body.cwd, cwd);
+
+    // context: the parts, and per MCP server; what the files say is not passed on
+    r = await get('context', id);
+    assert.equal(r.status, 200);
+    const c = r.body;
+    assert.equal(c.total, 34031);
+    assert.equal(c.max, 200000);
+    assert.equal(c.percent, 17);
+    assert.equal(c.autoCompact, 167000);
+    assert.deepEqual(c.categories.find((x) => x.name === 'MCP tools (deferred)'), { name: 'MCP tools (deferred)', tokens: 51522, kind: 'deferred' });
+    assert.deepEqual(c.mcp, [{ name: 'big', tools: 1, loaded: 0, tokens: 51522, loadedTokens: 0 }, { name: 'files', tools: 2, loaded: 2, tokens: 596, loadedTokens: 596 }]);
+    assert.deepEqual(c.memory, [{ path: path.join(cwd, 'CLAUDE.md'), tokens: 1200 }]);
+    assert.deepEqual(c.skills.map((k) => k.name), ['deploy', 'lint']);
+    assert.deepEqual(c.agents, [{ name: 'Explore', tokens: 220 }]);
+    assert.equal(c.messages.toolResults, 8000);
+    assert.ok(!JSON.stringify(c).includes('secret notes'));
+
+    // the thinking budget: a setting like effort, sent as set_max_thinking_tokens
+    assert.equal((await control(id)).thinking, '');
+    assert.equal((await post('settings', { id, thinking: '16000' })).status, 200);
+    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 16000 });
+    await new Promise((res) => setTimeout(res, 100));
+    assert.equal((await control(id)).thinking, '16000');
+    await post('settings', { id, thinking: 'off' });
+    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 0 });
+    await post('settings', { id, thinking: 'default' });
+    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: null });
+    await new Promise((res) => setTimeout(res, 100));
+    assert.equal((await control(id)).thinking, '');
+    assert.equal((await post('settings', { id, thinking: '7' })).status, 409);
+
+    assert.equal((await get('rules', 'nope')).status, 404);
+    assert.equal((await post('side', { id: 'nope', question: 'x' })).status, 409);
+  } finally {
+    delete process.env.FAKE_CLAUDE_AUTH_MS;
     dw.endAllDrivers();
     server.close();
   }

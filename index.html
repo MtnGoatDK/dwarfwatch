@@ -1072,6 +1072,38 @@
   .ch-mcpbtns button { padding: 1px 8px; font-size: 11.5px; }
   .ch-mcpmeta { margin: 2px 0 0 16px; color: #8a7d6e; font-size: 12px; overflow-wrap: anywhere; }
   .ch-mcpbad, .ch-dvnote.ch-mcpbad { color: #ff9b8a; }
+  .ch-mcpmeta a { color: #e8c27a; }
+  .ch-ctx[aria-pressed="true"], .ch-rules[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
+  /* the context window: a bar of what fills it, then each part */
+  .ch-ctxbar { display: flex; height: 14px; margin: 10px 2px 4px; border-radius: 4px; overflow: hidden; background: #2a211b; }
+  .ch-ctxbar span { flex: none; height: 100%; }
+  .ch-ctxbar span[data-kind="buffer"] { background: repeating-linear-gradient(135deg, #4a3d31 0 4px, #2a211b 4px 8px) !important; }
+  .ch-ctxrow { display: flex; gap: 8px; align-items: center; padding: 4px 2px; border-top: 1px solid #2c231d; font-size: 12.5px; }
+  .ch-ctxsw { flex: none; width: 10px; height: 10px; border-radius: 2px; }
+  .ch-ctxrow[data-kind="buffer"] .ch-ctxsw { background: repeating-linear-gradient(135deg, #6b5f52 0 2px, #2a211b 2px 4px) !important; }
+  .ch-ctxrow[data-kind="free"] .ch-ctxsw { background: #2a211b !important; border: 1px solid #4a3d31; }
+  .ch-ctxname { flex: 1; min-width: 0; color: #e9dccb; overflow-wrap: anywhere; }
+  .ch-ctxrow[data-kind="deferred"] .ch-ctxname, .ch-ctxrow[data-kind="free"] .ch-ctxname { color: #8a7d6e; }
+  .ch-ctxnum { flex: none; color: #a89a88; font-variant-numeric: tabular-nums; }
+  .ch-ctxmore { margin-top: 10px; }
+  .ch-ctxmore summary { cursor: pointer; color: #cdbfae; font-size: 12.5px; padding: 3px 0; }
+  /* permission rules, by what they do */
+  .ch-rulegroup { margin: 12px 2px 4px; color: #e8c27a; font-size: 12.5px; font-weight: 600; }
+  .ch-rule { padding: 5px 2px; border-top: 1px solid #2c231d; }
+  .ch-rulesaid { color: #e9dccb; overflow-wrap: anywhere; }
+  .ch-rulesaid b { color: #ffe9b8; }
+  .ch-rulemeta { margin-top: 1px; color: #8a7d6e; font-size: 12px; overflow-wrap: anywhere; }
+  .ch-rulemeta code { color: #cdbfae; }
+  /* side questions (/btw): asked and answered beside the conversation, not in it */
+  .ch-btw { margin: 6px max(12px, var(--gutter)); padding: 8px 10px; border: 1px dashed #6b5f52; border-radius: 8px; background: #1f1813;
+    max-height: 40vh; overflow: auto; font-size: 13px; }
+  .ch-btwhead { display: flex; align-items: center; gap: 8px; color: #a89a88; font-size: 12px; }
+  .ch-btwhead span { flex: 1; }
+  .ch-btwhead button { padding: 0 7px; }
+  .ch-btwq { margin-top: 8px; color: #cdbfae; font-style: italic; overflow-wrap: anywhere; }
+  .ch-btwa { margin-top: 3px; }
+  .ch-btwa.ch-btwwait { color: #8a7d6e; }
+  .ch-btwa.ch-btwbad { color: #ff9b8a; }
   .ch-dvhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .ch-dvhead h3 { flex: 1; margin: 0; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .ch-dvhead button { padding: 2px 10px; }
@@ -2474,6 +2506,8 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
     '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
     '<button type="button" class="tv-btn ch-mcp" hidden title="This session\'s MCP servers: connected or not, turn them off or on, reconnect">MCP</button>' +
+    '<button type="button" class="tv-btn ch-ctx" hidden title="What fills this session\'s context window, as /context shows it">Context</button>' +
+    '<button type="button" class="tv-btn ch-rules" hidden title="This session\'s permission rules: what Claude may do without asking, must ask about, or may not do">Rules</button>' +
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
@@ -2491,12 +2525,14 @@ const chatPanel = (() => {
         '<button type="button" class="tv-btn ch-tobg" hidden>Move to background</button>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
+      '<div class="ch-btw" hidden></div>' +
       '<div class="ch-restore" hidden></div>' +
       '<div class="ch-queue" hidden></div>' +
       '<div class="ch-cmds" id="ch-cmds" role="listbox" aria-label="Commands" hidden></div>' +
       '<div class="ch-opts" hidden>' +
         '<select class="ch-opt" data-kind="model" aria-label="Model" title="Model"></select>' +
         '<select class="ch-opt" data-kind="effort" aria-label="Effort" title="Effort: how hard Claude thinks"></select>' +
+        '<select class="ch-opt" data-kind="thinking" aria-label="Thinking budget" title="Thinking budget"></select>' +
         '<select class="ch-opt" data-kind="mode" aria-label="Permission mode" title="Permission mode: what Claude may do without asking"></select>' +
       '</div>' +
       '<form class="ch-compose" hidden><div class="ch-tray" aria-label="Images to send"></div>' +
@@ -2555,6 +2591,9 @@ const chatPanel = (() => {
   $('.ch-fork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
   $('.ch-changes', el).addEventListener('click', () => { if (sideView() === 'changes') showSideView(null); else openChanges(); });
   $('.ch-mcp', el).addEventListener('click', () => { if (sideView() === 'mcp') showSideView(null); else openMcp(); });
+  $('.ch-ctx', el).addEventListener('click', () => { if (sideView() === 'context') showSideView(null); else openInfo('context'); });
+  $('.ch-rules', el).addEventListener('click', () => { if (sideView() === 'rules') showSideView(null); else openInfo('rules'); });
+  $('.ch-btw', el).addEventListener('click', (e) => { if (e.target.closest('.ch-btwclose')) { chat.btw = null; renderBtw(); } });
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
@@ -2955,6 +2994,8 @@ function paintChatHead() {
   $('.ch-changes', chatPanel).hidden = !running;
   const mcp = $('.ch-mcp', chatPanel);
   mcp.hidden = !running;
+  $('.ch-ctx', chatPanel).hidden = !running;
+  $('.ch-rules', chatPanel).hidden = !running;
   const failed = running ? c.mcpFailed || 0 : 0;
   set(mcp, failed ? 'MCP !' : 'MCP');
   mcp.dataset.failed = String(failed > 0);
@@ -3176,7 +3217,8 @@ async function commandsOf(id) {
   if (cmds.loading && cmds.id === id) return cmds.loading;
   cmds.id = id;
   cmds.loading = fetch('/api/chat/commands?id=' + encodeURIComponent(id), { cache: 'no-store' })
-    .then((res) => (res.ok ? res.json() : { commands: [] })).then((data) => data.commands || [], () => []);
+    .then((res) => (res.ok ? res.json() : { commands: [] })).then((data) => data.commands || [], () => [])
+    .then((list) => (list.some((c) => c.name === 'btw') ? list : [...list, { name: 'btw', description: 'Ask a side question about the conversation, without adding to it (also while Claude works)', hint: '<question>' }]));
   const list = await cmds.loading;
   if (cmds.id === id) { cmds.list = list; cmds.loading = null; }
   return list;
@@ -3289,6 +3331,15 @@ async function sendChat() {
   const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
   const send = $('.ch-send', chatPanel);
   if ((!text && !chatAtt.count()) || !chat.id || send.disabled) return;
+  const side = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
+  if (side) {
+    if (!side[1] || !side[1].trim()) { chatError('Write your question after /btw.'); return; }
+    box.value = '';
+    closeCommands();
+    fitBox(box);
+    askSide(side[1].trim());
+    return;
+  }
   send.disabled = true;
   const images = await chatAtt.ready();
   if (!images) { send.disabled = false; return; } // it said why
@@ -3498,6 +3549,7 @@ function renderControl(c) {
 
 // --- model, effort and permission mode, like the bar under the Claude app's message box ---
 const EFFORT_CHOICES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
+const THINKING_CHOICES = [['default', 'Default thinking'], ['off', 'No thinking'], ['4000', 'Think 4k'], ['16000', 'Think 16k'], ['32000', 'Think 32k']];
 const MODE_CHOICES = [['manual', 'Ask'], ['acceptEdits', 'Accept edits'], ['auto', 'Auto'], ['plan', 'Plan'], ['dontAsk', "Don't ask"]];
 const MODE_HELP = {
   manual: 'Asks before it edits files or runs commands',
@@ -3524,16 +3576,20 @@ function renderOpts(c) {
   for (const sel of bar.querySelectorAll('.ch-opt')) {
     if (sel.disabled) continue; // being changed: leave it alone
     const kind = sel.dataset.kind;
-    const value = kind === 'model' ? (modelAlias(c.model) || c.model || '') : kind === 'effort' ? c.effort || '' : c.mode || '';
+    const value = kind === 'model' ? (modelAlias(c.model) || c.model || '') : kind === 'effort' ? c.effort || ''
+      : kind === 'thinking' ? c.thinking || 'default' : c.mode || '';
     const key = value + '|' + (kind === 'model' ? c.model : '');
     if (sel.dataset.v === key) continue;
     sel.dataset.v = key;
     // the CLI's full name ("Opus 5.5") once it has said; just the alias as picked keeps the choice's own label
     if (kind === 'model') fillPicker(sel, MODEL_CHOICES, value, c.model && c.model !== value ? modelLabel(c.model) : '', 'Default model');
     else if (kind === 'effort') fillPicker(sel, EFFORT_CHOICES, value, '', 'Effort');
+    else if (kind === 'thinking') fillPicker(sel, THINKING_CHOICES, value, '', 'Thinking');
     else fillPicker(sel, MODE_CHOICES, value, '', 'Mode');
     sel.title = kind === 'model' ? 'Model' + (c.model ? ': ' + c.model : ': your default (named after the first reply)')
       : kind === 'effort' ? 'Effort: how hard Claude thinks' + (value ? '' : ' (your default)')
+      : kind === 'thinking' ? 'Thinking budget: the most tokens Claude may think with before it answers'
+        + (value === 'default' ? " (the session's own)" : value === 'off' ? ' (thinking off)' : '')
       : 'Permission mode: ' + (MODE_HELP[value] || 'your default');
   }
 }
@@ -3801,10 +3857,13 @@ function showSideView(kind) {
   view.replaceChildren();
   chat.diff = null;
   chat.mcp = null;
+  chat.info = null;
   $('.ch-scroll', chatPanel).hidden = !!kind;
   $('.ch-bottom', chatPanel).hidden = !!kind;
   $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(kind === 'changes'));
   $('.ch-mcp', chatPanel).setAttribute('aria-pressed', String(kind === 'mcp'));
+  $('.ch-ctx', chatPanel).setAttribute('aria-pressed', String(kind === 'context'));
+  $('.ch-rules', chatPanel).setAttribute('aria-pressed', String(kind === 'rules'));
 }
 // The side view's head: ← Conversation, the title, what goes with it, ↻.
 function sideHead(title, extra, again) {
@@ -3934,6 +3993,32 @@ async function loadMcp() {
   mv.data = d;
   renderMcp();
 }
+// Sign in: Claude Code gives the server's sign-in page, opened in your browser; once you are done there it
+// connects the server by itself, so the list is read again every few seconds for a while.
+async function mcpSignIn(server) {
+  const mv = chat.mcp;
+  if (!mv || mv.busy) return;
+  mv.busy = server;
+  mv.problem = '';
+  renderMcp();
+  const out = await sessionAction('mcp-auth', { id: mv.id, server });
+  if (chat.mcp !== mv) return;
+  mv.busy = '';
+  if (out.error) mv.problem = server + ': ' + out.error;
+  else if (out.url) {
+    mv.signin = { server, url: out.url, back: out.back };
+    window.open(out.url, '_blank', 'noopener');
+    clearInterval(mv.poll);
+    const until = Date.now() + 5 * 60 * 1000;
+    mv.poll = setInterval(() => {
+      const row = mv.data && mv.data.servers && mv.data.servers.find((x) => x.name === server);
+      if (chat.mcp !== mv || Date.now() > until || (row && row.status !== 'needs-auth')) { clearInterval(mv.poll); return; }
+      loadMcp();
+    }, 3000);
+  }
+  await loadMcp();
+  renderMcp();
+}
 async function mcpChange(server, op) {
   const mv = chat.mcp;
   if (!mv || mv.busy) return;
@@ -3975,7 +4060,15 @@ function renderMcp() {
     };
     if (mv.busy === x.name) btns.append(make('span', 'ch-mcpstate', 'Working on it…'));
     else if (!x.own) {
-      if (x.status === 'failed' || x.status === 'connected') button('Reconnect', 'reconnect', 'Connect to it again');
+      if (x.status === 'needs-auth') {
+        const b = make('button', 'tv-btn', 'Sign in');
+        b.type = 'button';
+        b.title = 'Open its sign-in page in your browser';
+        b.disabled = !!mv.busy;
+        b.addEventListener('click', () => mcpSignIn(x.name));
+        btns.append(b);
+      }
+      if (x.status === 'failed' || x.status === 'connected' || x.status === 'needs-auth') button('Reconnect', 'reconnect', 'Connect to it again');
       if (x.status === 'disabled') button('Turn on', 'enable', 'Turn it on, for this session and later ones in this folder');
       else button('Turn off', 'disable', 'Turn it off, for this session and later ones in this folder');
     }
@@ -3989,10 +4082,180 @@ function renderMcp() {
     if (x.version) bits.push('v' + x.version);
     row.append(make('div', 'ch-mcpmeta', bits.join(' · ')));
     if (x.error) row.append(make('div', 'ch-mcpmeta ch-mcpbad', x.error));
-    if (x.status === 'needs-auth') row.append(make('div', 'ch-mcpmeta', "Needs you to sign in, which Dwarfwatch can't do: use /mcp in Claude Code in a terminal" + (x.scope === 'claudeai' ? ', or connect it on claude.ai.' : '.')));
+    const si = mv.signin && mv.signin.server === x.name ? mv.signin : null;
+    if (x.status === 'needs-auth' && si) {
+      const link = make('a', '', 'its sign-in page');
+      link.href = si.url; link.target = '_blank'; link.rel = 'noopener';
+      row.append(make('div', 'ch-mcpmeta'));
+      row.lastChild.append(si.back ? 'Sign in on ' : 'Connect it on ', link,
+        si.back ? ' (opened in your browser); Claude Code connects it once you are done.' : ', then press Reconnect.');
+    } else if (x.status === 'needs-auth') row.append(make('div', 'ch-mcpmeta', 'Needs you to sign in.'));
     parts.push(row);
   }
   view.replaceChildren(...parts);
+}
+
+// Context and Rules: read from the CLI when opened (and with ↻), drawn in the side view.
+function openInfo(kind) {
+  if (!chat.id) return;
+  showSideView(kind);
+  chat.info = { kind, id: chat.id, seq: 0, data: null };
+  loadInfo();
+}
+async function loadInfo() {
+  const iv = chat.info;
+  if (!iv) return;
+  const n = ++iv.seq;
+  iv.data = null;
+  renderInfo();
+  let d;
+  try {
+    const res = await fetch('/api/chat/' + iv.kind + '?' + new URLSearchParams({ id: iv.id }), { cache: 'no-store' });
+    d = await res.json().catch(() => ({}));
+    if (!res.ok) d = { error: d.error || (res.status === 404 ? 'This session is not running here.' : 'The server said no.') };
+  } catch { d = { error: 'Could not reach the server.' }; }
+  if (chat.info !== iv || iv.seq !== n) return;
+  iv.data = d;
+  renderInfo();
+}
+function renderInfo() {
+  const iv = chat.info;
+  if (!iv) return;
+  const parts = iv.kind === 'context' ? contextParts(iv.data) : rulesParts(iv.data);
+  $('.ch-sideview', chatPanel).replaceChildren(...parts);
+}
+const CTX_COLORS = ['#c8962c', '#6ea8fe', '#3ddc97', '#e07b9a', '#b08cff', '#e8c27a', '#5fc6c9', '#ff9b6a', '#9bbf5a'];
+function contextParts(d) {
+  const note = (t) => make('p', 'ch-dvnote', t);
+  const head = (title) => sideHead(title, null, loadInfo);
+  if (!d) return [head('Context'), note('Asking Claude Code…')];
+  if (d.error) return [head('Context'), note(d.error)];
+  const parts = [head(`Context: ${fmtTokens(d.total)} of ${fmtTokens(d.max)} tokens (${d.percent}%)`)];
+  parts.push(note((d.model ? d.model + '. ' : '') + (d.autoCompact
+    ? `Claude Code compacts the conversation once it reaches about ${fmtTokens(d.autoCompact)} tokens.`
+    : 'Claude Code does not compact this conversation by itself.')));
+  // the bar: what is used, in colour, then the buffer kept for compacting; deferred parts are not in it
+  const bar = make('div', 'ch-ctxbar');
+  const colorOf = new Map();
+  let i = 0;
+  for (const c of d.categories) {
+    if (c.kind === 'used') colorOf.set(c.name, CTX_COLORS[i++ % CTX_COLORS.length]);
+    if ((c.kind !== 'used' && c.kind !== 'buffer') || !d.max || !c.tokens) continue;
+    const seg = make('span');
+    seg.dataset.kind = c.kind;
+    seg.style.width = Math.max(0.4, (c.tokens / d.max) * 100) + '%';
+    if (colorOf.has(c.name)) seg.style.background = colorOf.get(c.name);
+    seg.title = `${c.name}: ${fmtTokens(c.tokens)}`;
+    bar.append(seg);
+  }
+  parts.push(bar);
+  for (const c of d.categories) {
+    const row = make('div', 'ch-ctxrow');
+    row.dataset.kind = c.kind;
+    const sw = make('span', 'ch-ctxsw');
+    if (colorOf.has(c.name)) sw.style.background = colorOf.get(c.name);
+    const name = c.kind === 'deferred' ? c.name + ': loaded only when Claude needs them, so not counted' : c.name;
+    row.append(sw, make('span', 'ch-ctxname', name),
+      make('span', 'ch-ctxnum', fmtTokens(c.tokens) + (d.max && c.kind !== 'deferred' ? ` · ${Math.round((c.tokens / d.max) * 1000) / 10}%` : '')));
+    parts.push(row);
+  }
+  // more about some parts, folded
+  const more = (title, rows) => {
+    if (!rows.length) return;
+    const det = make('details', 'ch-ctxmore');
+    det.append(make('summary', '', title));
+    for (const [name, value] of rows) { const r = make('div', 'ch-ctxrow'); r.append(make('span', 'ch-ctxname', name), make('span', 'ch-ctxnum', value)); det.append(r); }
+    parts.push(det);
+  };
+  const m = d.messages;
+  more('Messages', [['Your messages', m.user], ["Claude's replies", m.assistant], ['Tool calls', m.toolCalls], ['Tool results', m.toolResults], ['Attachments', m.attachments]]
+    .filter(([, n]) => n).map(([k, n]) => [k, fmtTokens(n)]));
+  more('MCP servers', d.mcp.map((s) => [s.name + ` (${s.loaded} of ${s.tools} ${s.tools === 1 ? 'tool' : 'tools'} loaded)`, fmtTokens(s.loadedTokens) + (s.tokens > s.loadedTokens ? ` (${fmtTokens(s.tokens)} all)` : '')]));
+  more('Memory files', d.memory.map((f) => [f.path, fmtTokens(f.tokens)]));
+  more(`Skills${d.skillCount ? ' (' + d.skillCount + ')' : ''}`, d.skills.map((k) => [k.name, fmtTokens(k.tokens)]));
+  more('Agents', d.agents.map((a) => [a.name, fmtTokens(a.tokens)]));
+  return parts;
+}
+// A rule as written, with what can't be seen shown as \u{..}
+const visibleText = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/g,
+  (ch) => '\\u{' + ch.codePointAt(0).toString(16) + '}');
+const RULE_SOURCES = {
+  userSettings: 'your settings (~/.claude/settings.json)',
+  projectSettings: "the project's settings (.claude/settings.json)",
+  localSettings: 'your settings for this project (.claude/settings.local.json)',
+  flagSettings: 'settings given when the session started (--settings)',
+  policySettings: "your organization's managed settings",
+  cliArg: 'how the session was started (--allowedTools, --disallowedTools)',
+  command: 'a command or skill',
+  session: 'allowed in this session',
+};
+function rulesParts(d) {
+  const note = (t) => make('p', 'ch-dvnote', t);
+  const head = (title) => sideHead(title, null, loadInfo);
+  if (!d) return [head('Permission rules'), note('Asking Claude Code…')];
+  if (d.error) return [head('Permission rules'), note(d.error)];
+  const parts = [head(`Permission rules: ${d.rules.length}`)];
+  parts.push(note('What Claude may do without asking, must ask you about, or may not do, as /permissions lists them in Claude Code. They come from settings files'
+    + (d.managedOnly ? " (here only your organization's)" : '') + ', from how the session was started and from what you allowed while it runs.'));
+  for (const [behavior, title] of [['allow', 'Allowed without asking'], ['ask', 'Asks you first'], ['deny', 'Not allowed']]) {
+    const rules = d.rules.filter((r) => r.behavior === behavior);
+    if (!rules.length) continue;
+    parts.push(make('div', 'ch-rulegroup', `${title} (${rules.length})`));
+    for (const r of rules) {
+      const el = make('div', 'ch-rule');
+      const said = make('div', 'ch-rulesaid');
+      if (r.description) {
+        said.append(r.description.prefix);
+        if (r.description.emphasis) said.append(make('b', '', visibleText(r.description.emphasis)));
+        if (r.description.suffix) said.append(r.description.suffix);
+      } else said.append(make('code', '', visibleText(r.rule)));
+      const meta = make('div', 'ch-rulemeta');
+      if (r.description) meta.append(make('code', '', visibleText(r.rule)), ' · ');
+      meta.append('from ' + (RULE_SOURCES[r.source] || r.source));
+      el.append(said, meta);
+      parts.push(el);
+    }
+  }
+  if (!d.rules.length) parts.push(note('No rules: Claude asks before anything its permission mode does not allow.'));
+  parts.push(make('div', 'ch-rulegroup', 'Folders Claude works in'));
+  for (const f of [d.cwd, ...d.folders].filter(Boolean)) parts.push(make('div', 'ch-rule ch-rulesaid', f));
+  return parts;
+}
+
+// Side questions (/btw): asked beside the conversation, answered from it, and kept out of it. Each one goes
+// with the ones before it, so they can follow on; ✕ drops them.
+function renderBtw() {
+  const box = $('.ch-btw', chatPanel);
+  const bt = chat.btw && chat.btw.id === chat.id ? chat.btw : null;
+  box.hidden = !bt || !bt.items.length;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const head = make('div', 'ch-btwhead');
+  const close = make('button', 'tv-btn ch-btwclose', '✕');
+  close.type = 'button';
+  close.title = 'Close the side questions';
+  head.append(make('span', '', 'Side questions: answered from the conversation, not added to it'), close);
+  const parts = [head];
+  for (const it of bt.items) {
+    parts.push(make('div', 'ch-btwq', it.question));
+    const a = make('div', 'ch-btwa');
+    if (it.answer) { a.classList.add('ch-reply'); renderMarkdown(a, it.answer); }
+    else if (it.error) { a.classList.add('ch-btwbad'); a.textContent = it.error; }
+    else { a.classList.add('ch-btwwait'); a.textContent = 'Claude is answering…'; }
+    parts.push(a);
+  }
+  box.replaceChildren(...parts);
+  box.scrollTop = box.scrollHeight;
+}
+async function askSide(question) {
+  if (!chat.btw || chat.btw.id !== chat.id) chat.btw = { id: chat.id, items: [] };
+  const bt = chat.btw;
+  const history = bt.items.filter((x) => x.answer).map((x) => ({ question: x.question, response: x.answer }));
+  const item = { question, answer: '', error: '' };
+  bt.items.push(item);
+  renderBtw();
+  const out = await sessionAction('side', { id: bt.id, question, history });
+  if (out.error) item.error = out.error; else item.answer = out.answer;
+  if (chat.btw === bt) renderBtw();
 }
 
 function openNewSession() {
@@ -4012,6 +4275,8 @@ function openNewSession() {
   $('.ch-fork', chatPanel).hidden = true;
   $('.ch-changes', chatPanel).hidden = true;
   $('.ch-mcp', chatPanel).hidden = true;
+  $('.ch-ctx', chatPanel).hidden = true;
+  $('.ch-rules', chatPanel).hidden = true;
   chatPanel.setAttribute('aria-label', 'New session');
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();

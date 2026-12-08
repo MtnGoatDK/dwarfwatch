@@ -850,6 +850,10 @@ function changeOf(tool, input, cwd) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DRIVE_MODELS = ['opus', 'sonnet', 'haiku', 'fable']; // aliases the CLI takes; none: your default model
 const DRIVE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // --effort; none: your default
+// The thinking budget (set_max_thinking_tokens): default puts back the session's own, off is 0 (no
+// thinking), a number is the most tokens Claude may think with (the CLI takes 1024 at the least).
+const DRIVE_THINKING = ['default', 'off', '4000', '16000', '32000'];
+const thinkingTokens = (t) => (t === 'default' ? null : t === 'off' ? 0 : Number(t));
 // --permission-mode, without bypassPermissions (it skips every check, so not from a web page); none: your
 // default. The CLI reports manual as "default".
 const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
@@ -977,6 +981,7 @@ function controlOf(sessionId) {
     // (an alias, also for a session resumed after a restart); '' for your default
     model: d.model || d.asked || '',
     effort: d.effort, // what was asked for, '' for your default
+    thinking: d.thinking, // the thinking budget asked for (DRIVE_THINKING), '' for the session's own
     mode: d.mode,
     // the CLI's guess at your next message, while nothing is going on
     suggestion: d.busy || d.ended || d.pending.size ? '' : d.suggestion,
@@ -1044,7 +1049,7 @@ function terminalToolsConfig(id) {
   }
 }
 
-function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree, from, at, restore }) {
+function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, images, worktree, from, at, restore }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
     // a fork: session `from` copied under the new id, up to the reply `at` when rewound
@@ -1063,7 +1068,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   const proc = spawn(CLAUDE_CMD + ' ' + args.join(' '), { cwd, env: driverEnv(), shell: true, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
   const d = { id, cwd, proc, buf: '', busy: false, pending: new Map(), error: '', stderr: '', ended: null, startedAt: Date.now(), next: 0,
-    model: '', effort: effort || '', mode: mode || '', calls: new Map(), // calls: our control requests awaiting an answer
+    model: '', effort: effort || '', mode: mode || '', thinking: thinking || '', calls: new Map(), // calls: our control requests awaiting an answer
     asked: model || '', // the model as picked (an alias), for resuming it; model is what the CLI reports
     interrupted: false, // a restart of Dwarfwatch cut its last turn off; cleared by the next message
     suggestion: '', // the CLI's guess at your next message; cleared by the next message
@@ -1111,6 +1116,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   });
   // what can be typed with a /, for the chat's suggestions; asked first, as the Agent SDK does
   controlCall(d, { subtype: 'initialize' }, (r) => { d.commands = commandsOf(r.commands); }, true);
+  if (d.thinking) controlCall(d, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: thinkingTokens(d.thinking) }, () => {});
   if (restore) filesCheck(d, restore);
   if (text || (images && images.length)) sendToDriver(d, text, images);
   return d;
@@ -1490,6 +1496,110 @@ async function driveUnqueue(body) {
   return { text: q.text, images: q.images };
 }
 
+// A side question (/btw): { type: 'side_question', question, history: [{ question, response }] } asks Claude
+// about the conversation without adding to it, also while it works; the CLI answers { response }. history:
+// the side questions asked before it, for one that follows on.
+const SIDE_MS = 3 * 60 * 1000, SIDE_KEEP = 20, SIDE_MAX = 20000;
+async function driveSide(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return { error: 'This session is not running here.' };
+  const question = typeof body.question === 'string' ? body.question.trim() : '';
+  if (!question) return { error: 'Ask something.' };
+  if (question.length > SIDE_MAX) return { error: 'That question is too long.' };
+  const history = (Array.isArray(body.history) ? body.history : []).slice(-SIDE_KEEP)
+    .filter((h) => h && typeof h.question === 'string' && typeof h.response === 'string')
+    .map((h) => ({ question: h.question.slice(0, SIDE_MAX), response: h.response.slice(0, 5 * SIDE_MAX) }));
+  const out = await cliAsk(d, { subtype: 'side_question', question, ...(history.length ? { history } : {}) }, SIDE_MS);
+  if (out.error) return { error: out.error };
+  const answer = out.response && typeof out.response.response === 'string' ? out.response.response : '';
+  return answer ? { answer: answer.slice(0, 5 * SIDE_MAX) } : { error: 'Claude gave no answer.' };
+}
+
+// Sign in to an MCP server that needs it: { type: 'mcp_authenticate', serverName } answers as soon as it has
+// the sign-in page: { authUrl, requiresUserAction, callbackExpected, callbackPort } (or requiresUserAction
+// false: nothing to do). The CLI waits on localhost:callbackPort for the browser to come back, then connects
+// the server by itself; for a claude.ai connector authUrl is its page on claude.ai (callbackExpected false).
+// Only an http(s) address goes to the page, which opens it.
+async function driveMcpAuth(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return { error: 'This session is not running here.' };
+  const name = typeof body.server === 'string' ? body.server : '';
+  if (!name || name.length > 200) return { error: 'Which server?' };
+  const out = await cliAsk(d, { subtype: 'mcp_authenticate', serverName: name }, MCP_MS);
+  if (out.error) return { error: out.error };
+  const r = out.response || {};
+  if (r.requiresUserAction === false) return { url: '' };
+  let url = '';
+  try { const u = new URL(String(r.authUrl || '')); if (u.protocol === 'https:' || u.protocol === 'http:') url = u.href; } catch {}
+  return url ? { url, back: r.callbackExpected !== false } : { error: 'Claude Code gave no sign-in page.' };
+}
+
+// The session's permission rules and extra folders, as /permissions lists them: { type: 'list_permission_rules' }
+// answers { state: { rules: [{ behavior, source, rule, description: { prefix, emphasis, suffix } }],
+// workspaceDirectories, originalCwd, managedOnly } }. The rule is kept as written; the page shows it as text.
+const RULES_MAX = 500;
+const RULE_SOURCES = ['userSettings', 'projectSettings', 'localSettings', 'flagSettings', 'policySettings', 'cliArg', 'command', 'session',
+  'mcpMount', 'toolsNarrowing', 'mcpServerPolicy', 'hostCredential'];
+function rulesOf(state) {
+  const s = state && typeof state === 'object' ? state : {};
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const rules = (Array.isArray(s.rules) ? s.rules : []).filter((r) => r && ['allow', 'deny', 'ask'].includes(r.behavior) && typeof r.rule === 'string')
+    .slice(0, RULES_MAX).map((r) => {
+      const dsc = r.description && typeof r.description === 'object' ? r.description : null;
+      return { behavior: r.behavior, source: RULE_SOURCES.includes(r.source) ? r.source : 'other', rule: str(r.rule, 1000),
+        description: dsc && typeof dsc.prefix === 'string' ? { prefix: str(dsc.prefix, 300), emphasis: str(dsc.emphasis, 1000), suffix: str(dsc.suffix, 300) } : null };
+    });
+  const dirs = (Array.isArray(s.workspaceDirectories) ? s.workspaceDirectories : []).slice(0, 100)
+    .map((x) => (typeof x === 'string' ? x : x && typeof x.path === 'string' ? x.path : '')).filter(Boolean).map((x) => x.slice(0, 1000));
+  return { rules, folders: dirs, cwd: str(s.originalCwd, 1000), managedOnly: s.managedOnly === true };
+}
+async function permissionRules(d) {
+  const out = await cliAsk(d, { subtype: 'list_permission_rules' }, MCP_MS);
+  return out.error ? { error: out.error } : rulesOf(out.response && out.response.state);
+}
+
+// What fills the context window, as /context shows it: { type: 'get_context_usage' } answers { categories:
+// [{ id, name, tokens, kind: used|deferred|buffer|free }], totalTokens, maxTokens, percentage,
+// autoCompactThreshold, isAutoCompactEnabled, model, memoryFiles, mcpTools: [{ name, serverName, tokens,
+// isLoaded }], agents, skills: { skillFrontmatter: [{ name, tokens }] }, messageBreakdown }. Passed on cut down:
+// numbers, names and paths, no contents.
+const CTX_KINDS = ['used', 'deferred', 'buffer', 'free'];
+function contextOf(r) {
+  const s = r && typeof r === 'object' ? r : {};
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+  const top = (items, n) => items.sort((a, b) => b.tokens - a.tokens).slice(0, n);
+  const servers = new Map();
+  for (const t of list(s.mcpTools)) {
+    const name = str(t.serverName, 200) || 'other';
+    const e = servers.get(name) || { name, tools: 0, loaded: 0, tokens: 0, loadedTokens: 0 };
+    e.tools++;
+    e.tokens += whole(t.tokens);
+    if (t.isLoaded !== false) { e.loaded++; e.loadedTokens += whole(t.tokens); }
+    servers.set(name, e);
+  }
+  const mb = s.messageBreakdown && typeof s.messageBreakdown === 'object' ? s.messageBreakdown : {};
+  const skills = s.skills && typeof s.skills === 'object' ? s.skills : {};
+  return {
+    model: str(s.model, 200),
+    total: whole(s.totalTokens), max: whole(s.maxTokens), percent: whole(s.percentage),
+    autoCompact: s.isAutoCompactEnabled === true ? whole(s.autoCompactThreshold) : 0,
+    categories: list(s.categories).slice(0, 40).map((c) => ({ name: str(c.name, 100), tokens: whole(c.tokens), kind: CTX_KINDS.includes(c.kind) ? c.kind : 'used' })),
+    memory: top(list(s.memoryFiles).map((f) => ({ path: str(f.path, 1000), tokens: whole(f.tokens) })).filter((f) => f.path), 30),
+    mcp: top([...servers.values()], 50),
+    agents: top(list(s.agents).map((a) => ({ name: str(a.agentType || a.name, 200), tokens: whole(a.tokens) })).filter((a) => a.name), 30),
+    skills: top(list(skills.skillFrontmatter).map((k) => ({ name: str(k.name, 200), tokens: whole(k.tokens) })).filter((k) => k.name), 30),
+    skillCount: whole(skills.includedSkills),
+    messages: { toolCalls: whole(mb.toolCallTokens), toolResults: whole(mb.toolResultTokens), attachments: whole(mb.attachmentTokens),
+      assistant: whole(mb.assistantMessageTokens), user: whole(mb.userMessageTokens) },
+  };
+}
+const CONTEXT_MS = 60000;
+async function contextUsage(d) {
+  const out = await cliAsk(d, { subtype: 'get_context_usage' }, CONTEXT_MS);
+  return out.error ? { error: out.error } : contextOf(out.response);
+}
+
 // Send now: a waiting message goes to Claude at once instead of after the turn, as the terminal's send-now
 // key does: { type: 'interrupt', send_now: true, message_uuid }. The CLI answers send_now: 'stopped' (it
 // stopped the turn, and the message runs next), 'delivering' (it moved what the turn waits on to the
@@ -1757,13 +1867,16 @@ function driveSettings(body) {
   const d = drivers.get(body.id);
   if (!d || d.ended) return 'This session is not running here.';
   const model = pickFrom(DRIVE_MODELS, body.model), effort = pickFrom(DRIVE_EFFORTS, body.effort), mode = pickFrom(DRIVE_MODES, body.mode);
+  const thinking = pickFrom(DRIVE_THINKING, body.thinking);
   if (model === null) return 'Unknown model.';
   if (effort === null) return 'Unknown effort level.';
   if (mode === null) return 'Unknown permission mode.';
-  if (!model && !effort && !mode) return 'Nothing to change.';
+  if (thinking === null) return 'Unknown thinking budget.';
+  if (!model && !effort && !mode && !thinking) return 'Nothing to change.';
   const call = (request, done) => controlCall(d, request, done);
   if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; d.asked = model; keepDriven(d); });
   if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); keepDriven(d); });
+  if (thinking) call({ subtype: 'set_max_thinking_tokens', max_thinking_tokens: thinkingTokens(thinking) }, () => { d.thinking = thinking === 'default' ? '' : thinking; keepDriven(d); });
   if (effort) {
     d.effort = effort;
     sendToDriver(d, '/effort ' + effort); // a short turn of its own; queued behind one that is running
@@ -2171,7 +2284,7 @@ function saveDriven() {
 
 function keepDriven(d) {
   if (d.ended) return;
-  driven.set(d.id, { id: d.id, cwd: d.cwd, model: d.asked, effort: d.effort, mode: d.mode, busy: d.busy || d.interrupted, startedAt: d.startedAt });
+  driven.set(d.id, { id: d.id, cwd: d.cwd, model: d.asked, effort: d.effort, mode: d.mode, thinking: d.thinking, busy: d.busy || d.interrupted, startedAt: d.startedAt });
   saveDriven();
 }
 
@@ -2193,7 +2306,7 @@ async function resumeDriven() {
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) continue; // its transcript or its folder is gone
     const d = startDriver({ id, cwd, model: pickFrom(DRIVE_MODELS, e.model) || '', effort: pickFrom(DRIVE_EFFORTS, e.effort) || '',
-      mode: pickFrom(DRIVE_MODES, e.mode) || '', resume: true });
+      mode: pickFrom(DRIVE_MODES, e.mode) || '', thinking: pickFrom(DRIVE_THINKING, e.thinking) || '', resume: true });
     if (e.busy) { d.interrupted = true; keepDriven(d); }
   }
   saveDriven(); // without the ones skipped
@@ -3189,6 +3302,8 @@ const createServer = () => http.createServer((req, res) => {
       unqueue: driveUnqueue, // take back a message waiting its turn: { id, message } -> { text, images }
       'send-now': driveSendNow, // a message waiting its turn goes now: { id, message } -> { how }
       mcp: async (b) => ({ error: await driveMcp(b) }), // an MCP server: { id, server, op: enable, disable or reconnect }
+      'mcp-auth': driveMcpAuth, // sign in to an MCP server: { id, server } -> { url, back }
+      side: driveSide, // a side question: { id, question, history } -> { answer }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
       archive: (b) => ({ error: archiveSession(b) }),
@@ -3309,6 +3424,17 @@ const createServer = () => http.createServer((req, res) => {
     if (!d || !isDir(d.cwd)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ files: rankFiles(filesOf(d.cwd), String(q.get('q') || '').slice(0, 200)) }));
+    return;
+  }
+  if ((url === '/api/chat/rules' || url === '/api/chat/context') && req.method === 'GET') {
+    // ?id=<session>: a running session's permission rules (see rulesOf), or what fills its context (contextOf)
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const d = drivers.get(String(q.get('id') || ''));
+    if (!d || d.ended) { res.writeHead(404).end(); return; }
+    (url === '/api/chat/rules' ? permissionRules(d) : contextUsage(d)).then((out) => {
+      res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    });
     return;
   }
   if (url === '/api/chat/mcp' && req.method === 'GET') {
@@ -3516,6 +3642,7 @@ function start() {
 if (require.main === module) start();
 
 module.exports = {
+  rulesOf, contextOf,
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,

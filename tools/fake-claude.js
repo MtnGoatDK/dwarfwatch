@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue (Send now stops it and runs them); one starting with "long" waits on a shell command, which background_tasks moves to the background;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue (Send now stops it and runs them); one starting with "long" waits on a shell command, which background_tasks moves to the background; side_question, mcp_authenticate, list_permission_rules, set_max_thinking_tokens and get_context_usage answer as the real CLI does;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -59,6 +59,7 @@ const mcpServers = [
     config: { type: 'http', url: 'https://files.example/mcp', headers: { Authorization: 'Bearer sekrit' } }, tools: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
   { name: 'broken', status: 'failed', error: 'Connection closed', scope: 'local', config: { type: 'stdio', command: 'nope' }, tools: [] },
   { name: 'claude.ai Gmail', status: 'needs-auth', scope: 'claudeai', config: { type: 'claudeai-proxy', url: 'https://x', id: 'y' }, tools: [] },
+  { name: 'tickets', status: 'needs-auth', scope: 'project', config: { type: 'http', url: 'https://tickets.example/mcp' }, tools: [] },
   { name: 'dwarfwatch', status: 'connected', scope: 'dynamic', serverInfo: { name: 'dwarfwatch', version: '1.0.0' }, config: { type: 'stdio', command: 'node' }, tools: [{ name: 't1' }, { name: 't2' }] },
 ];
 
@@ -354,6 +355,57 @@ process.stdin.on('data', (chunk) => {
       const t = tasks.get(m.request.task_id), ticks = t ? t.ticks : 10;
       const output = Array.from({ length: ticks }, (_, i) => '\x1b[32mtick ' + (i + 1) + '\x1b[0m\n').join('');
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { output, total_bytes: output.length, truncated: false } } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'mcp_authenticate') {
+      // like the real CLI: the sign-in page at once; "tickets" connects a moment later (the browser came back),
+      // a claude.ai connector's page is on claude.ai and nothing comes back
+      const server = mcpServers.find((x) => x.name === m.request.serverName);
+      if (!server) out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Server not found: ' + m.request.serverName } });
+      else if (server.status !== 'needs-auth') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { requiresUserAction: false, callbackExpected: false } } });
+      else if (server.scope === 'claudeai') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { authUrl: 'https://claude.ai/settings/connectors?server=gmail', requiresUserAction: true, callbackExpected: false } } });
+      else {
+        out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { authUrl: 'https://tickets.example/authorize?state=s1', requiresUserAction: true, callbackExpected: true, redirectScheme: 'localhost', state: 's1', callbackPort: 54321 } } });
+        setTimeout(() => { server.status = 'connected'; server.tools = [{ name: 'find' }]; }, Number(process.env.FAKE_CLAUDE_AUTH_MS) || 1500);
+      }
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'side_question') {
+      // answered from the conversation, as the real CLI does, without adding to it
+      const h = Array.isArray(m.request.history) ? m.request.history.length : 0;
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id,
+        response: { response: 'On the side: ' + m.request.question + (h ? ` (after ${h} before)` : ''), synthetic: false } } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_max_thinking_tokens') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'list_permission_rules') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { state: {
+        rules: [
+          { behavior: 'allow', source: 'userSettings', rule: 'Bash(npm run test:*)', description: { prefix: 'Any Bash command starting with ', emphasis: 'npm run test', suffix: '' }, editability: 'editable' },
+          { behavior: 'allow', source: 'session', rule: 'Edit', description: { prefix: 'Any use of the ', emphasis: 'Edit', suffix: ' tool' }, editability: 'session' },
+          { behavior: 'ask', source: 'projectSettings', rule: 'WebFetch' },
+          { behavior: 'deny', source: 'policySettings', rule: 'Read(./.env\u200b)', description: { prefix: 'Reading ', emphasis: './.env\u200b', suffix: '' }, editability: 'readonly' },
+          { behavior: 'maybe', source: 'userSettings', rule: 'nonsense' },
+        ],
+        workspaceDirectories: ['D:\\shared'], originalCwd: cwd, managedOnly: false } } } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'get_context_usage') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {
+        categories: [
+          { id: 'system_prompt', name: 'System prompt', tokens: 3614, color: 'promptBorder', kind: 'used' },
+          { id: 'system_tools', name: 'System tools', tokens: 10617, color: 'inactive', kind: 'used' },
+          { id: 'mcp_tools', name: 'MCP tools', tokens: 596, color: 'cyan_FOR_SUBAGENTS_ONLY', kind: 'used' },
+          { id: 'mcp_tools_deferred', name: 'MCP tools (deferred)', tokens: 51522, color: 'inactive', isDeferred: true, kind: 'deferred' },
+          { id: 'memory_files', name: 'Memory files', tokens: 1200, color: 'claude', kind: 'used' },
+          { id: 'skills', name: 'Skills', tokens: 6596, color: 'warning', kind: 'used' },
+          { id: 'messages', name: 'Messages', tokens: 11408, color: 'purple_FOR_SUBAGENTS_ONLY', kind: 'used' },
+          { id: 'autocompact_buffer', name: 'Autocompact buffer', tokens: 33000, color: 'inactive', kind: 'buffer' },
+          { id: 'free_space', name: 'Free space', tokens: 154765, color: 'promptBorder', kind: 'free' },
+        ],
+        totalTokens: 34031, maxTokens: 200000, rawMaxTokens: 200000, percentage: 17, model,
+        gridRows: [[{ color: 'promptBorder', isFilled: true }]],
+        memoryFiles: [{ path: require('path').join(cwd, 'CLAUDE.md'), type: 'Project', tokens: 1200, content: 'secret notes' }],
+        mcpTools: [{ name: 'mcp__files__a', serverName: 'files', tokens: 300, isLoaded: true }, { name: 'mcp__files__b', serverName: 'files', tokens: 296, isLoaded: true },
+          { name: 'mcp__big__x', serverName: 'big', tokens: 51522, isLoaded: false }],
+        agents: [{ agentType: 'Explore', source: 'built-in', tokens: 220 }],
+        skills: { totalSkills: 2, includedSkills: 2, tokens: 6596, skillFrontmatter: [{ name: 'deploy', source: 'userSettings', path: 'C:\\x', tokens: 6000 }, { name: 'lint', tokens: 596 }] },
+        autoCompactThreshold: 167000, isAutoCompactEnabled: true,
+        messageBreakdown: { toolCallTokens: 1000, toolResultTokens: 8000, attachmentTokens: 2000, assistantMessageTokens: 300, userMessageTokens: 108, toolCallsByType: [] },
+        apiUsage: { input_tokens: 2 } } } });
     } else if (m.type === 'control_request' && m.request && /^mcp_(status|toggle|reconnect)$/.test(m.request.subtype)) {
       const ok = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, ...(response ? { response } : {}) } });
       const no = (error) => out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error } });
