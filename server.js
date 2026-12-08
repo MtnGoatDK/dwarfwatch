@@ -985,6 +985,8 @@ function controlOf(sessionId) {
       inMs: Math.max(0, d.retry.until - Date.now()) } : null,
     // background tasks (see taskMessage and tasksOf)
     tasks: tasksOf(d),
+    mcpFailed: d.mcpFailed, // MCP servers that failed to connect, for a mark on the MCP button
+
     // a rewind's files: { state, files, count, insertions, deletions, error } (see filesCheck)
     restore: d.restore && !d.ended ? { state: d.restore.state, files: d.restore.files, count: d.restore.count,
       insertions: d.restore.insertions, deletions: d.restore.deletions, error: d.restore.error } : null,
@@ -1068,6 +1070,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     retry: null, // the API failed and the CLI will try again: { attempt, max, status, cause, until } (see retryOf)
     restore: null, // a rewind's files: what changed since your message, to put back or keep (see filesCheck)
     tasks: new Map(), // its background tasks, by the CLI's task id (see taskMessage)
+    mcpFailed: 0, // how many of its MCP servers failed to connect, as its init message or the last mcp_status said
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -1195,6 +1198,7 @@ function driverLine(d, line) {
     else if (call && call.done) call.done(r.response || {});
   } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
     if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
+    if (m.subtype === 'init' && Array.isArray(m.mcp_servers)) d.mcpFailed = m.mcp_servers.filter((x) => x && x.status === 'failed').length;
     // where it really runs: a session started in its own worktree reports the worktree's folder, which its
     // transcript is filed under and a resume must start in
     if (m.subtype === 'init' && typeof m.cwd === 'string' && m.cwd !== d.cwd && path.isAbsolute(m.cwd) && isDir(m.cwd)) { d.cwd = m.cwd; keepDriven(d); }
@@ -1415,6 +1419,53 @@ function diffOf(r) {
     files, count: Math.max(whole(st.filesCount), files.length), added: whole(st.linesAdded), removed: whole(st.linesRemoved),
     base: src.kind === 'branch' ? { branch: text(src.baseBranch, 200), ref: text(src.baseRef, 64) } : null,
   } };
+}
+
+// One of our control requests, as a promise: { response } or { error } (a refusal, or no answer in ms).
+function cliAsk(d, request, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer in time.' }), ms);
+    controlCall(d, request, (response) => { clearTimeout(timer); resolve({ response }); },
+      true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI refused that.', 300) }); });
+  });
+}
+
+// MCP servers of a session Dwarfwatch runs: the CLI's mcp_status lists them as { mcpServers: [{ name,
+// status: connected | failed | needs-auth | pending | disabled, error?, scope, serverInfo: { name, version },
+// config, tools, ... }] }. Only what the chat shows is passed on, never config, which can hold a server's URL,
+// headers and tokens. mcp_toggle turns one off or on, which the CLI saves for the folder (disabledMcpServers
+// in ~/.claude.json, as /mcp does), and mcp_reconnect connects it again. Dwarfwatch's own server (the
+// terminal tools, see terminalToolsConfig) is marked own.
+const MCP_MS = 15000, MCP_STATUS = ['connected', 'failed', 'needs-auth', 'pending', 'disabled'];
+function mcpServersOf(r) {
+  const text = (v, max) => (typeof v === 'string' ? clip(v, max) : '');
+  return (r && Array.isArray(r.mcpServers) ? r.mcpServers : []).filter((x) => x && typeof x.name === 'string' && x.name).map((x) => {
+    const info = x.serverInfo && typeof x.serverInfo === 'object' ? x.serverInfo : {};
+    return {
+      name: clip(x.name, 200), status: MCP_STATUS.includes(x.status) ? x.status : 'failed', error: text(x.error, 300),
+      scope: text(x.scope, 40), type: x.config && typeof x.config === 'object' ? text(x.config.type, 40) : '',
+      tools: Array.isArray(x.tools) ? x.tools.length : 0, version: text(info.version, 40),
+      own: x.name === 'dwarfwatch' && x.scope === 'dynamic',
+    };
+  });
+}
+async function mcpStatus(d) {
+  const out = await cliAsk(d, { subtype: 'mcp_status' }, MCP_MS);
+  if (out.error) return { error: out.error };
+  const servers = mcpServersOf(out.response);
+  d.mcpFailed = servers.filter((x) => x.status === 'failed').length;
+  return { servers };
+}
+// { id, server, op: enable | disable | reconnect }; answered once the CLI has done it (or refused)
+async function driveMcp(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  const name = typeof body.server === 'string' ? body.server : '';
+  if (!name || name.length > 200) return 'Which server?';
+  const request = body.op === 'reconnect' ? { subtype: 'mcp_reconnect', serverName: name }
+    : body.op === 'enable' || body.op === 'disable' ? { subtype: 'mcp_toggle', serverName: name, enabled: body.op === 'enable' } : null;
+  if (!request) return 'Unknown change.';
+  return (await cliAsk(d, request, MCP_MS)).error || '';
 }
 
 // The CLI's api_retry, sent when an API request failed and will be tried again: { attempt, max_retries,
@@ -3043,6 +3094,7 @@ const createServer = () => http.createServer((req, res) => {
       settings: (b) => ({ error: driveSettings(b) }),
       files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
       task: (b) => ({ error: driveTask(b) }), // stop a background task: { id, task }
+      mcp: async (b) => ({ error: await driveMcp(b) }), // an MCP server: { id, server, op: enable, disable or reconnect }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
       archive: (b) => ({ error: archiveSession(b) }),
@@ -3163,6 +3215,17 @@ const createServer = () => http.createServer((req, res) => {
     if (!d || !isDir(d.cwd)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ files: rankFiles(filesOf(d.cwd), String(q.get('q') || '').slice(0, 200)) }));
+    return;
+  }
+  if (url === '/api/chat/mcp' && req.method === 'GET') {
+    // ?id=<session>: a running session's MCP servers (see mcpServersOf)
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const d = drivers.get(String(q.get('id') || ''));
+    if (!d || d.ended) { res.writeHead(404).end(); return; }
+    mcpStatus(d).then((out) => {
+      res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    });
     return;
   }
   if (url === '/api/chat/diff' && req.method === 'GET') {
@@ -3361,7 +3424,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  diffOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

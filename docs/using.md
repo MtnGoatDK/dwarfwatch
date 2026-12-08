@@ -269,6 +269,14 @@ the branch left it, so what is committed on the branch and what is not show toge
 is not committed yet. It needs a git repository, and lists at most 50 files; a binary file, one too big, or
 one git doesn't know yet shows only its counts.
 
+**MCP** next to it lists the session's MCP servers, in place of the conversation: whether each is connected,
+failed (with why), connecting, off or waiting for you to sign in, where it is set up (yours, this folder, the
+project's `.mcp.json`, claude.ai) and how many tools it gives Claude. **Reconnect** connects one again, and
+**Turn off** / **Turn on** switch it. Claude Code saves that for the folder, as its `/mcp` does, so later
+sessions there start the same way. The button turns red (**MCP !**) when a server failed to connect. Signing in
+to a server can't be done from Dwarfwatch: use `/mcp` in Claude Code in a terminal, or connect a claude.ai
+connector on claude.ai.
+
 In the Dwarfwatch window, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
 moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
 at the side instead (remembered).

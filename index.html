@@ -1046,9 +1046,25 @@
   .ch-end { padding: 3px 8px; }
   /* New session */
   /* Changes: the whole session's diff, in place of the conversation */
-  .ch-diffview { flex: 1; min-height: 0; overflow: auto; padding: 10px max(16px, var(--gutter)) 20px; font-size: 13px; }
-  .ch-diffview[hidden] { display: none; }
-  .ch-changes[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
+  .ch-sideview { flex: 1; min-height: 0; overflow: auto; padding: 10px max(16px, var(--gutter)) 20px; font-size: 13px; }
+  .ch-sideview[hidden] { display: none; }
+  .ch-changes[aria-pressed="true"], .ch-mcp[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
+  .ch-mcp[data-failed="true"] { color: #ff9b8a; }
+  .ch-mcprow { padding: 7px 2px; border-top: 1px solid #2c231d; }
+  .ch-mcpmain { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .ch-mcpdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #6b5f52; }
+  .ch-mcprow[data-s="connected"] .ch-mcpdot { background: #3ddc97; }
+  .ch-mcprow[data-s="failed"] .ch-mcpdot { background: #ff6b57; }
+  .ch-mcprow[data-s="pending"] .ch-mcpdot { background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite; }
+  .ch-mcprow[data-s="needs-auth"] .ch-mcpdot { background: #e8c27a; }
+  .ch-mcpname { flex: 1; min-width: 0; color: #e9dccb; overflow-wrap: anywhere; }
+  .ch-mcprow[data-s="disabled"] .ch-mcpname { color: #8a7d6e; }
+  .ch-mcpstate { flex: none; color: #a89a88; font-size: 12px; }
+  .ch-mcprow[data-s="failed"] .ch-mcpstate { color: #ff9b8a; }
+  .ch-mcpbtns { flex: none; display: flex; gap: 6px; align-items: center; }
+  .ch-mcpbtns button { padding: 1px 8px; font-size: 11.5px; }
+  .ch-mcpmeta { margin: 2px 0 0 16px; color: #8a7d6e; font-size: 12px; overflow-wrap: anywhere; }
+  .ch-mcpbad, .ch-dvnote.ch-mcpbad { color: #ff9b8a; }
   .ch-dvhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .ch-dvhead h3 { flex: 1; margin: 0; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .ch-dvhead button { padding: 2px 10px; }
@@ -2450,12 +2466,13 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-size">Aa</button>' +
     '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
     '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
+    '<button type="button" class="tv-btn ch-mcp" hidden title="This session\'s MCP servers: connected or not, turn them off or on, reconnect">MCP</button>' +
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
-    '<div class="ch-diffview" hidden></div>' +
+    '<div class="ch-sideview" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
     // the reply Claude is writing goes under the conversation, styled like it, until the transcript has it
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div><div class="ch-ask"></div></div>' +
@@ -2520,7 +2537,8 @@ const chatPanel = (() => {
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
   $('.ch-fork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
-  $('.ch-changes', el).addEventListener('click', () => { if ($('.ch-diffview', chatPanel).hidden) openChanges(); else showDiffView(false); });
+  $('.ch-changes', el).addEventListener('click', () => { if (sideView() === 'changes') showSideView(null); else openChanges(); });
+  $('.ch-mcp', el).addEventListener('click', () => { if (sideView() === 'mcp') showSideView(null); else openMcp(); });
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
@@ -2863,7 +2881,7 @@ function openChat(id, fromCard, meta) {
     renderLive(null);
     renderTasks(null);
     renderBackground(null);
-    showDiffView(false);
+    showSideView(null);
   }
   if (meta) chat.meta = meta;
   addChatTab(id, meta);
@@ -2917,9 +2935,14 @@ function paintChatHead() {
   $('.ch-open', chatPanel).hidden = !(s && s.openable);
   $('.ch-end', chatPanel).hidden = !(c && c.driven && !c.ended);
   $('.ch-fork', chatPanel).hidden = !(chat.version !== null && chat.version >= 0); // once there is a transcript to copy
-  const changes = $('.ch-changes', chatPanel);
-  changes.hidden = !(c && c.driven && !c.ended);
-  if (changes.hidden && !$('.ch-diffview', chatPanel).hidden) showDiffView(false);
+  const running = !!(c && c.driven && !c.ended);
+  $('.ch-changes', chatPanel).hidden = !running;
+  const mcp = $('.ch-mcp', chatPanel);
+  mcp.hidden = !running;
+  const failed = running ? c.mcpFailed || 0 : 0;
+  set(mcp, failed ? 'MCP !' : 'MCP');
+  mcp.dataset.failed = String(failed > 0);
+  if (!running && sideView()) showSideView(null);
 }
 
 // One fetch at a time per session; a fetch still running for a session you have left does not hold up the
@@ -3687,7 +3710,7 @@ function statEl({ added, removed }) {
 const NEW_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
 
 function showNewView(on) {
-  if (on) showDiffView(false);
+  if (on) showSideView(null);
   $('.ch-new', chatPanel).hidden = !on;
   $('.ch-scroll', chatPanel).hidden = on;
   $('.ch-bottom', chatPanel).hidden = on;
@@ -3696,19 +3719,41 @@ function showNewView(on) {
 // Changes: everything changed in the folder of a session Dwarfwatch runs (the server's /api/chat/diff, the
 // CLI's own git diff), in place of the conversation: each file with its lines added and removed, opening
 // into its diff. Read when you open it and on ↻.
-function showDiffView(on) {
-  const view = $('.ch-diffview', chatPanel);
-  if (view.hidden === !on) return;
-  view.hidden = !on;
-  $('.ch-scroll', chatPanel).hidden = on;
-  $('.ch-bottom', chatPanel).hidden = on;
-  $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(on));
-  if (!on) { view.replaceChildren(); chat.diff = null; }
+// The side view, in place of the conversation: 'changes', 'mcp', or null for the conversation.
+const sideView = () => { const v = $('.ch-sideview', chatPanel); return v.hidden ? null : v.dataset.kind || null; };
+function showSideView(kind) {
+  const view = $('.ch-sideview', chatPanel);
+  if (sideView() === kind) return;
+  view.hidden = !kind;
+  view.dataset.kind = kind || '';
+  view.replaceChildren();
+  chat.diff = null;
+  chat.mcp = null;
+  $('.ch-scroll', chatPanel).hidden = !!kind;
+  $('.ch-bottom', chatPanel).hidden = !!kind;
+  $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(kind === 'changes'));
+  $('.ch-mcp', chatPanel).setAttribute('aria-pressed', String(kind === 'mcp'));
+}
+// The side view's head: ← Conversation, the title, what goes with it, ↻.
+function sideHead(title, extra, again) {
+  const head = make('div', 'ch-dvhead');
+  const back = make('button', 'tv-btn', '← Conversation');
+  back.type = 'button';
+  back.addEventListener('click', () => showSideView(null));
+  const re = make('button', 'tv-btn', '↻');
+  re.type = 'button';
+  re.title = 'Read it again';
+  re.setAttribute('aria-label', 'Read it again');
+  re.addEventListener('click', again);
+  head.append(back, make('h3', '', title));
+  if (extra) head.append(extra);
+  head.append(re);
+  return head;
 }
 function openChanges() {
   if (!chat.id) return;
+  showSideView('changes');
   chat.diff = { id: chat.id, open: new Set(), seq: 0 };
-  showDiffView(true);
   loadChanges();
 }
 async function loadChanges() {
@@ -3728,25 +3773,15 @@ async function loadChanges() {
 const DIFF_STATUS = { added: 'A', modified: 'M', removed: 'D', renamed: 'R', copied: 'C' };
 const DIFF_STATUS_TEXT = { added: 'new', modified: 'changed', removed: 'deleted', renamed: 'renamed', copied: 'copied' };
 function renderChanges(d) {
-  const view = $('.ch-diffview', chatPanel), dv = chat.diff;
-  const head = make('div', 'ch-dvhead');
-  const back = make('button', 'tv-btn', '← Conversation');
-  back.type = 'button';
-  back.addEventListener('click', () => showDiffView(false));
-  const again = make('button', 'tv-btn', '↻');
-  again.type = 'button';
-  again.title = 'Read the changes again';
-  again.setAttribute('aria-label', 'Read the changes again');
-  again.addEventListener('click', loadChanges);
+  const view = $('.ch-sideview', chatPanel), dv = chat.diff;
   const diff = d && d.diff;
   const files = diff ? diff.files : [];
-  head.append(back, make('h3', '', diff && files.length ? `Changes: ${files.length === diff.count ? diff.count : files.length + ' of ' + diff.count} ${diff.count === 1 ? 'file' : 'files'}` : 'Changes'));
+  let num = null;
   if (diff && files.length) {
-    const num = make('span', 'ch-dvnum');
+    num = make('span', 'ch-dvnum');
     num.append(make('span', 'ch-add', '+' + diff.added), ' ', make('span', 'ch-del', '−' + diff.removed));
-    head.append(num);
   }
-  head.append(again);
+  const head = sideHead(diff && files.length ? `Changes: ${files.length === diff.count ? diff.count : files.length + ' of ' + diff.count} ${diff.count === 1 ? 'file' : 'files'}` : 'Changes', num, loadChanges);
   const parts = [head];
   const note = (text) => parts.push(make('p', 'ch-dvnote', text));
   if (!d) note('Reading the changes…');
@@ -3800,6 +3835,94 @@ function changeFileEl(f, dv) {
   return el;
 }
 
+// MCP: the servers of a session Dwarfwatch runs (the server's /api/chat/mcp, the CLI's mcp_status), each with
+// its state, where it is set up and its tools, and Reconnect and Turn off / Turn on (the CLI saves those for
+// the folder, as its /mcp does). Read when you open it, on ↻ and after each change.
+const MCP_STATES = { connected: 'Connected', failed: 'Failed', 'needs-auth': 'Needs sign-in', pending: 'Connecting', disabled: 'Off' };
+const MCP_ORDER = { failed: 0, pending: 1, connected: 2, disabled: 3, 'needs-auth': 4 };
+const MCP_SCOPES = { user: 'set up for all your folders', project: "set up in the project's .mcp.json", local: 'set up for this folder', claudeai: 'a claude.ai connector', dynamic: 'for this session only', enterprise: 'set up by your organisation', managed: 'set up by your organisation', plugin: 'from a plugin' };
+function openMcp() {
+  if (!chat.id) return;
+  showSideView('mcp');
+  chat.mcp = { id: chat.id, seq: 0, busy: '' };
+  loadMcp();
+}
+async function loadMcp() {
+  const mv = chat.mcp;
+  if (!mv) return;
+  const n = ++mv.seq;
+  if (!mv.data) renderMcp();
+  let d;
+  try {
+    const res = await fetch('/api/chat/mcp?' + new URLSearchParams({ id: mv.id }), { cache: 'no-store' });
+    d = await res.json().catch(() => ({}));
+    if (!res.ok) d = { error: d.error || (res.status === 404 ? 'This session is not running here.' : 'The server said no.') };
+  } catch { d = { error: 'Could not reach the server.' }; }
+  if (chat.mcp !== mv || mv.seq !== n) return;
+  mv.data = d;
+  renderMcp();
+}
+async function mcpChange(server, op) {
+  const mv = chat.mcp;
+  if (!mv || mv.busy) return;
+  mv.busy = server;
+  mv.problem = '';
+  renderMcp();
+  const out = await sessionAction('mcp', { id: mv.id, server, op });
+  if (chat.mcp !== mv) return;
+  mv.busy = '';
+  if (out.error) mv.problem = server + ': ' + out.error;
+  await loadMcp();
+  renderMcp();
+}
+function renderMcp() {
+  const mv = chat.mcp, view = $('.ch-sideview', chatPanel);
+  if (!mv) return;
+  const d = mv.data, servers = d && d.servers ? [...d.servers].sort((a, b) => (MCP_ORDER[a.status] ?? 5) - (MCP_ORDER[b.status] ?? 5)) : [];
+  const up = servers.filter((x) => x.status === 'connected').length;
+  const parts = [sideHead(servers.length ? `MCP servers: ${up} of ${servers.length} connected` : 'MCP servers', null, loadMcp)];
+  const note = (t) => parts.push(make('p', 'ch-dvnote', t));
+  if (!d) note('Asking Claude Code…');
+  else if (d.error) note(d.error);
+  else if (!servers.length) note('This session has no MCP servers.');
+  else note('Turning a server off or on is saved for this folder, as /mcp does in Claude Code: later sessions here start the same way.');
+  if (mv.problem) parts.push(make('p', 'ch-dvnote ch-mcpbad', mv.problem));
+  for (const x of servers) {
+    const row = make('div', 'ch-mcprow');
+    row.dataset.s = x.status;
+    const main = make('div', 'ch-mcpmain');
+    main.append(make('span', 'ch-mcpdot'), make('span', 'ch-mcpname', x.name), make('span', 'ch-mcpstate', MCP_STATES[x.status] || x.status));
+    const btns = make('span', 'ch-mcpbtns');
+    const button = (label, op, title) => {
+      const b = make('button', 'tv-btn', label);
+      b.type = 'button';
+      b.title = title;
+      b.disabled = !!mv.busy;
+      b.addEventListener('click', () => mcpChange(x.name, op));
+      btns.append(b);
+    };
+    if (mv.busy === x.name) btns.append(make('span', 'ch-mcpstate', 'Working on it…'));
+    else if (!x.own) {
+      if (x.status === 'failed' || x.status === 'connected') button('Reconnect', 'reconnect', 'Connect to it again');
+      if (x.status === 'disabled') button('Turn on', 'enable', 'Turn it on, for this session and later ones in this folder');
+      else button('Turn off', 'disable', 'Turn it off, for this session and later ones in this folder');
+    }
+    main.append(btns);
+    row.append(main);
+    const bits = [];
+    if (x.own) bits.push("Dwarfwatch's own (the terminal tools)");
+    else if (x.scope) bits.push(MCP_SCOPES[x.scope] || 'scope: ' + x.scope);
+    if (x.type) bits.push(x.type);
+    if (x.status === 'connected') bits.push(x.tools + (x.tools === 1 ? ' tool' : ' tools'));
+    if (x.version) bits.push('v' + x.version);
+    row.append(make('div', 'ch-mcpmeta', bits.join(' · ')));
+    if (x.error) row.append(make('div', 'ch-mcpmeta ch-mcpbad', x.error));
+    if (x.status === 'needs-auth') row.append(make('div', 'ch-mcpmeta', "Needs you to sign in, which Dwarfwatch can't do: use /mcp in Claude Code in a terminal" + (x.scope === 'claudeai' ? ', or connect it on claude.ai.' : '.')));
+    parts.push(row);
+  }
+  view.replaceChildren(...parts);
+}
+
 function openNewSession() {
   if (mineOnly) { toWindow({ type: 'new-session' }); return; }
   if (mineHidden() && !chatDock) showMine(); // over the mine, the form needs the mine shown
@@ -3816,6 +3939,7 @@ function openNewSession() {
   $('.ch-end', chatPanel).hidden = true;
   $('.ch-fork', chatPanel).hidden = true;
   $('.ch-changes', chatPanel).hidden = true;
+  $('.ch-mcp', chatPanel).hidden = true;
   chatPanel.setAttribute('aria-label', 'New session');
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();

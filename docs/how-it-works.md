@@ -108,6 +108,15 @@ the same way), the files too big for hunks (`skippedLarge`) or withheld by read 
 `source` (`working-tree` or `branch` with `baseBranch`). The CLI keeps it to 50 files and 1 MB a file, and
 the server to 3,000 lines a file. The request is marked internal in the CLI's types, so it may change.
 
+**MCP** asks the CLI for `{ subtype: 'mcp_status' }` (served by `/api/chat/mcp`), which lists each server with
+its `status` (`connected`, `failed`, `needs-auth`, `pending` or `disabled`), `error`, `scope`, `serverInfo`,
+`tools` and `config`. The config can hold a server's URL, headers and tokens, so the server passes on only its
+`type`, never the rest. **Turn off** / **Turn on** send `{ subtype: 'mcp_toggle', serverName, enabled }`, which
+the CLI saves in the folder's settings in `~/.claude.json` (`disabledMcpServers`), and **Reconnect**
+`{ subtype: 'mcp_reconnect', serverName }`. The mark on the button comes from the `mcp_servers` list in the
+CLI's `init` message and from the last `mcp_status`. These requests are in the Agent SDK's types, not
+documented on their own.
+
 The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
 it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
 send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after

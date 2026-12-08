@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -52,6 +52,15 @@ if (argAfter('--worktree')) {
   fs.mkdirSync(cwd, { recursive: true });
 }
 let next = 0, started = false, buf = '', streaming = null;
+// MCP servers, as mcp_status reports them (config included, which Dwarfwatch must not pass on); "broken" never
+// connects, and mcp_toggle turns one off or on
+const mcpServers = [
+  { name: 'files', status: 'connected', scope: 'user', serverInfo: { name: 'files', version: '1.2.0' },
+    config: { type: 'http', url: 'https://files.example/mcp', headers: { Authorization: 'Bearer sekrit' } }, tools: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
+  { name: 'broken', status: 'failed', error: 'Connection closed', scope: 'local', config: { type: 'stdio', command: 'nope' }, tools: [] },
+  { name: 'claude.ai Gmail', status: 'needs-auth', scope: 'claudeai', config: { type: 'claudeai-proxy', url: 'https://x', id: 'y' }, tools: [] },
+  { name: 'dwarfwatch', status: 'connected', scope: 'dynamic', serverInfo: { name: 'dwarfwatch', version: '1.0.0' }, config: { type: 'stdio', command: 'node' }, tools: [{ name: 't1' }, { name: 't2' }] },
+];
 
 // "stream": the reply in pieces, as the real CLI sends them with --include-partial-messages; the rest a second
 // later (an interrupt before then stops it), the finished block as an assistant message, and the transcript
@@ -157,7 +166,7 @@ process.stdin.on('data', (chunk) => {
     log(m);
     if (m.type === 'user') {
       // the real CLI reports manual as "default"
-      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', cwd, model, permissionMode: !mode || mode === 'manual' ? 'default' : mode }); }
+      if (!started) { started = true; out({ type: 'system', subtype: 'init', session_id: 'fake', cwd, model, permissionMode: !mode || mode === 'manual' ? 'default' : mode, mcp_servers: mcpServers.map((x) => ({ name: x.name, status: x.status })) }); }
       if (/^\/effort /.test(m.message.content)) { // a command: answered at once, no tools
         out({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Set effort level to ' + m.message.content.slice(8) }] } });
         out({ type: 'result', subtype: 'success', is_error: false, result: 'Set effort level' });
@@ -265,6 +274,15 @@ process.stdin.on('data', (chunk) => {
       const t = tasks.get(m.request.task_id), ticks = t ? t.ticks : 10;
       const output = Array.from({ length: ticks }, (_, i) => '\x1b[32mtick ' + (i + 1) + '\x1b[0m\n').join('');
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { output, total_bytes: output.length, truncated: false } } });
+    } else if (m.type === 'control_request' && m.request && /^mcp_(status|toggle|reconnect)$/.test(m.request.subtype)) {
+      const ok = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, ...(response ? { response } : {}) } });
+      const no = (error) => out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error } });
+      const server = mcpServers.find((x) => x.name === m.request.serverName);
+      if (m.request.subtype === 'mcp_status') ok({ mcpServers });
+      else if (!server) no('Server not found: ' + m.request.serverName);
+      else if (m.request.subtype === 'mcp_toggle') { server.status = m.request.enabled ? (server.name === 'broken' ? 'failed' : 'connected') : 'disabled'; ok(); }
+      else if (server.name === 'broken') no('Failed to reconnect to broken.');
+      else ok();
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'get_workspace_diff') {
       // the folder's git diff, as the real CLI answers it: null without a .git folder; else one changed file,
       // a rename, a binary, a new file git doesn't know yet and one too big to show, on a branch off main

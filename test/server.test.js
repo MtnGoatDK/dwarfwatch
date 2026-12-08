@@ -1793,6 +1793,53 @@ test('http: Changes: the CLI diff of the folder, kept to what the chat draws', a
   }
 });
 
+test('http: MCP servers: listed without their config, turned off and on, reconnected', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const mcp = async (id) => { const res = await request(port, { url: '/api/chat/mcp?id=' + id, host }); return res.status === 200 ? JSON.parse(res.body) : res.status; };
+  const cwd = path.join(tmp, 'drive-mcp');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    assert.equal(await mcp('0000000f-0000-4000-8000-00000000f1f1'), 404, 'only of a session running here');
+    const { id } = JSON.parse((await post('start', { cwd, text: 'hi' })).body);
+    for (let i = 0; i < 100 && (await control(id)).mcpFailed !== 1; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal((await control(id)).mcpFailed, 1, 'from the init message: one failed');
+
+    const raw = await request(port, { url: '/api/chat/mcp?id=' + id, host });
+    assert.ok(!raw.body.includes('sekrit') && !raw.body.includes('files.example'), 'no config: not its URL, headers or token');
+    assert.deepEqual(JSON.parse(raw.body).servers, [
+      { name: 'files', status: 'connected', error: '', scope: 'user', type: 'http', tools: 3, version: '1.2.0', own: false },
+      { name: 'broken', status: 'failed', error: 'Connection closed', scope: 'local', type: 'stdio', tools: 0, version: '', own: false },
+      { name: 'claude.ai Gmail', status: 'needs-auth', error: '', scope: 'claudeai', type: 'claudeai-proxy', tools: 0, version: '', own: false },
+      { name: 'dwarfwatch', status: 'connected', error: '', scope: 'dynamic', type: 'stdio', tools: 2, version: '1.0.0', own: true },
+    ]);
+
+    assert.equal((await post('mcp', { id, server: 'files', op: 'disable' })).status, 200);
+    assert.equal((await mcp(id)).servers[0].status, 'disabled');
+    assert.equal((await post('mcp', { id, server: 'files', op: 'enable' })).status, 200);
+    assert.equal((await mcp(id)).servers[0].status, 'connected');
+    const calls = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === 'mcp_toggle');
+    assert.deepEqual(calls.slice(-2).map((m) => m.request), [
+      { subtype: 'mcp_toggle', serverName: 'files', enabled: false }, { subtype: 'mcp_toggle', serverName: 'files', enabled: true }]);
+
+    assert.equal((await post('mcp', { id, server: 'files', op: 'reconnect' })).status, 200);
+    const failed = await post('mcp', { id, server: 'broken', op: 'reconnect' });
+    assert.equal(failed.status, 409);
+    assert.equal(JSON.parse(failed.body).error, 'Failed to reconnect to broken.');
+    assert.equal((await control(id)).error, '', "the CLI's refusal is the answer, not the session's error");
+    assert.equal((await post('mcp', { id, server: 'nope', op: 'reconnect' })).status, 409);
+    assert.equal((await post('mcp', { id, server: 'files', op: 'explode' })).status, 409);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('chat: a diff too long is cut to what the chat draws', () => {
   const lines = Array.from({ length: 5000 }, (_, i) => '+line ' + i);
   const d = dw.diffOf({ diff: { stats: { filesCount: 1, linesAdded: 5000, linesRemoved: 0 }, perFileStats: [{ path: 'x', added: 5000, removed: 0 }],

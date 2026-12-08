@@ -18,7 +18,8 @@ for you (their dwarf climbs up to the surface with a green "!").
   type into it with / commands, @ files and Claude's suggested reply (Tab) at hand, answer its permission prompts, plans and questions,
   and pick the model, effort and permission mode. Fork a session, or rewind a copy to edit a message, with
   the files Claude changed put back if you like, see and stop what Claude runs in the background, and see
-  everything changed in its folder as one diff. They survive a restart.
+  everything changed in its folder as one diff, and check, switch and reconnect its MCP servers. They
+  survive a restart.
 - **Takes you to whoever needs you:** Win+Shift+D brings up the session that has waited longest, and the
   taskbar button counts how many are waiting.
 - **Keeps a ledger** of tokens and cost per project and session, and estimates your 5-hour and weekly
