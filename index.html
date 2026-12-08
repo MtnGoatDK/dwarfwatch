@@ -756,6 +756,13 @@
   .chat [data-state="ok"]::before { background: #3ddc97; }
   .chat [data-state="error"]::before { background: #f97066; }
   .chat [data-state="stopped"]::before { background: #6b5f52; }
+  .chat [data-state="denied"]::before { background: #e8c27a; }
+  /* a tool call refused without asking you (auto mode, a safety check), and Claude Code's notice when it
+     switched model or the model refused */
+  .ch-refused { flex: none; color: #e8c27a; }
+  .ch-notice { align-self: stretch; padding: 6px 10px; border-left: 3px solid #e8c27a; border-radius: 4px; background: #241c12; color: #e9d6b2; font-size: .88em; }
+  .ch-notice > * { margin: 0; }
+  .ch-notice > * + * { margin-top: .5em; }
   .chat [data-state="running"]::before { animation: ch-pulse 1.2s ease-in-out infinite; }
   @keyframes ch-pulse { 50% { opacity: .3; } }
   .ch-tools > summary { cursor: pointer; list-style: none; padding: 2px 6px; margin: 0 -6px; border-radius: 6px; }
@@ -781,6 +788,7 @@
     font: .8em/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
   }
   .ch-out[data-state="error"] { border-color: #6b302b; color: #f5b5ae; }
+  .ch-out[data-state="denied"] { border-color: #6b5530; color: #ecd5a6; }
   .ch-dstat { flex: none; font-variant-numeric: tabular-nums; }
   .ch-dstat .add { color: #3ddc97; } .ch-dstat .del { color: #f97066; margin-left: 4px; }
   .ch-dfile { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; color: #b3a594; font-size: .85em; min-width: 0; }
@@ -3985,17 +3993,26 @@ function messageEl(m, label) {
     if (m.at) { el.title = fmtWhen(m.at); el.dataset.atTitle = m.at; }
     return el;
   }
+  if (m.kind === 'notice') { // Claude Code switched model, or the model refused: its own words, set apart
+    const el = make('div', 'ch-notice');
+    el.setAttribute('role', 'note');
+    renderMarkdown(el, m.text);
+    if (m.at) { el.title = fmtWhen(m.at); el.dataset.atTitle = m.at; }
+    return el;
+  }
   // a note, or a turn started by something else (a task notification): its text without the markup
   const text = m.kind === 'event' ? String(m.text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) : m.text;
   return noteEl(text);
 }
 
-const TOOL_STATES = { ok: 'Done', error: 'Failed', stopped: 'Stopped', running: 'Running' };
+const TOOL_STATES = { ok: 'Done', error: 'Failed', denied: 'Refused', stopped: 'Stopped', running: 'Running' };
 function toolEl(t) {
   const row = make('div', 'ch-tool');
   row.dataset.state = t.state;
-  row.append(make('b', '', t.tool), make('span', 'ch-detail', t.detail));
-  row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
+  row.append(make('b', '', t.tool));
+  if (t.denied) row.append(make('span', 'ch-refused', t.denied)); // refused without asking you: by whom and why
+  row.append(make('span', 'ch-detail', t.detail));
+  row.title = `${t.tool}${t.detail ? ': ' + t.detail : ''}\n${t.denied || TOOL_STATES[t.state] || ''}${t.at ? ' · ' + fmtWhen(t.at) : ''}`;
   const el = t.change ? editEl(t, row) : t.out ? outputEl(t, row) : row;
   if (!t.images && !t.widget) return el;
   // with something to look at under its line: the images it returned, or the chart it drew
@@ -4072,9 +4089,9 @@ function toolsEl(run, key) {
   d.open = chat.open.has(key);
   d.addEventListener('toggle', () => { if (d.open) chat.open.add(key); else chat.open.delete(key); });
   const sum = make('summary');
-  const failed = run.filter((t) => t.state === 'error').length;
+  const failed = run.filter((t) => t.state === 'error').length, refused = run.filter((t) => t.state === 'denied').length;
   const last = run[run.length - 1];
-  sum.dataset.state = last.state === 'running' ? 'running' : failed ? 'error' : run.every((t) => t.state === 'stopped') ? 'stopped' : 'ok';
+  sum.dataset.state = last.state === 'running' ? 'running' : failed ? 'error' : refused ? 'denied' : run.every((t) => t.state === 'stopped') ? 'stopped' : 'ok';
   let what;
   if (last.state === 'running') {
     what = 'now ' + last.tool + (last.detail ? ': ' + last.detail : '');
@@ -4085,6 +4102,7 @@ function toolsEl(run, key) {
   }
   sum.append(make('span', 'ch-fold'), make('b', '', run.length + ' tool calls'));
   if (failed) sum.append(make('span', 'ch-fail', failed + ' failed'));
+  if (refused) sum.append(make('span', 'ch-refused', refused + ' refused'));
   sum.append(make('span', 'ch-detail', what));
   d.append(sum, ...run.map(toolEl));
   return d;

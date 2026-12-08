@@ -69,6 +69,15 @@ is an ordinary message and `live` goes, so it is never shown twice or missing fo
 halfway drops it. While such a session works, the chat asks for `/api/chat` four times a second instead of
 once. Like the suggested reply, the flag is passed from Claude Code 2.1.314 on.
 
+Refused tool calls and model switches come from the transcript, not the CLI's stream, so they work for every
+session. A refused call is a tool result with `is_error` whose text starts "Permission for this … was denied
+by …" (the auto mode classifier, with a `Reason:`, or a built-in safety check); only that wording tells it
+apart, so a CLI that words it differently shows the call as failed instead. A model switch or refusal is a
+`system` entry with subtype `model_fallback`, `model_refusal_fallback`, `model_refusal_no_fallback` or
+`model_consent_fallback`, shown with its `content`; `model_refusal_no_fallback` is written without text, so
+the chat says the model refused (with `apiRefusalCategory` when there is one). The CLI's stream also has a
+`permission_denied` message, which Dwarfwatch doesn't need for this.
+
 When an API request fails and will be tried again, the CLI sends `{ type: 'system', subtype: 'api_retry',
 attempt, max_retries, retry_delay_ms, error_status, error }`: `error_status` is null without an HTTP answer
 (no connection), `error` is a cause such as `overloaded`, `rate_limit` or `server_error`. The server keeps the

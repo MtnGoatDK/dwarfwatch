@@ -148,6 +148,24 @@ function askedYou(s) {
 // and the marker written when you stop a turn.
 const NOT_A_PROMPT = /^\s*<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr)>/;
 const INTERRUPTED = /^\s*\[Request interrupted/;
+// System entries Claude Code writes when it switches model for a turn or the session, or the model refused:
+// model_fallback, model_refusal_fallback, model_refusal_no_fallback, model_consent_fallback.
+const MODEL_SWITCH = /^model_(?:refusal_|consent_)?(?:no_)?fallback$/;
+// What Claude Code tells the model when it refused a tool call without asking you, as written in the
+// transcript: "Permission for this action was denied by the Claude Code auto mode classifier. Reason:
+// [Production Deploy]. …" or "Permission for this command was denied by a built-in Claude Code safety check,
+// not by the user. …". Only the wording tells; another wording just shows as a failed call.
+const REFUSED = /^(?:Error: )?Permission for this \w+ was denied by (?:the |a )?(.+?)(?:, not by the user)?\.(?:\s+Reason: (.+?)\.(?=\s|$))?/;
+function refusalOf(text) {
+  const m = REFUSED.exec(String(text || '').trim());
+  if (!m) return '';
+  const by = m[1].replace(/\bClaude Code /, '');
+  const reason = m[2] ? m[2].replace(/^\[(.*)\]$/, '$1') : '';
+  return clip(`Refused by ${/^(auto mode|built-in)/.test(by) ? 'the ' + by : by}${reason ? ': ' + reason : ''}`, 200);
+}
+// A tool result's text: its content as a string, or its text blocks.
+const resultText = (content) => (typeof content === 'string' ? content
+  : Array.isArray(content) ? content.filter((x) => x && x.type === 'text' && typeof x.text === 'string').map((x) => x.text).join('\n') : '');
 
 function ingest(s, line) {
   if (!line || line.startsWith('{"type":"api-request')) return; // large request dumps, nothing we show
@@ -434,6 +452,15 @@ function chatIngest(c, line) {
     }
   };
 
+  // the model was switched, or refused: Claude Code's own notice (a refusal without a fallback writes none)
+  if (d.type === 'system' && MODEL_SWITCH.test(String(d.subtype))) {
+    const own = typeof d.content === 'string' ? d.content.trim() : '';
+    const why = typeof d.apiRefusalCategory === 'string' && d.apiRefusalCategory ? ` (${clip(d.apiRefusalCategory, 40)})` : '';
+    const text = own || (d.subtype === 'model_refusal_no_fallback' ? `The model refused this${why}, and no other model was set up to try it.` : '');
+    if (text) push({ kind: 'notice', text: cut(text), at });
+    return;
+  }
+
   if (d.type === 'assistant' && m) {
     // the latest reply: a prompt after it can be rewound to it (resumed up to this entry in a copy)
     if (typeof d.uuid === 'string' && UUID.test(d.uuid) && !d.isSidechain) c.lastReply = d.uuid;
@@ -467,7 +494,10 @@ function chatIngest(c, line) {
       if (b.type === 'tool_result') {
         results = true;
         const call = c.tools.get(b.tool_use_id);
-        if (call) { call.state = b.is_error ? 'error' : 'ok'; c.changed = true; }
+        // refused without asking you (auto mode, a safety check): shown as refused, with by whom and why
+        const refused = call && b.is_error ? refusalOf(resultText(b.content)) : '';
+        if (call) { call.state = refused ? 'denied' : b.is_error ? 'error' : 'ok'; c.changed = true; }
+        if (refused) call.denied = refused;
         // an Edit or Write that went through: its patch, fetched when you open it (/api/chat/patch)
         const patch = call && !b.is_error && patchOf(d.toolUseResult);
         if (patch && c.messages.includes(call)) { call.change = patch.stats; c.patches.set(call.n, patch); }

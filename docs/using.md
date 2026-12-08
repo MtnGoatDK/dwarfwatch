@@ -207,6 +207,13 @@ Screenshots from driving a browser or the desktop stay folded with the calls aro
 desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
+A tool call Claude Code refused without asking you (the auto mode classifier, or a built-in safety check)
+shows as **Refused** in amber, with by whom and why (such as "Refused by the auto mode classifier: Production
+Deploy"); a click shows what Claude was told. A call you denied, or one that failed, stays red. When Claude
+Code switches to another model (its safeguards flagged a message, the model is unavailable) or the model
+refuses, its notice shows in the conversation in an amber box, in its own words. Both are read from the
+transcript, so they show for every session, the Claude app's too.
+
 Claude's thinking, where the transcript has it (most thinking is written without its text), shows as a
 quiet **Thinking** line that opens into it.
 

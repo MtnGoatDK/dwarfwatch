@@ -1537,6 +1537,37 @@ test('chat: thinking with text is shown, empty thinking is not; your prompts can
   ]);
 });
 
+test('chat: tool calls refused without asking show by whom and why; model switches and refusals are notices', () => {
+  const c = dw.freshChat();
+  const result = (id, content, isError) => user([{ type: 'tool_result', tool_use_id: id, content, is_error: isError }]);
+  for (const e of [
+    user('deploy it'),
+    assistant([toolUse('t1', 'Bash'), toolUse('t2', 'Bash'), toolUse('t3', 'Bash'), toolUse('t4', 'Bash')]),
+    // as Claude Code writes them (the text to the model, cut short here)
+    result('t1', "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Production Deploy]. If you have other tasks that don't depend on this action, continue working on those.", true),
+    result('t2', [{ type: 'text', text: 'Permission for this command was denied by a built-in Claude Code safety check, not by the user. The check stops removals that can delete far more than intended.' }], true),
+    result('t3', 'The user denied this in Dwarfwatch.', true), // you said no: an ordinary failure
+    result('t4', 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: fine.', false), // not an error: done
+    { type: 'system', subtype: 'model_refusal_fallback', level: 'warning', content: "Fable 5.1's safeguards flagged this message. Switched to Opus 4.8.\n\nDetails: `[cyber]`",
+      trigger: 'refusal', direction: 'retry', originalModel: 'claude-fable-5-1', fallbackModel: 'claude-opus-4-8', uuid: 'f1', timestamp: at(9) },
+    // a refusal with nothing to switch to writes no text of its own
+    { type: 'system', subtype: 'model_refusal_no_fallback', level: 'warning', content: '', apiRefusalCategory: 'cyber', uuid: 'f2', timestamp: at(10) },
+    { type: 'system', subtype: 'model_refusal_no_fallback', level: 'warning', content: '', uuid: 'f3', timestamp: at(11) },
+    { type: 'system', subtype: 'turn_duration', content: 'not shown', uuid: 'f4', timestamp: at(12) },
+  ]) dw.chatIngest(c, JSON.stringify(e));
+  assert.deepEqual(c.messages.filter((m) => m.kind === 'tool').map((m) => [m.id, m.state, m.denied || null]), [
+    ['t1', 'denied', 'Refused by the auto mode classifier: Production Deploy'],
+    ['t2', 'denied', 'Refused by the built-in safety check'],
+    ['t3', 'error', null],
+    ['t4', 'ok', null],
+  ]);
+  assert.deepEqual(c.messages.filter((m) => m.kind === 'notice').map((m) => m.text), [
+    "Fable 5.1's safeguards flagged this message. Switched to Opus 4.8.\n\nDetails: `[cyber]`",
+    'The model refused this (cyber), and no other model was set up to try it.',
+    'The model refused this, and no other model was set up to try it.',
+  ]);
+});
+
 test('http: rename and archive any session; your name wins, archived ones leave the list to continue', async () => {
   const dir = path.join(CLAUDE, 'projects', 'C--work-archive');
   fs.mkdirSync(dir, { recursive: true });
