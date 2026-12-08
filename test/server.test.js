@@ -1527,13 +1527,14 @@ test('chat: thinking with text is shown, empty thinking is not; your prompts can
     { ...user([{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }]), uuid: '00000000-0000-4000-8000-0000000000a3' },
     { ...user('<command-name>/compact</command-name>'), uuid: '00000000-0000-4000-8000-0000000000a4' },
   ]) dw.chatIngest(c, JSON.stringify(e));
-  assert.deepEqual(c.messages.map((m) => [m.kind, m.text, m.rewind || null]), [
-    ['user', 'first', null], // nothing before it to go back to
-    ['assistant', 'one', null],
-    ['user', 'second', '00000000-0000-4000-8000-0000000000b1'],
-    ['thinking', 'Let me **check** the build.', null],
-    ['assistant', 'two', null],
-    ['user', '/compact', '00000000-0000-4000-8000-0000000000b2'],
+  // rewind: the reply before it; prompt: its own uuid, for putting the files back as they were before it
+  assert.deepEqual(c.messages.map((m) => [m.kind, m.text, m.rewind || null, m.prompt || null]), [
+    ['user', 'first', null, null], // nothing before it to go back to
+    ['assistant', 'one', null, null],
+    ['user', 'second', '00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a2'],
+    ['thinking', 'Let me **check** the build.', null, null],
+    ['assistant', 'two', null, null],
+    ['user', '/compact', '00000000-0000-4000-8000-0000000000b2', '00000000-0000-4000-8000-0000000000a4'],
   ]);
 });
 
@@ -1691,6 +1692,68 @@ test('http: fork a session, or rewind a copy to the reply before one of your mes
     const files = JSON.parse((await request(port, { url: `/api/chat/files?id=${fork.id}&q=note`, host })).body).files;
     assert.deepEqual(files, ['notes.md']);
     assert.equal((await request(port, { url: `/api/chat/files?id=${src}&q=x`, host })).status, 404, 'only of sessions it runs');
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: a rewound copy offers to put the files back as they were before your message, and does on Restore', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 100; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const cwd = path.join(tmp, 'drive-restore');
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'a.txt'), 'two\n');
+  const src = '0000000c-0000-4000-8000-00000000c1c1', at = '0000000c-0000-4000-8000-0000000000d1';
+  const prompt = '0000000c-0000-4000-8000-0000000000e1';
+  const folder = path.join(CLAUDE, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, src + '.jsonl'), jsonl([{ ...user('change a.txt'), cwd }]));
+  try {
+    assert.equal((await post('start', { resume: src, fork: true, restore: prompt })).status, 409, 'only with a reply to rewind to');
+    assert.equal((await post('start', { resume: src, fork: true, at, restore: 'nope' })).status, 409);
+
+    // asked of the CLI as a dry run (it only can with checkpointing on, which Dwarfwatch turns on)
+    const back = JSON.parse((await post('start', { resume: src, fork: true, at, restore: prompt })).body);
+    let c = await until(back.id, (x) => x.restore && x.restore.state !== 'checking', 'the dry run');
+    assert.deepEqual(c.restore, { state: 'ask', files: ['a.txt'], count: 1, insertions: 1, deletions: 1, error: '' });
+    assert.equal(fs.readFileSync(path.join(cwd, 'a.txt'), 'utf8'), 'two\n', 'nothing changed yet');
+    const calls = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      .filter((m) => m.request && m.request.subtype === 'rewind_files').map((m) => m.request);
+    assert.deepEqual(calls().pop(), { subtype: 'rewind_files', user_message_id: prompt, dry_run: true });
+
+    assert.equal((await post('files', { id: back.id, restore: true })).status, 200);
+    c = await until(back.id, (x) => x.restore && x.restore.state === 'done', 'the files to be put back');
+    assert.deepEqual(calls().pop(), { subtype: 'rewind_files', user_message_id: prompt });
+    assert.equal(fs.readFileSync(path.join(cwd, 'a.txt'), 'utf8'), 'one\n');
+    assert.equal((await post('files', { id: back.id, restore: true })).status, 409, 'once');
+    assert.equal((await post('files', { id: back.id, restore: false })).status, 200); // OK
+    assert.equal((await control(back.id)).restore, null);
+
+    // Keep them: left as they are
+    fs.writeFileSync(path.join(cwd, 'a.txt'), 'two\n');
+    const kept = JSON.parse((await post('start', { resume: src, fork: true, at, restore: prompt })).body);
+    await until(kept.id, (x) => x.restore && x.restore.state === 'ask', 'the dry run');
+    assert.equal((await post('files', { id: kept.id, restore: false })).status, 200);
+    assert.equal((await control(kept.id)).restore, null);
+    assert.equal(fs.readFileSync(path.join(cwd, 'a.txt'), 'utf8'), 'two\n');
+
+    // sending a message without restoring keeps them too; nothing changed since: nothing to offer
+    const sent = JSON.parse((await post('start', { resume: src, fork: true, at, restore: prompt })).body);
+    await until(sent.id, (x) => x.restore && x.restore.state === 'ask', 'the dry run');
+    await post('send', { id: sent.id, text: 'hello' });
+    assert.equal((await control(sent.id)).restore, null);
+    const same = JSON.parse((await post('start', { resume: src, fork: true, at, restore: 'ffffffff-0000-4000-8000-0000000000e1' })).body);
+    await until(same.id, (x) => !x.restore, 'nothing to restore');
   } finally {
     dw.endAllDrivers();
     server.close();

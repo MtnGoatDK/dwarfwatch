@@ -104,7 +104,16 @@ The answer is checked against the schema and sent back as `{ action: 'accept', c
 
 **Fork** and **Rewind** start the CLI with `--resume <session> --fork-session --session-id <new id>`, and for
 a rewind also `--resume-session-at <the reply before your message>` (the CLI's resume-at option, which its
-help doesn't list). The session itself is not touched. Names you give, and archived sessions, are kept in
+help doesn't list). The session itself is not touched. A rewind passes the server the uuid of your message
+too; once the copy has started, the server sends the CLI `{ subtype: 'rewind_files', user_message_id, dry_run:
+true }`, which answers with `canRewind`, `filesChanged`, `insertions` and `deletions` (or `canRewind: false`
+and an `error`), and sends it again without `dry_run` when you choose Restore files. The CLI restores them
+from its file checkpoints in `~/.claude/file-history/<session>/`, filed under each prompt's uuid (the
+`file-history-snapshot` entries in the transcript), and a forked copy can use the copies of the session it
+came from. In print mode the CLI only keeps and restores those copies with
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`, so Dwarfwatch starts every session with it; without it the
+answer is "File rewinding is not enabled." That variable and `rewind_files` are what the Agent SDK uses, not
+documented on their own. Names you give, and archived sessions, are kept in
 `session-names.json` and `archived-sessions.json` next to the roster.
 
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and

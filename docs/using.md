@@ -227,6 +227,16 @@ any of your messages but the first (point at it), starts a copy from just before
 message in the box to change and send. Either way the session itself is left as it is, so it also works on
 one that is running elsewhere. The copy is named "Fork of …" or "Rewound: …"; rename it as you like.
 
+A rewind also offers to put the **files** back. Once the copy has started, a box above the message box says
+which files Claude changed since that message (with the lines added and removed): **Restore files** puts them
+back as they were before it, **Keep them** leaves them as they are and only the conversation is rewound
+(sending a message without choosing keeps them too). The files are in the session's folder, so restoring them
+changes them for any other session working there too, the one it was copied from included. Claude Code keeps
+a copy of each file before Claude changes it: sessions from the Claude app and the terminal do that anyway,
+and sessions Dwarfwatch runs do from this version on. For a message from before then, the box says the files
+can't be put back. Only files Claude changed with its own tools (Edit, Write and the like) are kept, not what
+a shell command changed.
+
 Each conversation you open gets a **tab** under the chat's title (the strip shows from two on), next to the
 one you were reading: a click shows it again, its **✕** (or a middle click) closes it, and closing the one
 shown moves to its neighbour, or closes the chat with the last. A tab has its project's colour, as a line

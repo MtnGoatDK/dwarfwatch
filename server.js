@@ -422,6 +422,12 @@ const cut = (t) => (t.length > CHAT_TEXT_MAX ? t.slice(0, CHAT_TEXT_MAX) + '\nâ€
 const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*([^<]*?)\s*<\/command-name>\s*(?:<command-message>[^<]*<\/command-message>\s*)?(?:<command-args>([^<]*)<\/command-args>)?/;
 // What a command printed, such as "Set model to sonnet": shown as a note.
 const COMMAND_OUT = /^\s*<local-command-stdout>([\s\S]*?)<\/local-command-stdout>\s*$/;
+// What your prompt needs for a Rewind: rewind, the reply before it (a copy of the session is resumed up to
+// that), and prompt, its own uuid, which the CLI files its copies of the files from before it under.
+function rewindOf(c, d) {
+  if (!c.lastReply) return {};
+  return { rewind: c.lastReply, ...(typeof d.uuid === 'string' && UUID.test(d.uuid) && !d.isSidechain ? { prompt: d.uuid } : {}) };
+}
 
 function chatIngest(c, line) {
   if (!line || line.startsWith('{"type":"api-request')) return;
@@ -528,7 +534,7 @@ function chatIngest(c, line) {
     const text = texts.join('\n\n').trim();
     if (images.length && human && !results) { // your prompt with pictures (pasted, dropped, or from the Claude app)
       for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped';
-      const msg = { kind: 'user', text: cut(text), images: images.length, at, ...(c.lastReply ? { rewind: c.lastReply } : {}) };
+      const msg = { kind: 'user', text: cut(text), images: images.length, at, ...rewindOf(c, d) };
       push(msg);
       if (c.messages.includes(msg)) c.images.set(msg.n, images);
       return;
@@ -540,14 +546,13 @@ function chatIngest(c, line) {
       return;
     }
     const command = COMMAND.exec(text);
-    if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at, ...(c.lastReply ? { rewind: c.lastReply } : {}) }); return; }
+    if (command) { push({ kind: 'user', text: (command[1] + ' ' + (command[2] || '')).trim(), at, ...rewindOf(c, d) }); return; }
     const printed = COMMAND_OUT.exec(text);
     if (printed) { const note = clip(printed[1].replace(/`/g, ''), 200); if (note) push({ kind: 'note', text: note, at }); return; }
     if (NOT_A_PROMPT.test(text)) return; // other command output, shell mode
     if (human) for (const call of c.tools.values()) if (call.state === 'running') call.state = 'stopped'; // never got a result
-    // event: a turn started by something else (a task notification). rewind: the reply before your prompt,
-    // for starting a copy of the session from just before it
-    push({ kind: human ? 'user' : 'event', text: cut(text), at, ...(human && c.lastReply ? { rewind: c.lastReply } : {}) });
+    // event: a turn started by something else (a task notification)
+    push({ kind: human ? 'user' : 'event', text: cut(text), at, ...(human ? rewindOf(c, d) : {}) });
   }
 }
 
@@ -871,10 +876,12 @@ const drivers = new Map(); // session id -> driver
 // A server started from inside a Claude Code session (a terminal in the desktop app) inherits that
 // session's settings, such as the app's own API address without its login. Those are not for the CLI
 // sessions Dwarfwatch starts, which use your CLI login.
+// File checkpointing is on, as in the Claude app: the CLI keeps a copy of each file before Claude changes
+// it, so a rewind can put the files back. In print mode it does that only when asked to.
 function driverEnv() {
-  if (!process.env.CLAUDECODE) return process.env;
   const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(process.env)) if (!process.env.CLAUDECODE || k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
+  env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = 'true';
   return env;
 }
 
@@ -976,6 +983,9 @@ function controlOf(sessionId) {
     // the API failed and the CLI tries again: { attempt, max, status, cause, inMs } (inMs: till the next try)
     retry: d.retry && d.busy ? { attempt: d.retry.attempt, max: d.retry.max, status: d.retry.status, cause: d.retry.cause,
       inMs: Math.max(0, d.retry.until - Date.now()) } : null,
+    // a rewind's files: { state, files, count, insertions, deletions, error } (see filesCheck)
+    restore: d.restore && !d.ended ? { state: d.restore.state, files: d.restore.files, count: d.restore.count,
+      insertions: d.restore.insertions, deletions: d.restore.deletions, error: d.restore.error } : null,
   };
 }
 
@@ -1027,7 +1037,7 @@ function terminalToolsConfig(id) {
   }
 }
 
-function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree, from, at }) {
+function startDriver({ id, cwd, model, effort, mode, resume, text, images, worktree, from, at, restore }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompt-tool', 'stdio', // permission prompts and AskUserQuestion come to us as can_use_tool
     // a fork: session `from` copied under the new id, up to the reply `at` when rewound
@@ -1054,6 +1064,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     // transcript has it (see liveOf)
     live: null, liveSeq: 0,
     retry: null, // the API failed and the CLI will try again: { attempt, max, status, cause, until } (see retryOf)
+    restore: null, // a rewind's files: what changed since your message, to put back or keep (see filesCheck)
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -1086,8 +1097,48 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
   });
   // what can be typed with a /, for the chat's suggestions; asked first, as the Agent SDK does
   controlCall(d, { subtype: 'initialize' }, (r) => { d.commands = commandsOf(r.commands); }, true);
+  if (restore) filesCheck(d, restore);
   if (text || (images && images.length)) sendToDriver(d, text, images);
   return d;
+}
+
+// A rewind can also put the files back as they were before your message, from the copies the CLI keeps
+// (file checkpointing, see driverEnv). As soon as the copy starts, the CLI is asked what that would change
+// (rewind_files with dry_run); the chat shows it, and the files are only restored when you say so
+// (driveFiles). d.restore: { message, state, files, count, insertions, deletions, error }, state being
+// checking, ask, restoring, done, cannot (the CLI can't: no copies from then) or failed. Nothing changed
+// since: no restore at all.
+const RESTORE_FILES_MAX = 30;
+function filesCheck(d, message) {
+  const r = d.restore = { message, state: 'checking', files: [], count: 0, insertions: 0, deletions: 0, error: '' };
+  controlCall(d, { subtype: 'rewind_files', user_message_id: message, dry_run: true }, (out) => {
+    if (d.restore !== r) return;
+    if (out.canRewind === false) { r.state = 'cannot'; r.error = clip(String(out.error || 'There are no copies of the files from then.'), 300); return; }
+    const files = Array.isArray(out.filesChanged) ? out.filesChanged.filter((f) => typeof f === 'string' && f) : [];
+    if (!files.length) { d.restore = null; return; }
+    Object.assign(r, { state: 'ask', files: files.slice(0, RESTORE_FILES_MAX).map((f) => shownPath(d.cwd, f)), count: files.length,
+      insertions: whole(out.insertions), deletions: whole(out.deletions) });
+  }, true, (error) => { if (d.restore === r) { r.state = 'cannot'; r.error = clip(error || 'The CLI could not say which files changed.', 300); } });
+}
+
+// A file's path as the chat shows it: from the session's folder when it is in it.
+function shownPath(cwd, file) {
+  const rel = path.relative(cwd, file);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : file;
+}
+
+// Put the files back (restore: true), or leave them as they are.
+function driveFiles(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  const r = d.restore;
+  if (body.restore !== true) { if (r && r.state !== 'restoring') d.restore = null; return ''; }
+  if (!r || r.state !== 'ask') return 'There are no files to restore.';
+  if (d.busy) return 'Claude is working. Restore the files once it is done.';
+  r.state = 'restoring';
+  controlCall(d, { subtype: 'rewind_files', user_message_id: r.message }, () => { if (d.restore === r) r.state = 'done'; },
+    true, (error) => { if (d.restore === r) { r.state = 'failed'; r.error = clip(error || 'The CLI could not restore the files.', 300); } });
+  return '';
 }
 
 function sendToDriver(d, text, images) {
@@ -1133,7 +1184,10 @@ function driverLine(d, line) {
     // the answer to one of ours: a model or mode change says what it is now
     const r = m.response, call = d.calls.get(r.request_id);
     d.calls.delete(r.request_id);
-    if (r.subtype === 'error') { if (!(call && call.quiet)) d.error = clip(r.error || 'The CLI refused that.', 300); }
+    if (r.subtype === 'error') {
+      if (call && call.fail) call.fail(typeof r.error === 'string' ? r.error : '');
+      else if (!(call && call.quiet)) d.error = clip(r.error || 'The CLI refused that.', 300);
+    }
     else if (call && call.done) call.done(r.response || {});
   } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
     if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
@@ -1257,6 +1311,7 @@ function writeMessage(d, text, images) {
   d.error = '';
   d.interrupted = false;
   d.suggestion = '';
+  if (d.restore && d.restore.state !== 'restoring') d.restore = null; // sent without restoring: kept as they are
   d.retry = null;
   keepDriven(d);
 }
@@ -1299,9 +1354,10 @@ const pickFrom = (list, v) => (v === undefined || v === null || v === '' ? '' : 
 // command, which the CLI runs as a turn of its own (it shows in the chat).
 // One of our control requests to the CLI; done(response) gets its answer. A refusal shows as the session's
 // error, unless quiet (something nice to have, such as the command list).
-function controlCall(d, request, done, quiet = false) {
+// fail(error), when given, takes a refusal instead.
+function controlCall(d, request, done, quiet = false, fail = null) {
   const rid = 'dw-' + ++d.next;
-  d.calls.set(rid, { done, quiet });
+  d.calls.set(rid, { done, quiet, fail });
   writeDriver(d, { type: 'control_request', request_id: rid, request });
 }
 
@@ -1403,13 +1459,16 @@ function driveStart(body) {
       // or rewound, up to the reply at (an entry's uuid in its transcript)
       const at = body.at === undefined ? '' : String(body.at);
       if (at && !UUID.test(at)) return { error: 'Not a message id.' };
+      // restore: the uuid of your message, to put the files back as they were before it (see filesCheck)
+      const restore = body.restore === undefined ? '' : String(body.restore);
+      if (restore && (!at || !UUID.test(restore))) return { error: 'Not a message id.' };
       const file = transcriptPath(id, (drivers.get(id) || {}).cwd || '');
       const cwd = file && cwdOf(file);
       if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
       const copy = require('crypto').randomUUID();
       const was = nameOf(id) || transcriptTitle(file) || 'session';
       setSessionName(copy, shortName((at ? 'Rewound: ' : 'Fork of ') + was), 'fork');
-      startDriver({ id: copy, cwd, model, effort, mode, resume: true, from: id, at, text, images });
+      startDriver({ id: copy, cwd, model, effort, mode, resume: true, from: id, at, text, images, restore });
       return { id: copy, cwd, name: nameOf(copy) };
     }
     if (liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) return { error: 'That session is already running.' };
@@ -2794,6 +2853,7 @@ const createServer = () => http.createServer((req, res) => {
       stop: (b) => ({ error: driveStop(b) }),
       end: (b) => ({ error: driveEnd(b) }),
       settings: (b) => ({ error: driveSettings(b) }),
+      files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
       archive: (b) => ({ error: archiveSession(b) }),

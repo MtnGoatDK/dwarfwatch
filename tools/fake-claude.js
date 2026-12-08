@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers);
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -192,6 +192,23 @@ process.stdin.on('data', (chunk) => {
       streaming = null;
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'rewind_files') {
+      // files back to how they were before a message: here always a.txt in the folder, back to "one". Like
+      // the real CLI, only with CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true; a message id starting with
+      // ffffffff has nothing changed since
+      const respond = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
+      const file = require('path').join(process.cwd(), 'a.txt');
+      if (process.env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING !== 'true') {
+        if (m.request.dry_run) respond({ canRewind: false, error: 'File rewinding is not enabled.' });
+        else out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'File rewinding is not enabled.' } });
+      } else if (String(m.request.user_message_id).startsWith('ffffffff')) {
+        respond({ canRewind: true, filesChanged: [], insertions: 0, deletions: 0 });
+      } else if (m.request.dry_run) {
+        respond({ canRewind: true, filesChanged: [file], insertions: 1, deletions: 1 });
+      } else {
+        fs.writeFileSync(file, 'one\n');
+        respond({ canRewind: true, skippedLinks: 0 });
+      }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'initialize') {
       // the commands that can be typed with a /, as the real CLI lists them (a bad name is left out)
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [
