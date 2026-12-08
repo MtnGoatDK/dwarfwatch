@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -100,6 +100,51 @@ function retryReply() {
   }, 100);
 }
 
+// "background": a shell command (bg-shell) and a subagent (bg-agent) in the background, as the real CLI reports
+// them, plus a housekeeping task (ambient) and a foreground one, which are not shown. The shell writes a
+// "tick n" line every 200 ms; after FAKE_CLAUDE_TASK_MS (3 s) both finish, and the CLI starts a turn by itself
+// to tell Claude. stop_task stops one at once. get_task_output reads the shell's output.
+const tasks = new Map(); // task id -> { type, description, timer, ticks }
+const sys = (o) => out({ type: 'system', session_id: 'fake', uuid: 'e-' + ++next, ...o });
+const backgroundSet = () => sys({ subtype: 'background_tasks_changed', tasks: [...tasks].map(([id, t]) => ({ task_id: id, task_type: t.type,
+  description: t.description, ...(t.agent ? { subagent_type: t.agent } : {}), ...(t.ambient ? { ambient: true } : {}) })) });
+function endTask(id, status, summary) {
+  const t = tasks.get(id);
+  if (!t) return;
+  clearTimeout(t.timer); clearInterval(t.ticker);
+  tasks.delete(id);
+  sys({ subtype: 'task_updated', task_id: id, patch: { status: status === 'stopped' ? 'killed' : status, end_time: Date.now() } });
+  sys({ subtype: 'task_notification', task_id: id, tool_use_id: 'toolu_' + id, status, output_file: '', summary });
+  backgroundSet();
+}
+function backgroundReply() {
+  const add = (id, t) => { tasks.set(id, t); return t; };
+  const shell = add('bg-shell', { type: 'local_bash', description: 'Count to ten', ticks: 0 });
+  add('bg-agent', { type: 'local_agent', agent: 'Explore', description: 'Look through the docs' });
+  add('bg-ambient', { type: 'local_bash', description: 'Housekeeping', ambient: true });
+  backgroundSet();
+  sys({ subtype: 'task_started', task_id: 'bg-shell', tool_use_id: 'toolu_bg-shell', description: 'Count to ten', is_backgrounded: true, task_type: 'local_bash' });
+  sys({ subtype: 'task_started', task_id: 'bg-agent', tool_use_id: 'toolu_bg-agent', description: 'Look through the docs', subagent_type: 'Explore', is_backgrounded: true, task_type: 'local_agent' });
+  sys({ subtype: 'task_started', task_id: 'fg-agent', tool_use_id: 'toolu_fg', description: 'Waited for', subagent_type: 'Explore', is_backgrounded: false, task_type: 'local_agent' });
+  sys({ subtype: 'task_progress', task_id: 'bg-agent', description: 'Look through the docs', usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 400 }, last_tool_name: 'Grep' });
+  sys({ subtype: 'task_notification', task_id: 'fg-agent', status: 'completed', output_file: '', summary: 'Waited for' });
+  shell.ticker = setInterval(() => { shell.ticks++; }, 200);
+  const ms = Number(process.env.FAKE_CLAUDE_TASK_MS) || 3000;
+  for (const id of ['bg-shell', 'bg-agent']) {
+    tasks.get(id).timer = setTimeout(() => {
+      endTask(id, 'completed', id === 'bg-shell' ? 'Background command "Count to ten" completed (exit code 0)' : 'Found three docs');
+      if (![...tasks.values()].some((t) => !t.ambient)) { // the CLI tells Claude, in a turn of its own
+        out({ type: 'assistant', uuid: require('crypto').randomUUID(), parent_tool_use_id: null, session_id: 'fake',
+          message: { id: 'msg_' + ++next, role: 'assistant', model, content: [{ type: 'text', text: 'The background work finished.' }] } });
+        setTimeout(() => out({ type: 'result', subtype: 'success', is_error: false, result: 'The background work finished.' }), 300);
+      }
+    }, ms + (id === 'bg-agent' ? 100 : 0));
+  }
+  out({ type: 'assistant', uuid: require('crypto').randomUUID(), parent_tool_use_id: null, session_id: 'fake',
+    message: { id: 'msg_' + ++next, role: 'assistant', model, content: [{ type: 'text', text: 'Started them in the background.' }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'Started them in the background.' });
+}
+
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buf += chunk;
@@ -120,6 +165,7 @@ process.stdin.on('data', (chunk) => {
       }
       if (/^stream\b/.test(m.message.content) && process.argv.includes('--include-partial-messages')) { streamReply(); continue; }
       if (/^retry\b/.test(m.message.content)) { retryReply(); continue; }
+      if (/^background\b/.test(m.message.content)) { backgroundReply(); continue; }
       if (/^ask\b/.test(m.message.content)) { // Claude's AskUserQuestion, as the CLI hands it over for an answer
         out({ type: 'control_request', request_id: 'r-' + ++next, request: {
           subtype: 'can_use_tool', tool_name: 'AskUserQuestion', display_name: 'AskUserQuestion',
@@ -209,6 +255,16 @@ process.stdin.on('data', (chunk) => {
         fs.writeFileSync(file, 'one\n');
         respond({ canRewind: true, skippedLinks: 0 });
       }
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'stop_task') {
+      const ok = tasks.has(m.request.task_id);
+      out({ type: 'control_response', response: ok ? { subtype: 'success', request_id: m.request_id, response: {} }
+        : { subtype: 'error', request_id: m.request_id, error: 'No task found with ID: ' + m.request.task_id } });
+      if (ok) endTask(m.request.task_id, 'stopped', tasks.get(m.request.task_id).description);
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'get_task_output') {
+      // like the real CLI's: plain text plus the terminal's colours, for the server to take out
+      const t = tasks.get(m.request.task_id), ticks = t ? t.ticks : 10;
+      const output = Array.from({ length: ticks }, (_, i) => '\x1b[32mtick ' + (i + 1) + '\x1b[0m\n').join('');
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { output, total_bytes: output.length, truncated: false } } });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'initialize') {
       // the commands that can be typed with a /, as the real CLI lists them (a bad name is left out)
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [

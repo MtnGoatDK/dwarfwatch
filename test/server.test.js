@@ -1698,6 +1698,67 @@ test('http: fork a session, or rewind a copy to the reply before one of your mes
   }
 });
 
+test('http: background tasks show with their state and output, and stop; one finishing starts a turn', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 200; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const output = async (id, task) => {
+    const res = await request(port, { url: `/api/chat/task-output?id=${id}&task=${task}`, host });
+    return res.status === 200 ? JSON.parse(res.body) : res.status;
+  };
+  const cwd = path.join(tmp, 'drive-tasks');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_TASK_MS = '1500';
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'background please' })).body);
+    let c = await until(id, (x) => x.tasks.length === 2 && !x.busy, 'the tasks');
+    // not the housekeeping one, nor the subagent Claude waited for
+    assert.deepEqual(c.tasks.map((t) => [t.id, t.type, t.description, t.agent, t.status, t.output]), [
+      ['bg-shell', 'local_bash', 'Count to ten', '', 'running', true],
+      ['bg-agent', 'local_agent', 'Look through the docs', 'Explore', 'running', false],
+    ]);
+    assert.deepEqual([c.tasks[1].toolUses, c.tasks[1].tokens, c.tasks[1].lastTool], [3, 1200, 'Grep']);
+
+    // the shell's output, as plain text; a subagent has none to read
+    await new Promise((r) => setTimeout(r, 500));
+    const o = await output(id, 'bg-shell');
+    assert.match(o.output, /^tick 1\ntick 2\n/);
+    assert.ok(!o.output.includes('\x1b'), 'without the colours');
+    assert.equal(await output(id, 'bg-agent'), 404);
+    assert.equal(await output(id, 'nope'), 404);
+
+    // Stop
+    assert.equal((await post('task', { id, task: 'bg-shell' })).status, 200);
+    c = await until(id, (x) => x.tasks.some((t) => t.id === 'bg-shell' && t.status === 'stopped'), 'the stop');
+    assert.equal(c.tasks[0].id, 'bg-agent', 'running ones first');
+    assert.ok(c.tasks[1].endedAt >= c.tasks[1].startedAt);
+    const calls = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === 'stop_task');
+    assert.deepEqual(calls.pop().request, { subtype: 'stop_task', task_id: 'bg-shell' });
+    assert.equal((await post('task', { id, task: 'bg-shell' })).status, 409, 'ended already');
+    assert.equal((await post('task', { id, task: 'fg-agent' })).status, 409, 'not one of the shown');
+
+    // the other finishes by itself, and the CLI starts a turn to tell Claude: working till it ends
+    c = await until(id, (x) => x.busy, 'the turn the CLI starts');
+    c = await until(id, (x) => !x.busy, 'that turn to end');
+    assert.deepEqual(c.tasks.map((t) => [t.id, t.status, t.summary]), [
+      ['bg-agent', 'completed', 'Found three docs'],
+      ['bg-shell', 'stopped', 'Count to ten'],
+    ]);
+  } finally {
+    delete process.env.FAKE_CLAUDE_TASK_MS;
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: a rewound copy offers to put the files back as they were before your message, and does on Restore', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

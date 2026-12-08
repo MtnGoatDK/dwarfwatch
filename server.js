@@ -983,6 +983,8 @@ function controlOf(sessionId) {
     // the API failed and the CLI tries again: { attempt, max, status, cause, inMs } (inMs: till the next try)
     retry: d.retry && d.busy ? { attempt: d.retry.attempt, max: d.retry.max, status: d.retry.status, cause: d.retry.cause,
       inMs: Math.max(0, d.retry.until - Date.now()) } : null,
+    // background tasks (see taskMessage and tasksOf)
+    tasks: tasksOf(d),
     // a rewind's files: { state, files, count, insertions, deletions, error } (see filesCheck)
     restore: d.restore && !d.ended ? { state: d.restore.state, files: d.restore.files, count: d.restore.count,
       insertions: d.restore.insertions, deletions: d.restore.deletions, error: d.restore.error } : null,
@@ -1065,6 +1067,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     live: null, liveSeq: 0,
     retry: null, // the API failed and the CLI will try again: { attempt, max, status, cause, until } (see retryOf)
     restore: null, // a rewind's files: what changed since your message, to put back or keep (see filesCheck)
+    tasks: new Map(), // its background tasks, by the CLI's task id (see taskMessage)
     userEnded: false };
   drivers.set(id, d);
   keepDriven(d);
@@ -1088,6 +1091,7 @@ function startDriver({ id, cwd, model, effort, mode, resume, text, images, workt
     d.pending.clear();
     d.live = null;
     d.retry = null;
+    for (const t of d.tasks.values()) if (t.status === 'running' || t.status === 'pending' || t.status === 'paused') { t.status = 'ended'; t.endedAt = Date.now(); }
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
@@ -1197,6 +1201,8 @@ function driverLine(d, line) {
     if (typeof m.permissionMode === 'string') d.mode = modeName(m.permissionMode);
   } else if (m.type === 'system' && m.subtype === 'api_retry') {
     d.retry = retryOf(m);
+  } else if (m.type === 'system' && TASK_MESSAGES.has(m.subtype)) {
+    taskMessage(d, m);
   } else if (m.type === 'stream_event' && m.event && !m.parent_tool_use_id) { // a subagent's are not shown
     const e = m.event;
     if (e.type === 'message_start') d.retry = null; // the API answers again
@@ -1209,6 +1215,8 @@ function driverLine(d, line) {
   } else if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
     d.retry = null; // a reply came, so the API answers again (also without --include-partial-messages)
     if (m.parent_tool_use_id) return;
+    // a turn the CLI started by itself (a background task finished and Claude is told): working, till its result
+    if (!d.busy && !d.ended) d.busy = true;
     // the block just written, finished: shown live until the transcript, which files it under this uuid, has it
     if (d.live && !d.live.uuid && typeof m.uuid === 'string' && m.message.content.some((b) => b && b.type === 'text')) {
       d.live.uuid = m.uuid;
@@ -1227,6 +1235,129 @@ function driverLine(d, line) {
     // a second or so after the turn's result; one that comes after you have sent something is too late
     d.suggestion = clip(m.suggestion, 500);
   }
+}
+
+// Background tasks: a shell command or a subagent Claude runs in the background, a Monitor. The CLI reports
+// them as system messages: background_tasks_changed, the whole set of live background tasks whenever it
+// changes (the one to trust for what is running), and per task task_started, task_progress (a subagent's
+// tokens, tool calls and latest tool), task_updated (a patch: status, end_time, error, is_backgrounded) and
+// task_notification (it ended: completed, failed or stopped, with a summary). When one ends, the CLI starts
+// a turn by itself to tell Claude. Housekeeping tasks (ambient) are left out, and so are tasks that never
+// ran in the background (a subagent Claude waits for). Kept per session: those running, and the latest
+// TASKS_KEEP that ended, until the CLI exits.
+const TASK_MESSAGES = new Set(['background_tasks_changed', 'task_started', 'task_progress', 'task_updated', 'task_notification']);
+const TASKS_KEEP = 10;
+const TASK_STATUS = { pending: 'pending', running: 'running', paused: 'paused', completed: 'completed', failed: 'failed', killed: 'stopped', stopped: 'stopped' };
+function taskMessage(d, m) {
+  const now = Date.now();
+  const str = (v, max) => (typeof v === 'string' ? clip(v, max) : '');
+  const entry = (id) => {
+    let t = d.tasks.get(id);
+    if (!t) {
+      t = { id, type: '', description: '', agent: '', status: 'running', background: false, startedAt: now, endedAt: 0,
+        summary: '', lastTool: '', toolUses: 0, tokens: 0, error: '' };
+      d.tasks.set(id, t);
+    }
+    return t;
+  };
+  const id = str(m.task_id, 80);
+  if (m.subtype === 'background_tasks_changed') {
+    if (!Array.isArray(m.tasks)) return;
+    const live = new Set();
+    for (const x of m.tasks) {
+      if (!x || typeof x.task_id !== 'string' || !x.task_id || x.ambient) continue;
+      const t = entry(clip(x.task_id, 80));
+      live.add(t.id);
+      t.background = true;
+      if (t.status !== 'paused' && t.status !== 'pending') t.status = 'running';
+      if (x.task_type) t.type = str(x.task_type, 40);
+      if (x.description) t.description = str(x.description, 300);
+      if (x.subagent_type) t.agent = str(x.subagent_type, 80);
+    }
+    // gone from the set: it ended (its task_notification says how, if that comes after)
+    for (const t of d.tasks.values()) {
+      if (t.background && !live.has(t.id) && (t.status === 'running' || t.status === 'pending' || t.status === 'paused')) { t.status = 'ended'; t.endedAt = t.endedAt || now; }
+    }
+  } else if (!id) {
+    return;
+  } else if (m.subtype === 'task_started') {
+    if (m.ambient) return;
+    const t = entry(id);
+    if (m.task_type) t.type = str(m.task_type, 40);
+    if (m.description) t.description = str(m.description, 300);
+    if (m.subagent_type) t.agent = str(m.subagent_type, 80);
+    if (m.is_backgrounded === true) t.background = true;
+  } else {
+    const t = d.tasks.get(id);
+    if (!t) return;
+    if (m.subtype === 'task_progress') {
+      const u = m.usage && typeof m.usage === 'object' ? m.usage : {};
+      t.tokens = whole(u.total_tokens) || t.tokens;
+      t.toolUses = whole(u.tool_uses) || t.toolUses;
+      if (m.last_tool_name) t.lastTool = str(m.last_tool_name, 80);
+      if (m.summary) t.summary = str(m.summary, 500);
+      if (m.description) t.description = str(m.description, 300);
+    } else if (m.subtype === 'task_updated') {
+      const patch = m.patch && typeof m.patch === 'object' ? m.patch : {};
+      if (TASK_STATUS[patch.status]) t.status = TASK_STATUS[patch.status];
+      if (patch.is_backgrounded === true) t.background = true;
+      if (patch.description) t.description = str(patch.description, 300);
+      if (patch.error) t.error = str(patch.error, 300);
+      if (Number.isFinite(patch.end_time) && patch.end_time > 0) t.endedAt = patch.end_time;
+    } else if (m.subtype === 'task_notification') {
+      t.status = TASK_STATUS[m.status] || 'ended';
+      t.endedAt = t.endedAt || now;
+      if (m.summary) t.summary = str(m.summary, 500);
+    }
+  }
+  // what is not shown goes: tasks that ended without ever running in the background, and the oldest ended ones
+  const ended = [];
+  for (const t of d.tasks.values()) {
+    if (!['running', 'pending', 'paused'].includes(t.status)) { if (t.background) ended.push(t); else d.tasks.delete(t.id); }
+  }
+  ended.sort((a, b) => b.endedAt - a.endedAt).slice(TASKS_KEEP).forEach((t) => d.tasks.delete(t.id));
+}
+
+// The tasks the chat shows: running first, then the latest to end. output: whether its output can be read
+// (a shell command or a Monitor; get_task_output reads no other kind).
+const taskHasOutput = (type) => type === 'local_bash' || /^monitor/.test(type);
+function tasksOf(d) {
+  const running = (t) => ['running', 'pending', 'paused'].includes(t.status);
+  return [...d.tasks.values()].filter((t) => t.background)
+    .sort((a, b) => (running(b) - running(a)) || (running(a) ? a.startedAt - b.startedAt : b.endedAt - a.endedAt))
+    .map((t) => ({ id: t.id, type: t.type, description: t.description, agent: t.agent, status: t.status, startedAt: t.startedAt,
+      endedAt: t.endedAt, summary: t.summary, lastTool: t.lastTool, toolUses: t.toolUses, tokens: t.tokens, error: t.error,
+      output: taskHasOutput(t.type) }));
+}
+
+// Stop one (stop_task); the CLI then reports it stopped.
+function driveTask(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return 'This session is not running here.';
+  const t = d.tasks.get(String(body.task || ''));
+  if (!t || !t.background) return 'There is no such task.';
+  if (!['running', 'pending', 'paused'].includes(t.status)) return 'That task has already ended.';
+  controlCall(d, { subtype: 'stop_task', task_id: t.id }, () => {}, false);
+  return '';
+}
+
+// The end of a shell or Monitor task's output (get_task_output: at most its last 8 KB), as plain text: the
+// terminal's escape sequences go, and a line written over with \r keeps what was written last.
+const TASK_OUTPUT_MS = 5000;
+function taskOutput(d, taskId) {
+  return new Promise((resolve) => {
+    const t = d.tasks.get(taskId);
+    if (!t || !t.background || !taskHasOutput(t.type)) { resolve(null); return; }
+    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer.' }), TASK_OUTPUT_MS);
+    controlCall(d, { subtype: 'get_task_output', task_id: t.id }, (r) => {
+      clearTimeout(timer);
+      resolve({ output: plainOutput(typeof r.output === 'string' ? r.output : ''), total: whole(r.total_bytes), truncated: r.truncated === true });
+    }, true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI could not read it.', 300) }); });
+  });
+}
+function plainOutput(text) {
+  return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, '')
+    .split('\n').map((line) => { const parts = line.replace(/\r$/, '').split('\r'); return parts[parts.length - 1]; }).join('\n');
 }
 
 // The CLI's api_retry, sent when an API request failed and will be tried again: { attempt, max_retries,
@@ -2854,6 +2985,7 @@ const createServer = () => http.createServer((req, res) => {
       end: (b) => ({ error: driveEnd(b) }),
       settings: (b) => ({ error: driveSettings(b) }),
       files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
+      task: (b) => ({ error: driveTask(b) }), // stop a background task: { id, task }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
       archive: (b) => ({ error: archiveSession(b) }),
@@ -2974,6 +3106,18 @@ const createServer = () => http.createServer((req, res) => {
     if (!d || !isDir(d.cwd)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ files: rankFiles(filesOf(d.cwd), String(q.get('q') || '').slice(0, 200)) }));
+    return;
+  }
+  if (url === '/api/chat/task-output' && req.method === 'GET') {
+    // ?id=<session>&task=<task id>: the end of a background shell or Monitor task's output
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const d = drivers.get(String(q.get('id') || ''));
+    if (!d || d.ended) { res.writeHead(404).end(); return; }
+    taskOutput(d, String(q.get('task') || '')).then((out) => {
+      if (!out) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    });
     return;
   }
   if (url === '/api/chat/output' && req.method === 'GET') {

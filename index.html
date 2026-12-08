@@ -916,6 +916,38 @@
   .ch-tasks li[data-s="in_progress"]::before { content: "●"; color: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite; }
   .ch-tasks li[data-s="completed"] { color: #8a7d6e; text-decoration: line-through; text-decoration-color: #4a3a2c; }
   .ch-tasks li[data-s="completed"]::before { content: "✓"; color: #3ddc97; }
+  /* background tasks: one line with how many run, opening into each with its output and Stop */
+  .ch-bg { border-top: 1px solid #2c231d; font-size: 12px; color: #b3a594; }
+  .ch-bg[hidden] { display: none; }
+  .ch-bg > summary {
+    display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px max(12px, var(--gutter)); cursor: pointer; list-style: none; white-space: nowrap;
+  }
+  .ch-bg > summary::-webkit-details-marker { display: none; }
+  .ch-bg > summary:hover { background: #221a14; }
+  .ch-bg[open] .ch-fold::after { content: "▾"; }
+  .ch-bg > summary b { flex: none; color: #d8c9b4; font-weight: 600; }
+  .ch-bg > summary .ch-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #8fc0ff; }
+  .ch-bg-list { max-height: 40vh; overflow: auto; padding: 0 max(12px, var(--gutter)) 6px; }
+  .ch-bgtask { padding: 5px 0; border-top: 1px solid #241c16; }
+  .ch-bgtask:first-child { border-top: 0; }
+  .ch-bgrow { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .ch-bgkind { flex: none; padding: 0 5px; border-radius: 4px; background: #2a2018; color: #e8c27a; font-size: 11px; }
+  .ch-bgdesc { flex: 1; min-width: 0; color: #e9dccb; overflow-wrap: anywhere; }
+  .ch-bgstate { flex: none; color: #8a7d6e; font-variant-numeric: tabular-nums; }
+  .ch-bgtask[data-s="running"] .ch-bgstate { color: #8fc0ff; }
+  .ch-bgtask[data-s="running"] .ch-bgstate::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: 1px;
+    background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite;
+  }
+  .ch-bgtask[data-s="completed"] .ch-bgstate { color: #3ddc97; }
+  .ch-bgtask[data-s="failed"] .ch-bgstate { color: #ff9b8a; }
+  .ch-bgtask:not([data-s="running"]):not([data-s="pending"]):not([data-s="paused"]) .ch-bgdesc { color: #a89a88; }
+  .ch-bgtask button { flex: none; padding: 0 8px; font-size: 11px; }
+  .ch-bgsum { margin: 2px 0 0; color: #8a7d6e; overflow-wrap: anywhere; }
+  .ch-bgout {
+    margin: 5px 0 0; padding: 6px 8px; max-height: 24vh; overflow: auto; border: 1px solid #2c231d; border-radius: 6px;
+    background: #0e0b08; color: #d8c9b4; font: 11.5px/1.4 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere;
+  }
   .ch-ask { padding: 0 max(12px, var(--gutter)) 4px; }
   .ch-ask:empty { display: none; }
   .ch-askcard { margin: 8px 0; padding: 10px 12px; border: 1px solid #c8962c; border-radius: 10px; background: #221a12; font-size: 13px; }
@@ -2406,6 +2438,7 @@ const chatPanel = (() => {
     '<div class="ch-bottom">' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
       '<details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
+      '<details class="ch-bg" hidden><summary></summary><div class="ch-bg-list"></div></details>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
@@ -2804,6 +2837,7 @@ function openChat(id, fromCard, meta) {
     $('.ch-jump', chatPanel).hidden = true;
     renderLive(null);
     renderTasks(null);
+    renderBackground(null);
   }
   if (meta) chat.meta = meta;
   addChatTab(id, meta);
@@ -3303,6 +3337,7 @@ function renderControl(c) {
     if (!box.value) fitBox(box);
   }
   renderRestore(driven && c.restore);
+  renderBackground(driven ? c.tasks : null);
   renderOpts(driven && c.canSend ? c : null);
   const foot = $('.ch-foot', chatPanel), cont = $('.ch-continue', chatPanel);
   foot.hidden = driven && c.canSend;
@@ -3858,6 +3893,126 @@ function renderTasks(list) {
     li.title = t.text + ' · ' + ({ pending: 'to do', in_progress: 'in progress', completed: 'done' }[t.status] || '');
     return li;
   }));
+}
+
+// Background tasks of a session Dwarfwatch runs (see the server's taskMessage): one line with how many
+// run, opening into each with what it is, how long it has run or how it ended, the end of its output (a
+// shell command or a Monitor, read while you have it open) and Stop.
+const TASK_KINDS = { local_bash: 'Shell', local_agent: 'Agent', remote_agent: 'Remote agent', local_workflow: 'Workflow', mcp_task: 'MCP', in_process_teammate: 'Teammate' };
+const TASK_ENDS = { completed: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+const taskRunning = (t) => t.status === 'running' || t.status === 'pending' || t.status === 'paused';
+const taskKind = (t) => (/^monitor/.test(t.type) ? 'Monitor' : TASK_KINDS[t.type] || 'Task');
+function taskState(t, now) {
+  if (t.status === 'pending') return 'waiting';
+  if (t.status === 'paused') return 'paused';
+  if (t.status === 'running') return fmtAge(Math.max(0, now - t.startedAt));
+  const took = t.endedAt && t.startedAt && t.endedAt >= t.startedAt ? ' · ' + fmtAge(t.endedAt - t.startedAt) : '';
+  return (TASK_ENDS[t.status] || 'Ended') + took;
+}
+function renderBackground(list) {
+  const box = $('.ch-bg', chatPanel);
+  const tasks = Array.isArray(list) ? list : [];
+  const out = chat.taskOut;
+  if (out && !tasks.some((t) => t.id === out.task)) stopTaskOutput();
+  box.hidden = !tasks.length;
+  if (!tasks.length) { box.dataset.key = ''; $('.ch-bg-list', box).replaceChildren(); return; }
+  const now = Date.now(), live = tasks.filter(taskRunning);
+  const sum = $('summary', box);
+  const head = live.length ? `Background: ${live.length} running` : `Background: ${tasks.length} ended`;
+  const detail = live.length === 1 ? live[0].description : '';
+  if (sum.dataset.text !== head + detail) {
+    sum.dataset.text = head + detail;
+    sum.replaceChildren(make('span', 'ch-fold'), make('b', '', head));
+    if (detail) sum.append(make('span', 'ch-detail', detail));
+    sum.title = 'Shell commands, subagents and monitors Claude runs in the background: click to show or hide them';
+  }
+  const listEl = $('.ch-bg-list', box);
+  // built again when a task changes; the time each has run is kept up to date in place
+  const key = JSON.stringify(tasks.map((t) => [t.id, t.status, t.description, t.summary, t.lastTool, t.toolUses, t.error, t.endedAt]));
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    listEl.replaceChildren(...tasks.map((t) => {
+      const el = make('div', 'ch-bgtask');
+      el.dataset.s = t.status;
+      el.dataset.task = t.id;
+      const row = make('div', 'ch-bgrow');
+      const kind = make('span', 'ch-bgkind', taskKind(t));
+      if (t.agent) kind.title = t.agent;
+      const state = make('span', 'ch-bgstate');
+      state.dataset.task = t.id;
+      row.append(kind, make('span', 'ch-bgdesc', t.description || t.id), state);
+      if (t.output) {
+        const b = make('button', 'tv-btn', out && out.task === t.id ? 'Hide output' : 'Output');
+        b.type = 'button';
+        b.title = 'Show the end of what it has written';
+        b.addEventListener('click', () => toggleTaskOutput(t.id));
+        row.append(b);
+      }
+      if (taskRunning(t)) {
+        const b = make('button', 'tv-btn', 'Stop');
+        b.type = 'button';
+        b.title = 'Stop this task';
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          const res = await sessionAction('task', { id: chat.id, task: t.id });
+          if (res.error) { chatError(res.error); b.disabled = false; }
+        });
+        row.append(b);
+      }
+      el.append(row);
+      const note = t.error || (taskRunning(t) && t.type === 'local_agent' && t.toolUses
+        ? `${t.toolUses} tool ${t.toolUses === 1 ? 'call' : 'calls'}${t.lastTool ? ', last ' + t.lastTool : ''}` : '')
+        || (!taskRunning(t) && t.summary && t.summary !== t.description ? t.summary : '');
+      if (note) el.append(make('div', 'ch-bgsum', note));
+      if (out && out.task === t.id) el.append(out.pre);
+      return el;
+    }));
+  }
+  for (const st of listEl.querySelectorAll('.ch-bgstate')) {
+    const t = tasks.find((x) => x.id === st.dataset.task);
+    if (t) set(st, taskState(t, now));
+  }
+  if (out && chat.taskOut === out) {
+    const running = tasks.some((t) => t.id === out.task && taskRunning(t));
+    if (out.running && !running) { out.running = false; clearTimeout(out.timer); readTaskOutput(); } // ended: its last words
+    else out.running = running;
+  }
+}
+
+// The output of one task, read every 2 seconds while it runs and you have it open, once more when it ends.
+function toggleTaskOutput(task) {
+  const was = chat.taskOut && chat.taskOut.task;
+  stopTaskOutput();
+  if (was !== task) {
+    const pre = make('pre', 'ch-bgout', 'Reading…');
+    const tasks = (chat.control && chat.control.tasks) || [];
+    chat.taskOut = { sid: chat.id, task, pre, running: tasks.some((t) => t.id === task && taskRunning(t)), timer: 0 };
+    readTaskOutput();
+  }
+  const box = $('.ch-bg', chatPanel);
+  box.dataset.key = '';
+  renderBackground(chat.control && chat.control.tasks);
+}
+function stopTaskOutput() {
+  if (chat.taskOut) clearTimeout(chat.taskOut.timer);
+  chat.taskOut = null;
+}
+async function readTaskOutput() {
+  const out = chat.taskOut;
+  if (!out) return;
+  let text;
+  try {
+    const res = await fetch('/api/chat/task-output?' + new URLSearchParams({ id: out.sid, task: out.task }));
+    const data = res.ok ? await res.json() : { error: res.status === 404 ? "Its output can't be read now." : 'The server said no.' };
+    text = data.error ? data.error : (data.truncated ? '…\n' : '') + (data.output || '(nothing written yet)');
+  } catch {
+    text = 'Could not reach the server.';
+  }
+  if (chat.taskOut !== out) return;
+  const pre = out.pre, follow = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 20;
+  if (pre.textContent !== text) { pre.textContent = text; if (follow) pre.scrollTop = pre.scrollHeight; }
+  const wasRunning = out.running;
+  if (wasRunning) out.timer = setTimeout(() => { if (chat.taskOut === out) readTaskOutput(); }, 2000);
 }
 
 function clearChat() {

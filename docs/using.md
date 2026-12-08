@@ -254,6 +254,13 @@ When Claude keeps a task list, it shows above the message box: how many tasks ar
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
 
+In a session Dwarfwatch runs, what Claude runs in the **background** (a shell command, a subagent, a Monitor)
+shows above the message box too: how many are running, opening into each with what kind it is, how long it
+has run (or how it ended and how long it took) and, for a subagent, its tool calls so far. **Output** shows
+the end of what a shell command or Monitor has written (the last 8 KB), read every 2 seconds while it runs;
+**Stop** stops it. When one ends, Claude Code tells Claude by itself, and the chat shows Claude working on
+that. The latest 10 that ended stay in the list while the session runs.
+
 In the Dwarfwatch window, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
 moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
 at the side instead (remembered).

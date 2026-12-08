@@ -86,6 +86,18 @@ it goes when the API answers again (a `message_start` stream event or a reply), 
 you send something. A turn that gives up ends with an error result, shown as before. The CLI sends these
 without any flag.
 
+Background tasks come from the CLI's system messages: `background_tasks_changed` with the whole set of live
+background tasks whenever it changes (the one Dwarfwatch trusts for what is running), and per task
+`task_started`, `task_progress` (a subagent's tokens, tool calls and latest tool), `task_updated` (a patch
+with its status) and `task_notification` (it ended: completed, failed or stopped, with a summary). The server
+keeps them per session and sends them with the chat's control as `tasks`, leaving out housekeeping tasks
+(`ambient`) and tasks that never ran in the background. **Stop** sends `{ subtype: 'stop_task', task_id }`,
+and **Output** `{ subtype: 'get_task_output', task_id }` (served by `/api/chat/task-output`), which answers
+with the last 8 KB of a shell or Monitor task's output; the server takes out the terminal's escape sequences.
+When a task ends, the CLI starts a turn by itself to tell Claude: the server counts the session as working
+from that turn's first reply till its result. The CLI sends all this without any flag; none of it is
+documented apart from the Agent SDK's types.
+
 The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
 it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
 send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after
