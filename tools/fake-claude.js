@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue (Send now stops it and runs them);
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue (Send now stops it and runs them); one starting with "long" waits on a shell command, which background_tasks moves to the background;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -154,6 +154,28 @@ function backgroundReply() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Started them in the background.' });
 }
 
+// "long": a shell command Claude waits on (fg-shell), reported as a foreground task, for FAKE_CLAUDE_SLOW_MS
+// (1.5 s). background_tasks sends it to the background: the turn ends at once and the command finishes after
+// FAKE_CLAUDE_TASK_MS (3 s), as a background task.
+let long = null, longs = 0;
+function longReply() {
+  const t = { id: ++longs === 1 ? 'fg-shell' : 'fg-shell-' + longs, type: 'local_bash', description: 'Build it all', ticks: 0 };
+  t.ticker = setInterval(() => { t.ticks++; }, 200);
+  sys({ subtype: 'task_started', task_id: t.id, tool_use_id: 'toolu_' + t.id, description: t.description, is_backgrounded: false, task_type: 'local_bash' });
+  t.timer = setTimeout(() => {
+    long = null;
+    clearInterval(t.ticker);
+    sys({ subtype: 'task_notification', task_id: t.id, tool_use_id: 'toolu_' + t.id, status: 'completed', output_file: '', summary: t.description });
+    say('It is built.');
+  }, Number(process.env.FAKE_CLAUDE_SLOW_MS) || 1500);
+  long = t;
+}
+function say(text) {
+  out({ type: 'assistant', uuid: require('crypto').randomUUID(), parent_tool_use_id: null, session_id: 'fake',
+    message: { id: 'msg_' + ++next, role: 'assistant', model, content: [{ type: 'text', text }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result: text });
+}
+
 // The queue: a message sent with a uuid is reported queued, then started (command_lifecycle). While a "slow"
 // message runs (FAKE_CLAUDE_SLOW_MS, 1.5 s), the next ones wait; cancel_async_message takes one out, and the
 // rest run once it is done (or stopped).
@@ -201,6 +223,7 @@ process.stdin.on('data', (chunk) => {
       if (/^stream\b/.test(m.message.content) && process.argv.includes('--include-partial-messages')) { streamReply(); continue; }
       if (/^retry\b/.test(m.message.content)) { retryReply(); continue; }
       if (/^background\b/.test(m.message.content)) { backgroundReply(); continue; }
+      if (/^long\b/.test(m.message.content)) { longReply(); continue; }
       if (/^ask\b/.test(m.message.content)) { // Claude's AskUserQuestion, as the CLI hands it over for an answer
         out({ type: 'control_request', request_id: 'r-' + ++next, request: {
           subtype: 'can_use_tool', tool_name: 'AskUserQuestion', display_name: 'AskUserQuestion',
@@ -283,6 +306,7 @@ process.stdin.on('data', (chunk) => {
       clearTimeout(streaming); // a reply being written stops where it is
       streaming = null;
       if (slow) { clearTimeout(slow); slow = null; setTimeout(runWaiting, 10); }
+      if (long) { clearTimeout(long.timer); clearInterval(long.ticker); long = null; }
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
       out({ type: 'result', subtype: 'error_during_execution', is_error: true });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'cancel_async_message') {
@@ -305,6 +329,20 @@ process.stdin.on('data', (chunk) => {
       } else {
         fs.writeFileSync(file, 'one\n');
         respond({ canRewind: true, skippedLinks: 0 });
+      }
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'background_tasks') {
+      const id = m.request.tool_use_id;
+      const found = !!long && (id === undefined || id === 'toolu_' + long.id);
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: id === undefined ? {} : { backgrounded: found } } });
+      if (found) {
+        const t = long;
+        long = null;
+        clearTimeout(t.timer);
+        tasks.set(t.id, t);
+        backgroundSet();
+        sys({ subtype: 'task_updated', task_id: t.id, patch: { is_backgrounded: true } });
+        t.timer = setTimeout(() => endTask(t.id, 'completed', 'Background command "Build it all" completed (exit code 0)'), Number(process.env.FAKE_CLAUDE_TASK_MS) || 3000);
+        say('It goes on in the background; I carry on.');
       }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'stop_task') {
       const ok = tasks.has(m.request.task_id);

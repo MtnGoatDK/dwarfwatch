@@ -885,7 +885,7 @@
   }
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
-  .ch-stop, .ch-resume { padding: 2px 10px; }
+  .ch-stop, .ch-resume, .ch-tobg { padding: 2px 10px; }
   /* your messages waiting their turn, with Edit and ✕ */
   .ch-queue { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 6px max(12px, var(--gutter)) 2px; }
   .ch-queue[hidden] { display: none; }
@@ -2488,6 +2488,7 @@ const chatPanel = (() => {
       '<details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
       '<details class="ch-bg" hidden><summary></summary><div class="ch-bg-list"></div></details>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
+        '<button type="button" class="tv-btn ch-tobg" hidden>Move to background</button>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
       '<div class="ch-restore" hidden></div>' +
@@ -2535,6 +2536,13 @@ const chatPanel = (() => {
   tasks.open = store.get('dwarfwatch-tasks-open') === '1'; // open or not, the same for every session
   tasks.addEventListener('toggle', () => store.set('dwarfwatch-tasks-open', tasks.open ? '1' : ''));
   $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
+  $('.ch-tobg', el).addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    const out = await sessionAction('background', { id: chat.id });
+    if (out.error) chatError(out.error);
+    b.disabled = false;
+  });
   $('.ch-resume', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -3434,6 +3442,12 @@ function renderControl(c) {
   status.dataset.k = err ? 'error' : retry ? 'retry' : working ? 'busy' : 'cut';
   set(statusText, err || (retry ? DW.retryText(retry) : working ? 'Claude is working…' : 'Dwarfwatch restarted in the middle of this turn, so it stopped.'));
   $('.ch-stop', chatPanel).hidden = !working;
+  // a shell command or subagent Claude waits on can go on in the background while Claude carries on
+  const fg = working && Array.isArray(c.foreground) ? c.foreground : [];
+  const toBg = $('.ch-tobg', chatPanel);
+  toBg.hidden = !fg.length;
+  if (fg.length) toBg.title = 'Let Claude carry on while this goes on running in the background: '
+    + fg.map((t) => t.description || taskKind(t)).join(', ');
   $('.ch-resume', chatPanel).hidden = !cutOff;
 
   $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);

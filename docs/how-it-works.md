@@ -95,8 +95,13 @@ keeps them per session and sends them with the chat's control as `tasks`, leavin
 and **Output** `{ subtype: 'get_task_output', task_id }` (served by `/api/chat/task-output`), which answers
 with the last 8 KB of a shell or Monitor task's output; the server takes out the terminal's escape sequences.
 When a task ends, the CLI starts a turn by itself to tell Claude: the server counts the session as working
-from that turn's first reply till its result. The CLI sends all this without any flag; none of it is
-documented apart from the Agent SDK's types.
+from that turn's first reply till its result. A shell command or subagent Claude waits on is reported (after
+a few seconds) by `task_started` with `is_backgrounded: false`; the server sends those, while the session
+works, as `foreground`. **Move to background** sends `{ subtype: 'background_tasks' }`, the terminal's Ctrl+B,
+which sends all of them to the background (with `tool_use_id`, only that one, answering `backgrounded: false`
+if it was not found): each such tool call returns at once, the turn goes on, and the task reports
+`task_updated` with `is_backgrounded: true` and joins the background set. The CLI sends all this without any
+flag; none of it is documented apart from the Agent SDK's types.
 
 **Changes** asks the CLI for `{ subtype: 'get_workspace_diff' }` (served by `/api/chat/diff`), the git diff the
 Claude app's diff view shows. The CLI picks the base: the merge base with the default branch (or the base

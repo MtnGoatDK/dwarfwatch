@@ -261,6 +261,10 @@ the end of what a shell command or Monitor has written (the last 8 KB), read eve
 **Stop** stops it. When one ends, Claude Code tells Claude by itself, and the chat shows Claude working on
 that. The latest 10 that ended stay in the list while the session runs.
 
+While Claude waits on a shell command or subagent (Claude Code says so after a few seconds), **Move to
+background** shows next to **Stop**, as Ctrl+B does in the terminal: what Claude waits on goes on running in
+the background, and Claude carries on (or ends its turn) without it. It then shows with the background tasks.
+
 **Changes** in the title bar of a session Dwarfwatch runs shows everything changed in its folder, in place of
 the conversation: each file with whether it is new, changed, deleted or renamed and its lines added and
 removed, opening into its diff (**← Conversation** goes back, **↻** reads it again). It is Claude Code's own

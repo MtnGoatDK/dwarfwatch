@@ -17,9 +17,9 @@ for you (their dwarf climbs up to the surface with a green "!").
 - **Runs sessions for you:** start or continue Claude in a folder (in its own worktree if you like) and
   type into it with / commands, @ files and Claude's suggested reply (Tab) at hand, answer its permission prompts, plans and questions,
   and pick the model, effort and permission mode. Fork a session, or rewind a copy to edit a message, with
-  the files Claude changed put back if you like, see and stop what Claude runs in the background, and see
-  everything changed in its folder as one diff, check, switch and reconnect its MCP servers, and send a message still
-  waiting its turn at once or take it back. They survive a restart.
+  the files Claude changed put back if you like, see and stop what Claude runs in the background (or send
+  there what it waits on), see everything changed in its folder as one diff, check, switch and reconnect its
+  MCP servers, and send a message still waiting its turn at once or take it back. They survive a restart.
 - **Takes you to whoever needs you:** Win+Shift+D brings up the session that has waited longest, and the
   taskbar button counts how many are waiting.
 - **Keeps a ledger** of tokens and cost per project and session, and estimates your 5-hour and weekly

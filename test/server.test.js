@@ -1893,6 +1893,59 @@ test('http: messages sent while Claude works wait, and can be taken back till th
   }
 });
 
+test('http: Move to background: what Claude waits on goes on in the background, and the turn carries on', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 200; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const calls = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === 'background_tasks');
+  const cwd = path.join(tmp, 'drive-to-background');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_SLOW_MS = '30000';
+  process.env.FAKE_CLAUDE_TASK_MS = '200';
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'long build' })).body);
+    let c = await until(id, (x) => x.foreground.length, 'the foreground command');
+    assert.deepEqual(c.foreground, [{ id: 'fg-shell', type: 'local_bash', description: 'Build it all', agent: '' }]);
+    assert.deepEqual(c.tasks, [], 'not a background task yet');
+
+    // one by its task: the CLI is asked for that tool call only
+    const before = calls().length;
+    assert.equal((await post('background', { id, task: 'nope' })).status, 409);
+    assert.equal(calls().length, before, 'nothing asked for a task not running');
+    const moved = await post('background', { id, task: 'fg-shell' });
+    assert.equal(moved.status, 200);
+    assert.deepEqual(calls().pop().request, { subtype: 'background_tasks', tool_use_id: 'toolu_fg-shell' });
+
+    // the turn carries on (here it ends), the command shows in the background, then ends there
+    c = await until(id, (x) => !x.busy, 'the turn to end');
+    assert.deepEqual(c.foreground, []);
+    c = await until(id, (x) => x.tasks.length && x.tasks[0].status === 'completed', 'the command to finish in the background');
+    assert.equal(c.tasks[0].id, 'fg-shell');
+    assert.equal((await post('background', { id })).status, 409, 'nothing in the foreground now');
+
+    // all of it, as Ctrl+B does
+    await post('send', { id, text: 'long again' });
+    await until(id, (x) => x.foreground.length, 'the next foreground command');
+    assert.equal((await post('background', { id })).status, 200);
+    assert.deepEqual(calls().pop().request, { subtype: 'background_tasks' });
+    await until(id, (x) => !x.busy && !x.foreground.length, 'that turn to end');
+    assert.equal((await control(id)).error, '');
+  } finally {
+    delete process.env.FAKE_CLAUDE_SLOW_MS;
+    delete process.env.FAKE_CLAUDE_TASK_MS;
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
 test('http: Send now: a waiting message goes at once, the turn before it stopped', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

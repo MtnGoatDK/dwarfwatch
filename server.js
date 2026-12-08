@@ -985,6 +985,7 @@ function controlOf(sessionId) {
       inMs: Math.max(0, d.retry.until - Date.now()) } : null,
     // background tasks (see taskMessage and tasksOf)
     tasks: tasksOf(d),
+    foreground: foregroundOf(d), // what Claude waits on, which Move to background can send there
     mcpFailed: d.mcpFailed, // MCP servers that failed to connect, for a mark on the MCP button
     // your messages waiting their turn (see queueMessage): { id, text, images, at }
     queued: [...d.queued].map(([id, q]) => ({ id, text: clip(q.text, 500), images: q.images, at: q.at })),
@@ -1266,7 +1267,7 @@ function taskMessage(d, m) {
   const entry = (id) => {
     let t = d.tasks.get(id);
     if (!t) {
-      t = { id, type: '', description: '', agent: '', status: 'running', background: false, startedAt: now, endedAt: 0,
+      t = { id, type: '', description: '', agent: '', toolUse: '', status: 'running', background: false, startedAt: now, endedAt: 0,
         summary: '', lastTool: '', toolUses: 0, tokens: 0, error: '' };
       d.tasks.set(id, t);
     }
@@ -1299,6 +1300,7 @@ function taskMessage(d, m) {
     if (m.description) t.description = str(m.description, 300);
     if (m.subagent_type) t.agent = str(m.subagent_type, 80);
     if (m.is_backgrounded === true) t.background = true;
+    if (m.tool_use_id) t.toolUse = str(m.tool_use_id, 120);
   } else {
     const t = d.tasks.get(id);
     if (!t) return;
@@ -1340,6 +1342,33 @@ function tasksOf(d) {
     .map((t) => ({ id: t.id, type: t.type, description: t.description, agent: t.agent, status: t.status, startedAt: t.startedAt,
       endedAt: t.endedAt, summary: t.summary, lastTool: t.lastTool, toolUses: t.toolUses, tokens: t.tokens, error: t.error,
       output: taskHasOutput(t.type) }));
+}
+
+// What runs in the foreground while Claude waits for it: a shell command or subagent the CLI reports (after a
+// few seconds) as a task not in the background. Move to background sends it there.
+function foregroundOf(d) {
+  if (!d.busy || d.ended) return [];
+  return [...d.tasks.values()].filter((t) => !t.background && ['running', 'pending', 'paused'].includes(t.status))
+    .map((t) => ({ id: t.id, type: t.type, description: t.description, agent: t.agent }));
+}
+
+// Move to background: { type: 'background_tasks' }, the terminal's Ctrl+B, sends what Claude waits on to the
+// background (all of it; with tool_use_id only that one, which answers backgrounded: false if it was not
+// found). Each such tool call returns at once and the turn goes on; the task goes on running in the background
+// and its end is reported as for any background task.
+async function driveBackground(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return { error: 'This session is not running here.' };
+  const request = { subtype: 'background_tasks' };
+  if (body.task) {
+    const t = d.tasks.get(String(body.task));
+    if (!t || t.background || !['running', 'pending', 'paused'].includes(t.status) || !t.toolUse) return { error: 'That is no longer running in the foreground.' };
+    request.tool_use_id = t.toolUse;
+  } else if (!foregroundOf(d).length) return { error: 'Nothing is running in the foreground.' };
+  const out = await cliAsk(d, request, MCP_MS);
+  if (out.error) return { error: out.error };
+  if (out.response && out.response.backgrounded === false) return { error: 'That is no longer running in the foreground.' };
+  return {};
 }
 
 // Stop one (stop_task); the CLI then reports it stopped.
@@ -3156,6 +3185,7 @@ const createServer = () => http.createServer((req, res) => {
       settings: (b) => ({ error: driveSettings(b) }),
       files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
       task: (b) => ({ error: driveTask(b) }), // stop a background task: { id, task }
+      background: driveBackground, // send what Claude waits on to the background: { id, task? }
       unqueue: driveUnqueue, // take back a message waiting its turn: { id, message } -> { text, images }
       'send-now': driveSendNow, // a message waiting its turn goes now: { id, message } -> { how }
       mcp: async (b) => ({ error: await driveMcp(b) }), // an MCP server: { id, server, op: enable, disable or reconnect }
