@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff;
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -265,6 +265,27 @@ process.stdin.on('data', (chunk) => {
       const t = tasks.get(m.request.task_id), ticks = t ? t.ticks : 10;
       const output = Array.from({ length: ticks }, (_, i) => '\x1b[32mtick ' + (i + 1) + '\x1b[0m\n').join('');
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { output, total_bytes: output.length, truncated: false } } });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'get_workspace_diff') {
+      // the folder's git diff, as the real CLI answers it: null without a .git folder; else one changed file,
+      // a rename, a binary, a new file git doesn't know yet and one too big to show, on a branch off main
+      const answer = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
+      if (!fs.existsSync(require('path').join(cwd, '.git'))) { answer({ diff: null }); continue; }
+      answer({ diff: {
+        stats: { filesCount: 5, linesAdded: 4, linesRemoved: 2 },
+        perFileStats: [
+          { path: 'a.txt', added: 2, removed: 1, isBinary: false, isUntracked: false, status: 'modified' },
+          { path: 'docs/{old.md => new.md}', newPath: 'docs/new.md', previousPath: 'docs/old.md', added: 1, removed: 1, isBinary: false, isUntracked: false, status: 'renamed' },
+          { path: 'logo.png', added: 0, removed: 0, isBinary: true, isUntracked: false, status: 'modified' },
+          { path: 'notes.txt', added: 1, removed: 0, isBinary: false, isUntracked: true, status: 'added' },
+          { path: 'big.log', added: 0, removed: 0, isBinary: false, isUntracked: false },
+        ],
+        hunks: [
+          { path: 'a.txt', hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' one', '-two', '+TWO', '+two and a half', ' three'] }] },
+          { path: 'docs/{old.md => new.md}', hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: ['-old line', '+new line'] }] },
+        ],
+        skippedLarge: ['big.log'], restricted: [],
+        source: { kind: 'branch', baseBranch: 'main', baseRef: '0123456789abcdef0123456789abcdef01234567' },
+      } });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'initialize') {
       // the commands that can be typed with a /, as the real CLI lists them (a bad name is left out)
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [

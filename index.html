@@ -1045,6 +1045,28 @@
   .ch-send:disabled, .ch-askrow .tv-btn:disabled, .ch-newform .tv-btn:disabled { opacity: .6; cursor: default; }
   .ch-end { padding: 3px 8px; }
   /* New session */
+  /* Changes: the whole session's diff, in place of the conversation */
+  .ch-diffview { flex: 1; min-height: 0; overflow: auto; padding: 10px max(16px, var(--gutter)) 20px; font-size: 13px; }
+  .ch-diffview[hidden] { display: none; }
+  .ch-changes[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
+  .ch-dvhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .ch-dvhead h3 { flex: 1; margin: 0; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
+  .ch-dvhead button { padding: 2px 10px; }
+  .ch-dvnote { margin: 4px 0 10px; color: #a89a88; font-size: 12px; }
+  .ch-dvnote b { color: #d8c9b4; font-weight: 600; }
+  .ch-dvfile { border-top: 1px solid #2c231d; }
+  .ch-dvfile > summary { display: flex; gap: 8px; align-items: baseline; padding: 6px 2px; cursor: pointer; list-style: none; min-width: 0; }
+  .ch-dvfile > summary::-webkit-details-marker { display: none; }
+  .ch-dvfile > summary:hover { background: #221a14; }
+  .ch-dvfile[open] .ch-fold::after { content: "▾"; }
+  .ch-dvst { flex: none; width: 1.4em; text-align: center; border-radius: 4px; background: #2a2018; color: #e8c27a; font-size: 11px; font-weight: 600; }
+  .ch-dvst[data-s="added"] { color: #3ddc97; } .ch-dvst[data-s="removed"] { color: #ff9b8a; }
+  .ch-dvpath { flex: 1; min-width: 0; color: #e9dccb; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+  .ch-dvpath i { color: #8a7d6e; font-style: normal; }
+  .ch-dvnum { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ch-dvnum .ch-add { color: #3ddc97; } .ch-dvnum .ch-del { color: #ff9b8a; }
+  .ch-dvbody { padding: 0 0 8px; }
+  .ch-dvbody .fl-note, .ch-dvbody p { margin: 4px 0; color: #a89a88; font-size: 12px; }
   .ch-new { flex: 1; min-height: 0; overflow: auto; padding: 14px max(16px, var(--gutter)) 20px; font-size: 13px; }
   .ch-new h3 { margin: 0 0 10px; font-size: 13px; color: #ffe9b8; text-transform: none; letter-spacing: normal; }
   .ch-newform { display: grid; gap: 10px; }
@@ -2427,11 +2449,13 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-btn ch-size">Aa</button>' +
     '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
+    '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
     '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
     '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
+    '<div class="ch-diffview" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
     // the reply Claude is writing goes under the conversation, styled like it, until the transcript has it
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div><div class="ch-ask"></div></div>' +
@@ -2496,6 +2520,7 @@ const chatPanel = (() => {
   $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
   $('.ch-fork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
+  $('.ch-changes', el).addEventListener('click', () => { if ($('.ch-diffview', chatPanel).hidden) openChanges(); else showDiffView(false); });
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
     const btn = e.currentTarget, archived = !(chat.meta && chat.meta.archived);
@@ -2838,6 +2863,7 @@ function openChat(id, fromCard, meta) {
     renderLive(null);
     renderTasks(null);
     renderBackground(null);
+    showDiffView(false);
   }
   if (meta) chat.meta = meta;
   addChatTab(id, meta);
@@ -2891,6 +2917,9 @@ function paintChatHead() {
   $('.ch-open', chatPanel).hidden = !(s && s.openable);
   $('.ch-end', chatPanel).hidden = !(c && c.driven && !c.ended);
   $('.ch-fork', chatPanel).hidden = !(chat.version !== null && chat.version >= 0); // once there is a transcript to copy
+  const changes = $('.ch-changes', chatPanel);
+  changes.hidden = !(c && c.driven && !c.ended);
+  if (changes.hidden && !$('.ch-diffview', chatPanel).hidden) showDiffView(false);
 }
 
 // One fetch at a time per session; a fetch still running for a session you have left does not hold up the
@@ -3658,9 +3687,117 @@ function statEl({ added, removed }) {
 const NEW_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
 
 function showNewView(on) {
+  if (on) showDiffView(false);
   $('.ch-new', chatPanel).hidden = !on;
   $('.ch-scroll', chatPanel).hidden = on;
   $('.ch-bottom', chatPanel).hidden = on;
+}
+
+// Changes: everything changed in the folder of a session Dwarfwatch runs (the server's /api/chat/diff, the
+// CLI's own git diff), in place of the conversation: each file with its lines added and removed, opening
+// into its diff. Read when you open it and on ↻.
+function showDiffView(on) {
+  const view = $('.ch-diffview', chatPanel);
+  if (view.hidden === !on) return;
+  view.hidden = !on;
+  $('.ch-scroll', chatPanel).hidden = on;
+  $('.ch-bottom', chatPanel).hidden = on;
+  $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(on));
+  if (!on) { view.replaceChildren(); chat.diff = null; }
+}
+function openChanges() {
+  if (!chat.id) return;
+  chat.diff = { id: chat.id, open: new Set(), seq: 0 };
+  showDiffView(true);
+  loadChanges();
+}
+async function loadChanges() {
+  const dv = chat.diff;
+  if (!dv) return;
+  const n = ++dv.seq;
+  renderChanges(null);
+  let d;
+  try {
+    const res = await fetch('/api/chat/diff?' + new URLSearchParams({ id: dv.id }), { cache: 'no-store' });
+    d = await res.json().catch(() => ({}));
+    if (!res.ok) d = { error: d.error || (res.status === 404 ? 'This session is not running here.' : 'The server said no.') };
+  } catch { d = { error: 'Could not reach the server.' }; }
+  if (chat.diff !== dv || dv.seq !== n) return; // closed, or read again since
+  renderChanges(d);
+}
+const DIFF_STATUS = { added: 'A', modified: 'M', removed: 'D', renamed: 'R', copied: 'C' };
+const DIFF_STATUS_TEXT = { added: 'new', modified: 'changed', removed: 'deleted', renamed: 'renamed', copied: 'copied' };
+function renderChanges(d) {
+  const view = $('.ch-diffview', chatPanel), dv = chat.diff;
+  const head = make('div', 'ch-dvhead');
+  const back = make('button', 'tv-btn', '← Conversation');
+  back.type = 'button';
+  back.addEventListener('click', () => showDiffView(false));
+  const again = make('button', 'tv-btn', '↻');
+  again.type = 'button';
+  again.title = 'Read the changes again';
+  again.setAttribute('aria-label', 'Read the changes again');
+  again.addEventListener('click', loadChanges);
+  const diff = d && d.diff;
+  const files = diff ? diff.files : [];
+  head.append(back, make('h3', '', diff && files.length ? `Changes: ${files.length === diff.count ? diff.count : files.length + ' of ' + diff.count} ${diff.count === 1 ? 'file' : 'files'}` : 'Changes'));
+  if (diff && files.length) {
+    const num = make('span', 'ch-dvnum');
+    num.append(make('span', 'ch-add', '+' + diff.added), ' ', make('span', 'ch-del', '−' + diff.removed));
+    head.append(num);
+  }
+  head.append(again);
+  const parts = [head];
+  const note = (text) => parts.push(make('p', 'ch-dvnote', text));
+  if (!d) note('Reading the changes…');
+  else if (d.error) note(d.error);
+  else if (!diff) note("There is no diff: this folder isn't in a git repository, or git is in the middle of a merge or rebase.");
+  else {
+    const base = make('p', 'ch-dvnote');
+    if (diff.base) base.append('Compared with ', make('b', '', diff.base.branch || 'the base branch'), ' where this branch left it: what is committed on the branch and what is not committed yet.');
+    else base.append('Not committed yet: compared with the last commit.');
+    parts.push(base);
+    if (!files.length) note('Nothing has changed.');
+    if (files.length < diff.count) note(`Claude Code lists at most ${files.length} files.`);
+    for (const f of files) parts.push(changeFileEl(f, dv));
+  }
+  view.replaceChildren(...parts);
+}
+function changeFileEl(f, dv) {
+  const el = make('details', 'ch-dvfile');
+  const sum = make('summary');
+  const st = make('span', 'ch-dvst', DIFF_STATUS[f.status] || 'M');
+  st.dataset.s = f.status;
+  st.title = f.untracked ? 'new, not added to git yet' : DIFF_STATUS_TEXT[f.status] || 'changed';
+  const name = make('span', 'ch-dvpath');
+  if (f.previous) name.append(make('i', '', f.previous + ' → '));
+  name.append(f.path);
+  const num = make('span', 'ch-dvnum');
+  if (f.binary) num.append('binary');
+  else num.append(make('span', 'ch-add', '+' + f.added), ' ', make('span', 'ch-del', '−' + f.removed));
+  sum.append(make('span', 'ch-fold'), st, name, num);
+  el.append(sum);
+  const body = make('div', 'ch-dvbody');
+  el.append(body);
+  const fill = () => {
+    if (body.childElementCount) return;
+    const say = (t) => body.append(make('p', '', t));
+    if (f.binary) say('A binary file: no lines to show.');
+    else if (f.why === 'large') say('Too big to show here.');
+    else if (f.why === 'restricted') say("Not shown: Claude Code's read rules keep it out, or it is reached through a link.");
+    else if (f.untracked) say('Not added to git yet, so git shows no lines for it.');
+    else if (!f.hunks || !f.hunks.length) say('No lines to show.');
+    else {
+      renderPatch(body, f.hunks);
+      if (f.cut) say('Only the first lines are shown.');
+    }
+  };
+  if (dv && dv.open.has(f.path)) { el.open = true; fill(); }
+  el.addEventListener('toggle', () => {
+    if (!dv) return;
+    if (el.open) { dv.open.add(f.path); fill(); } else dv.open.delete(f.path);
+  });
+  return el;
 }
 
 function openNewSession() {
@@ -3678,6 +3815,7 @@ function openNewSession() {
   $('.ch-open', chatPanel).hidden = true;
   $('.ch-end', chatPanel).hidden = true;
   $('.ch-fork', chatPanel).hidden = true;
+  $('.ch-changes', chatPanel).hidden = true;
   chatPanel.setAttribute('aria-label', 'New session');
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();

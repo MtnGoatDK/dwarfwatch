@@ -1360,6 +1360,63 @@ function plainOutput(text) {
     .split('\n').map((line) => { const parts = line.replace(/\r$/, '').split('\r'); return parts[parts.length - 1]; }).join('\n');
 }
 
+// The whole session's changes: the CLI's get_workspace_diff, the git diff the Claude app's diff view shows.
+// The CLI picks what to compare with: on a branch with commits beyond the default branch (or the base branch
+// the session names), the point where it left it, so committed and uncommitted changes show together;
+// otherwise the last commit. It answers { diff: null } outside a git repository or during a merge or rebase,
+// else { diff: { stats, perFileStats: [{ path, added, removed, isBinary, isUntracked, status?, previousPath?,
+// newPath? }], hunks: [{ path, hunks: [{ oldStart, oldLines, newStart, newLines, lines }] }], skippedLarge,
+// restricted, source: { kind: 'working-tree' } or { kind: 'branch', baseBranch, baseRef } } }, with at most
+// 50 files and 1 MB a file. Kept here: what the chat draws, at most DIFF_LINES_MAX lines a file.
+const DIFF_MS = 20000, DIFF_LINES_MAX = 3000, DIFF_FILE_STATUS = ['added', 'modified', 'removed', 'renamed', 'copied'];
+function sessionDiff(d) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ error: 'The CLI did not answer in time.' }), DIFF_MS);
+    controlCall(d, { subtype: 'get_workspace_diff' }, (r) => { clearTimeout(timer); resolve(diffOf(r)); },
+      true, (error) => { clearTimeout(timer); resolve({ error: clip(error || 'The CLI could not make the diff.', 300) }); });
+  });
+}
+function diffOf(r) {
+  const d = r && r.diff && typeof r.diff === 'object' ? r.diff : null;
+  if (!d) return { diff: null };
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const names = (v) => new Set(list(v).filter((x) => typeof x === 'string'));
+  const text = (v, max) => (typeof v === 'string' ? clip(v, max) : '');
+  const hunks = new Map();
+  for (const f of list(d.hunks)) {
+    if (!f || typeof f.path !== 'string' || !Array.isArray(f.hunks)) continue;
+    let left = DIFF_LINES_MAX, cut = false;
+    const out = [];
+    for (const h of f.hunks) {
+      if (!h || !Array.isArray(h.lines) || left <= 0) { cut = cut || left <= 0; continue; }
+      const lines = h.lines.filter((l) => typeof l === 'string').slice(0, left).map((l) => l.slice(0, 2000)); // (not clip, which would trim the space a context line starts with)
+      if (lines.length < h.lines.length) cut = true;
+      left -= lines.length;
+      const num = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+      out.push({ oldStart: num(h.oldStart), oldLines: num(h.oldLines), newStart: num(h.newStart), newLines: num(h.newLines), lines });
+    }
+    hunks.set(f.path, { hunks: out, cut });
+  }
+  const large = names(d.skippedLarge), restricted = names(d.restricted);
+  const files = list(d.perFileStats).filter((f) => f && typeof f.path === 'string' && f.path).map((f) => {
+    const h = hunks.get(f.path);
+    return {
+      path: text(f.newPath, 500) || text(f.path, 500), // newPath: the plain name, where git's differs
+      previous: text(f.previousPath, 500),
+      status: DIFF_FILE_STATUS.includes(f.status) ? f.status : 'modified',
+      added: whole(f.added), removed: whole(f.removed), binary: f.isBinary === true, untracked: f.isUntracked === true,
+      why: large.has(f.path) ? 'large' : restricted.has(f.path) ? 'restricted' : '',
+      ...(h ? { hunks: h.hunks, cut: h.cut } : {}),
+    };
+  });
+  const st = d.stats && typeof d.stats === 'object' ? d.stats : {};
+  const src = d.source && typeof d.source === 'object' ? d.source : {};
+  return { diff: {
+    files, count: Math.max(whole(st.filesCount), files.length), added: whole(st.linesAdded), removed: whole(st.linesRemoved),
+    base: src.kind === 'branch' ? { branch: text(src.baseBranch, 200), ref: text(src.baseRef, 64) } : null,
+  } };
+}
+
 // The CLI's api_retry, sent when an API request failed and will be tried again: { attempt, max_retries,
 // retry_delay_ms, error_status (null without an HTTP answer, such as no connection), error: one of
 // API_ERRORS }. Kept as { attempt, max, status, cause, until } for the chat's status line; the turn's result
@@ -3108,6 +3165,17 @@ const createServer = () => http.createServer((req, res) => {
     res.end(JSON.stringify({ files: rankFiles(filesOf(d.cwd), String(q.get('q') || '').slice(0, 200)) }));
     return;
   }
+  if (url === '/api/chat/diff' && req.method === 'GET') {
+    // ?id=<session>: everything changed in a running session's folder (see sessionDiff)
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const d = drivers.get(String(q.get('id') || ''));
+    if (!d || d.ended) { res.writeHead(404).end(); return; }
+    sessionDiff(d).then((out) => {
+      res.writeHead(out.error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    });
+    return;
+  }
   if (url === '/api/chat/task-output' && req.method === 'GET') {
     // ?id=<session>&task=<task id>: the end of a background shell or Monitor task's output
     const q = new URL(req.url, 'http://localhost').searchParams;
@@ -3293,7 +3361,7 @@ if (require.main === module) start();
 module.exports = {
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  diffOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

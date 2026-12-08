@@ -98,6 +98,16 @@ When a task ends, the CLI starts a turn by itself to tell Claude: the server cou
 from that turn's first reply till its result. The CLI sends all this without any flag; none of it is
 documented apart from the Agent SDK's types.
 
+**Changes** asks the CLI for `{ subtype: 'get_workspace_diff' }` (served by `/api/chat/diff`), the git diff the
+Claude app's diff view shows. The CLI picks the base: the merge base with the default branch (or the base
+branch the session names) when the branch has commits beyond it, else the last commit; it answers
+`{ diff: null }` outside a git repository or during a merge or rebase. Its answer has `stats`, a row per file
+(`perFileStats`: path, lines added and removed, binary, untracked, `status`, and for a rename the plain
+`newPath` and `previousPath`), the hunks per file (the same shape as an Edit's patch, so the chat draws them
+the same way), the files too big for hunks (`skippedLarge`) or withheld by read rules (`restricted`), and
+`source` (`working-tree` or `branch` with `baseBranch`). The CLI keeps it to 50 files and 1 MB a file, and
+the server to 3,000 lines a file. The request is marked internal in the CLI's types, so it may change.
+
 The suggested reply comes from the CLI's `--prompt-suggestions true`: a second or so after a turn's result
 it may send `{ type: 'prompt_suggestion', suggestion }`, which the server keeps for the session until you
 send a message, and the chat shows as the box's placeholder. The CLI decides when it sends one (not after

@@ -261,6 +261,14 @@ the end of what a shell command or Monitor has written (the last 8 KB), read eve
 **Stop** stops it. When one ends, Claude Code tells Claude by itself, and the chat shows Claude working on
 that. The latest 10 that ended stay in the list while the session runs.
 
+**Changes** in the title bar of a session Dwarfwatch runs shows everything changed in its folder, in place of
+the conversation: each file with whether it is new, changed, deleted or renamed and its lines added and
+removed, opening into its diff (**← Conversation** goes back, **↻** reads it again). It is Claude Code's own
+diff, the one the Claude app shows: on a branch with commits beyond the default branch, it compares with where
+the branch left it, so what is committed on the branch and what is not show together; otherwise it shows what
+is not committed yet. It needs a git repository, and lists at most 50 files; a binary file, one too big, or
+one git doesn't know yet shows only its counts.
+
 In the Dwarfwatch window, the chat is always a panel of its own (see [The overlay app](#the-overlay-app)), resized and
 moved like any other. On the full page and in the pop-out, it opens over the mine, or the **◨** button docks it
 at the side instead (remembered).

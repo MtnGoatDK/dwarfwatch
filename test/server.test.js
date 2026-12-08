@@ -1759,6 +1759,53 @@ test('http: background tasks show with their state and output, and stop; one fin
   }
 });
 
+test('http: Changes: the CLI diff of the folder, kept to what the chat draws', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const diff = async (id) => { const res = await request(port, { url: '/api/chat/diff?id=' + id, host }); return res.status === 200 ? JSON.parse(res.body) : res.status; };
+  const plain = path.join(tmp, 'drive-diff-plain'), repo = path.join(tmp, 'drive-diff-repo');
+  fs.mkdirSync(plain, { recursive: true });
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  try {
+    assert.equal(await diff('0000000e-0000-4000-8000-00000000e1e1'), 404, 'only of a session running here');
+    const a = JSON.parse((await post('start', { cwd: plain, text: 'hi' })).body);
+    assert.deepEqual(await diff(a.id), { diff: null }, 'not a git repository');
+
+    const b = JSON.parse((await post('start', { cwd: repo, text: 'hi' })).body);
+    const d = (await diff(b.id)).diff;
+    assert.deepEqual([d.count, d.added, d.removed, d.base], [5, 4, 2, { branch: 'main', ref: '0123456789abcdef0123456789abcdef01234567' }]);
+    assert.deepEqual(d.files.map((f) => [f.path, f.previous, f.status, f.added, f.removed, f.binary, f.untracked, f.why, f.hunks ? f.hunks.length : null]), [
+      ['a.txt', '', 'modified', 2, 1, false, false, '', 1],
+      ['docs/new.md', 'docs/old.md', 'renamed', 1, 1, false, false, '', 1], // its plain name, not git's rename form
+      ['logo.png', '', 'modified', 0, 0, true, false, '', null],
+      ['notes.txt', '', 'added', 1, 0, false, true, '', null],
+      ['big.log', '', 'modified', 0, 0, false, false, 'large', null], // no status: modified
+    ]);
+    assert.deepEqual(d.files[0].hunks[0], { oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [' one', '-two', '+TWO', '+two and a half', ' three'] });
+    assert.equal(d.files[0].cut, false);
+  } finally {
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('chat: a diff too long is cut to what the chat draws', () => {
+  const lines = Array.from({ length: 5000 }, (_, i) => '+line ' + i);
+  const d = dw.diffOf({ diff: { stats: { filesCount: 1, linesAdded: 5000, linesRemoved: 0 }, perFileStats: [{ path: 'x', added: 5000, removed: 0 }],
+    hunks: [{ path: 'x', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 5000, lines }, { oldStart: 0, oldLines: 0, newStart: 9, newLines: 1, lines: ['+more'] }] }],
+    skippedLarge: [], restricted: [], source: { kind: 'working-tree' } } }).diff;
+  assert.equal(d.files[0].hunks.length, 1);
+  assert.equal(d.files[0].hunks[0].lines.length, 3000);
+  assert.equal(d.files[0].cut, true);
+  assert.equal(d.base, null);
+  assert.deepEqual(dw.diffOf({ diff: null }), { diff: null });
+  assert.deepEqual(dw.diffOf({}), { diff: null });
+});
+
 test('http: a rewound copy offers to put the files back as they were before your message, and does on Restore', async () => {
   const server = dw.createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
