@@ -3323,7 +3323,7 @@ async function forkSession({ at, text, restore } = {}, btn) {
 }
 
 // Your messages waiting their turn while Claude works (see the server's queueMessage), under the conversation,
-// faded: Edit takes one back into the box, ✕ drops it. Built again only when the list changes.
+// faded: Send now sends it at once, Edit takes it back into the box, ✕ drops it. Built again only when the list changes.
 function renderQueue(list) {
   const el = $('.ch-queue', chatPanel);
   const queued = Array.isArray(list) ? list : [];
@@ -3351,13 +3351,21 @@ function renderQueue(list) {
     edit.type = 'button';
     edit.title = 'Take it back into the box to change it (it is not sent till you send it again)';
     edit.addEventListener('click', () => take(true));
+    const now = make('button', 'tv-btn', 'Send now');
+    now.type = 'button';
+    now.title = "Send it to Claude now, without waiting for what it is doing to finish: Claude stops that, or moves it to the background";
+    now.addEventListener('click', async () => {
+      for (const b of row.querySelectorAll('button')) b.disabled = true;
+      const out = await sessionAction('send-now', { id: chat.id, message: q.id });
+      if (out.error) { chatError(out.error); for (const b of row.querySelectorAll('button')) b.disabled = false; }
+    });
     const drop = make('button', 'tv-btn', '✕');
     drop.type = 'button';
     drop.title = "Don't send it";
     drop.setAttribute('aria-label', "Don't send this message");
     drop.addEventListener('click', () => take(false));
     const text = q.text || (q.images ? (q.images === 1 ? 'A picture' : q.images + ' pictures') : '');
-    row.append(make('span', 'ch-queued-tag', 'Waiting'), edit, drop, make('div', 'ch-bubble', text));
+    row.append(make('span', 'ch-queued-tag', 'Waiting'), now, edit, drop, make('div', 'ch-bubble', text));
     row.title = 'Sent while Claude works: it goes to Claude once Claude is done with what it is doing';
     return row;
   }));

@@ -1881,10 +1881,48 @@ test('http: messages sent while Claude works wait, and can be taken back till th
 
     // the rest goes once the turn is done, and then it can't be taken back
     c = await until(id, (x) => !x.queued.length, 'the third to start');
+    assert.equal((await post('send-now', { id, message: third.id })).status, 409, 'nothing waiting to send now');
     const late = await post('unqueue', { id, message: third.id });
     assert.equal(late.status, 409);
     assert.match(JSON.parse(late.body).error, /started/);
     assert.equal((await control(id)).error, '');
+  } finally {
+    delete process.env.FAKE_CLAUDE_SLOW_MS;
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: Send now: a waiting message goes at once, the turn before it stopped', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const until = async (id, ok, what) => {
+    for (let i = 0; i < 200; i++) { const c = await control(id); if (ok(c)) return c; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const cwd = path.join(tmp, 'drive-send-now');
+  fs.mkdirSync(cwd, { recursive: true });
+  process.env.FAKE_CLAUDE_SLOW_MS = '30000';
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'slow one' })).body);
+    await until(id, (x) => x.busy, 'the slow turn');
+    await post('send', { id, text: 'ask now' });
+    const [q] = (await until(id, (x) => x.queued.length === 1, 'it to wait')).queued;
+    const sent = await post('send-now', { id, message: q.id });
+    assert.equal(sent.status, 200);
+    assert.deepEqual(JSON.parse(sent.body), { how: 'stopped' });
+    const calls = fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === 'interrupt');
+    assert.deepEqual(calls.pop().request, { subtype: 'interrupt', send_now: true, message_uuid: q.id });
+    // the slow turn ends at once, and Claude is on the message: working, nothing waiting, no error
+    const c = await until(id, (x) => !x.queued.length && x.pending && x.pending.length, 'the message to start');
+    assert.equal(c.busy, true, 'working on it, though the stopped turn has sent its result');
+    assert.equal(c.error, '');
+    assert.equal((await post('send-now', { id, message: 'nope' })).status, 409);
   } finally {
     delete process.env.FAKE_CLAUDE_SLOW_MS;
     dw.endAllDrivers();

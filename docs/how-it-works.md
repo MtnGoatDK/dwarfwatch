@@ -122,7 +122,13 @@ Each message goes to the CLI with a `uuid` of its own, and the CLI reports what 
 `discarded` or `refused`. A message the CLI reports queued and not yet started shows as waiting (the chat
 gets them with the control as `queued`). **Edit** and **✕** send `{ subtype: 'cancel_async_message',
 message_uuid }`, which answers `{ cancelled: true }` when it took the message out of the queue and `false`
-when Claude had already started on it; the server then gives the page the message's text back. A CLI that
+when Claude had already started on it; the server then gives the page the message's text back. **Send now**
+sends `{ subtype: 'interrupt', send_now: true, message_uuid }`, the terminal's send-now key: the CLI answers
+`send_now: 'stopped'` (it stopped the turn, and the message runs next), `'delivering'` (it moved what the
+turn waits on to the background, and the turn takes the message in) or `'nothing_waiting'`; nothing queued
+is cancelled. A CLI without it (no `interrupt_send_now_v1` in its `init` capabilities) treats it as a
+plain Stop, after which the queued message runs next all the same. The session counts as working again
+when the CLI reports the message `started`, as the stopped turn has already sent its result. A CLI that
 doesn't report these shows nothing waiting. A message the CLI discards or refuses is said as the session's
 error. These are in the Agent SDK's types, not documented on their own.
 

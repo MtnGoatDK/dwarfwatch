@@ -7,7 +7,7 @@
 // "edit" asks to Edit a.txt, one starting with "logout" fails
 // like a logged-out CLI, one starting with "stream", given --include-partial-messages, writes "Hello, world"
 // as stream events, a subagent's piece among them, and adds it to the transcript a moment after it is done, one
-// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue;
+// starting with "retry" reports two failed API requests before it answers); rewind_files puts a.txt back; one starting with "background" runs tasks in the background; get_workspace_diff gives a made-up diff; MCP servers can be listed, turned off and on and reconnected; one starting with "slow" takes a while, and messages sent meanwhile wait in a queue (Send now stops it and runs them);
 // an answer ends the turn (with a suggested next message, given --prompt-suggestions); an interrupt stops it; /effort is
 // answered at once; model and permission mode can be changed, also by an answer's setMode (reported like
 // the real CLI reports it). Everything it gets is appended to
@@ -268,6 +268,17 @@ process.stdin.on('data', (chunk) => {
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_permission_mode') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { mode: m.request.mode } } });
       out({ type: 'system', subtype: 'status', status: null, permissionMode: m.request.mode });
+    } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt' && m.request.send_now === true) {
+      // Send now: like the real CLI, it stops the slow turn and runs what waits; with nothing waiting it does nothing
+      const waitingFor = waiting.some((q) => q.uuid === m.request.message_uuid);
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id,
+        response: { still_queued: waiting.map((q) => q.uuid), send_now: slow && waitingFor ? 'stopped' : 'nothing_waiting' } } });
+      if (slow && waitingFor) {
+        clearTimeout(slow);
+        slow = null;
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true });
+        setTimeout(runWaiting, 10);
+      }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'interrupt') {
       clearTimeout(streaming); // a reply being written stops where it is
       streaming = null;

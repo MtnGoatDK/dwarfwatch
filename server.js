@@ -1440,7 +1440,8 @@ function queueMessage(d, m) {
   const id = m.command_uuid, sent = d.sent.get(id);
   if (m.state === 'queued') { if (sent) d.queued.set(id, sent); return; }
   d.queued.delete(id);
-  if (m.state === 'started') return;
+  // working on it: also after Send now, whose stopped turn has already sent its result
+  if (m.state === 'started') { if (sent && !d.ended) d.busy = true; return; }
   d.sent.delete(id);
   if ((m.state === 'discarded' || m.state === 'refused') && sent) {
     d.error = `Claude Code dropped a message you sent: "${clip(sent.text || 'images', 80)}"`;
@@ -1458,6 +1459,24 @@ async function driveUnqueue(body) {
   d.queued.delete(id);
   d.sent.delete(id);
   return { text: q.text, images: q.images };
+}
+
+// Send now: a waiting message goes to Claude at once instead of after the turn, as the terminal's send-now
+// key does: { type: 'interrupt', send_now: true, message_uuid }. The CLI answers send_now: 'stopped' (it
+// stopped the turn, and the message runs next), 'delivering' (it moved what the turn waits on to the
+// background, and the turn takes the message in) or 'nothing_waiting' (Claude has already taken it). Nothing
+// queued is cancelled. A CLI without it (no interrupt_send_now_v1 in its init capabilities) stops the turn as
+// a plain interrupt does, and the message, still queued, runs next all the same.
+async function driveSendNow(body) {
+  const d = drivers.get(body.id);
+  if (!d || d.ended) return { error: 'This session is not running here.' };
+  const id = String(body.message || '');
+  if (!d.queued.has(id)) return { error: 'That message is no longer waiting: Claude has started on it.' };
+  const out = await cliAsk(d, { subtype: 'interrupt', send_now: true, message_uuid: id }, MCP_MS);
+  if (out.error) return { error: out.error };
+  const how = out.response && typeof out.response.send_now === 'string' ? out.response.send_now : 'stopped';
+  if (how === 'nothing_waiting') return { error: 'Claude has already taken it in.' };
+  return { how: how === 'delivering' ? 'delivering' : 'stopped' };
 }
 
 // One of our control requests, as a promise: { response } or { error } (a refusal, or no answer in ms).
@@ -3138,6 +3157,7 @@ const createServer = () => http.createServer((req, res) => {
       files: (b) => ({ error: driveFiles(b) }), // a rewind's files: { id, restore: true to put them back, else keep }
       task: (b) => ({ error: driveTask(b) }), // stop a background task: { id, task }
       unqueue: driveUnqueue, // take back a message waiting its turn: { id, message } -> { text, images }
+      'send-now': driveSendNow, // a message waiting its turn goes now: { id, message } -> { how }
       mcp: async (b) => ({ error: await driveMcp(b) }), // an MCP server: { id, server, op: enable, disable or reconnect }
       rename: (b) => ({ error: renameSession(b) }),
       project: (b) => ({ error: updateProject(b) }), // name or colour a project: { id: its key, name?, color? }
