@@ -2264,7 +2264,7 @@ async function recentSessions(limit = 30, { archived = false } = {}) {
     recentCache.set(f.file, { at: f.at, cwd, prompt, title });
     if (!cwd || !prompt) continue; // nothing said in it, or not a normal session
     const p = projectOf(cwd);
-    out.push({ id: f.id, cwd, project: p.name, projectKey: p.key, projectColor: p.color, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
+    out.push({ id: f.id, cwd, project: p.name, projectKey: p.key, projectRoot: p.root, projectColor: p.color, name: nameOf(f.id) || title, prompt, at: Math.round(f.at), missing: !isDir(cwd) });
   }
   return out;
 }
@@ -2803,7 +2803,7 @@ function state(viewId, app) {
   }
   addAppMeta(sessions, now);
   addDriven(sessions);
-  for (const s of sessions) { const p = projectOf(s.cwd); s.project = p.name; s.projectKey = p.key; s.projectColor = p.color; }
+  for (const s of sessions) { const p = projectOf(s.cwd); s.project = p.name; s.projectKey = p.key; s.projectRoot = p.root; s.projectColor = p.color; }
   for (const [file, t] of transcripts) if (now - t.used > CACHE_IDLE_MS) transcripts.delete(file);
   for (const [file, c] of chats) if (now - c.used > CACHE_IDLE_MS) chats.delete(file);
   const live = new Set(sessions.map((x) => x.id));

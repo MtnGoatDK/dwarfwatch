@@ -468,6 +468,67 @@ test('overlay: one name per state, and a read-only session says where to reply, 
   noErrors();
 });
 
+test('overlay: the bar, Send as Stop, the New session form, Settings at a section, and Changes in the Folder panel', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    const out = {};
+    // the bar: its count is a button, the meters open Usage
+    out.count = document.querySelector('.ov-bar .ov-count').tagName;
+    const strip = document.querySelector('.ov-usage');
+    strip.click();
+    out.usage = !!dock.getPanel('usage');
+
+    // Send is Stop while Claude works and the box is empty
+    sessionsById.set('${ID(16)}', { id: '${ID(16)}', name: 'Sixteenth', cwd: 'C:\\\\x', driven: true, status: 'busy' });
+    openChat('${ID(16)}');
+    await new Promise((d) => setTimeout(d, 150));
+    clearInterval(chat.timer);
+    chat.control = { driven: true, canSend: true, busy: true, pending: [], queued: [] };
+    renderControl(chat.control);
+    const send = document.querySelector('.ch-send'), box = document.querySelector('.ch-compose textarea');
+    out.working = [send.textContent, document.querySelector('.ch-status').hidden];
+    box.value = 'later'; box.dispatchEvent(new Event('input'));
+    out.typed = send.textContent;
+    box.value = ''; box.dispatchEvent(new Event('input'));
+
+    // a question under a side view: pointed to above the box
+    chat.control.pending = [{ id: 'q', kind: 'permission', tool: 'Bash', input: {} }];
+    showSideView('rules');
+    paintAskNote();
+    out.askNote = !document.querySelector('.ch-asknote').hidden;
+    showSideView(null);
+
+    // the New session form: options folded, Back to where you were, Enter starts
+    openNewSession('C:\\\\proj');
+    out.form = { folder: document.querySelector('.ch-newform input[type=text]').value, folded: !document.querySelector('.ch-newopts').open,
+      tabs: document.querySelector('.ch-tabs').hidden };
+    document.querySelector('.ch-newbtns .tv-btn:not(.primary)').click();
+    out.back = chat.id === '${ID(16)}';
+
+    // Settings at a section; Esc closes it from outside it
+    openSettings('usage');
+    out.settings = document.activeElement.closest('.st-sec')?.dataset.k;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    out.settingsClosed = document.querySelector('.st-dialog').hidden;
+
+    // Changes in the window: the Folder panel, following the chat
+    openChanges();
+    out.changes = { folder: !!dock.getPanel('folder'), side: sideView(), pick: folder.pick, session: !document.querySelector('.fv [data-mode="session"]').hidden };
+    sessionsById.delete('${ID(16)}');
+    return out;`);
+  assert.equal(r.count, 'BUTTON');
+  assert.equal(r.usage, true, 'the meters open the Usage panel');
+  assert.deepEqual(r.working, ['Stop', true], 'working, with nothing typed: Stop, and no "working" line');
+  assert.equal(r.typed, 'Send', 'something typed is sent to wait its turn');
+  assert.equal(r.askNote, true);
+  assert.deepEqual(r.form, { folder: 'C:\\proj', folded: true, tabs: true });
+  assert.equal(r.back, true, 'Back goes to the conversation you came from');
+  assert.equal(r.settings, 'usage');
+  assert.equal(r.settingsClosed, true);
+  assert.deepEqual(r.changes, { folder: true, side: null, pick: '', session: true });
+  noErrors();
+});
+
 test('full page: loads without errors, with settings as a dialog', opts, async () => {
   await open('/', 'document.querySelector("#settings-btn")', 'the page');
   const r = await page(`

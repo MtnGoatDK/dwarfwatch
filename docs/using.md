@@ -66,15 +66,21 @@ The app (Windows) has two windows, and either or both can be open:
   **Alt** while dragging to place it freely). **Window** in its bar opens the Dwarfwatch window; **✕** closes
   the overlay.
 - The **Dwarfwatch window**: a normal window with your panels (chats, folders, files, terminals), described
-  below. The pin in its bar shows the overlay.
+  below. The small-window button in its bar shows the overlay.
+
+In both, the bar is a shortcut too: **2 need you** opens the session that has waited longest for you (again
+for the next, like the jump hotkey), each name after it opens that session, and in the window the usage
+meters under it open the **Usage** panel. The full page (the mine big, with the lanes and cards) opens from
+[⚙ Settings](#settings) → **About**.
 
 The app starts the server itself if nothing is running on the port, and ends when both windows are closed;
 the next time, it opens the ones that were open then. Each window remembers where you put it.
 
 The window's views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
 **Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **Diff**, **Editor** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
-to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
-right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
+to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab (every
+tab has one, dim until you point at it), and right-click a tab to maximize it. A panel you open goes where
+it belongs, but never over the one you are using: rather into another group, or beside it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
 ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. A panel alone in its
 group shows no tab bar, so it shows only its own header: point at its top edge and its tab appears over it,
@@ -95,13 +101,16 @@ mine, **Split** for the list beside the mine.
 ### The Folder panel
 
 **Folder** (open it from **Layout**) shows a project's files as a tree. By default it follows the chat: the
-folder of the open chat's session (the git checkout it runs in, so a session in its own worktree shows that
-worktree), or of the last chat you had open. The list at its top picks a project instead (every project
+folder of the chat you used last (the git checkout its session runs in, so a session in its own worktree
+shows that worktree), whether the main Chat panel or a Chat panel of its own, or of the last chat you had
+open. The list at its top picks a project instead (every project
 Dwarfwatch has seen a session in); **The chat's folder** goes back to following. **All** shows every file
 git knows (tracked, and new ones it doesn't ignore; outside git, a walk that skips folders such as
 `node_modules`, `bin` and `obj`), with a dot on folders that hold a change; **Changes** shows only what git
 says changed since the last commit, marked **M** (modified), **A** (added), **D** (deleted), **R** (renamed)
-or **!** (a conflict). **Find a file** lists the files whose path contains what you type.
+or **!** (a conflict). **Session** (while it follows a chat whose session Dwarfwatch runs) shows what that
+session changed, as Claude Code compares it: the same view as the chat's **Changes** (below), which in the
+Dwarfwatch window opens here. **Find a file** lists the files whose path contains what you type.
 
 In the Dwarfwatch window, a click on a file opens it in the **Editor** panel, stacked with the mine: that is
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown), run inside the app, so the file opens as a page you can
@@ -138,7 +147,9 @@ repository), or its folder outside one. A project is one line: its name folds it
 and **5 closed** show those sessions under its working ones (all remembered per project). To rename a
 project, point at its line and press **✎** (or **F2** on its name); an empty name gives the folder's name
 back. The **○** next to it picks a colour: a stripe down the project's left edge, and its name in that
-colour on the sessions in Needs you (**∅** takes it off). In the mine, its sessions' tunnels fly a banner
+colour on the sessions in Needs you (**∅** takes it off). Pointing at the line also shows **＋ Session**
+(the New session form, in that project's folder) and, in the Dwarfwatch window, **Folder** (its files in the
+Folder panel) and **Terminal** (a shell in its folder). In the mine, its sessions' tunnels fly a banner
 of that colour at the entrance, hold a faint haze of it, and have their signs stained with it. Names and colours are kept per repository in
 `projects.json` in Dwarfwatch's data folder. Projects with
 nothing running wait at the bottom in **Other projects**. **Closed** counts every session that is not
@@ -264,7 +275,8 @@ are kept with the layout, and picking another layout keeps them open. Opening a 
 of its own (from the mine, the list or the jump hotkey) shows that panel.
 
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
-doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
+doing now, opening into the whole checklist (remembered). It shares a line with the background tasks below
+while both are folded; an opened one takes the width. It follows the CLI's task tools as well as the
 desktop app's list, so it works for every kind of session.
 
 In a session Dwarfwatch runs, what Claude runs in the **background** (a shell command, a subagent, a Monitor)
@@ -275,18 +287,23 @@ the end of what a shell command or Monitor has written (the last 8 KB), read eve
 that. The latest 10 that ended stay in the list while the session runs.
 
 While Claude waits on a shell command or subagent (Claude Code says so after a few seconds), **Move to
-background** shows next to **Stop**, as Ctrl+B does in the terminal: what Claude waits on goes on running in
+background** shows above the box, as Ctrl+B does in the terminal: what Claude waits on goes on running in
 the background, and Claude carries on (or ends its turn) without it. It then shows with the background tasks.
 
 The chat's header keeps to a few buttons: **Changes**, the **Session ▾** menu (Context, MCP servers and
 Rules, then Fork, Open in Claude and End session), **⧉**, **◨** and **✕**; the text size is in ⚙ Settings.
 Under the session's name, after its state, a session Dwarfwatch runs shows how much context it has (the same
 number as on its tunnel sign) and, when one failed to connect, how many MCP servers failed, in red: a click on
-either opens that view. When the panel is too narrow for the buttons, they go on a second row.
+either opens that view. When the panel is too narrow for the buttons, they go on a second row. A view in the
+conversation's place leaves the message box (and what waits above it) where it is, so you can write to Claude
+while you read it; when Claude asks you something meanwhile, a line above the box says so, and **Show it** goes
+back to the question.
 
-**Changes** in the header of a session Dwarfwatch runs shows everything changed in its folder, in place of
-the conversation: each file with whether it is new, changed, deleted or renamed and its lines added and
-removed, opening into its diff (**← Conversation** goes back, **↻** reads it again). It is Claude Code's own
+**Changes** in the header of a session Dwarfwatch runs shows everything changed in its folder. In the
+Dwarfwatch window (and a `?overlay=1` tab) it opens the [Folder panel](#the-folder-panel), following that
+chat, in its **Session** mode; on the full page and in the pop-out it shows in place of the conversation
+(**← Conversation** goes back, **↻** reads it again). Either way it lists each file with whether it is new, changed, deleted or renamed and its lines added and
+removed, opening into its diff. It is Claude Code's own
 diff, the one the Claude app shows: on a branch with commits beyond the default branch, it compares with where
 the branch left it, so what is committed on the branch and what is not show together; otherwise it shows what
 is not committed yet. It needs a git repository, and lists at most 50 files; a binary file, one too big, or
@@ -326,17 +343,21 @@ model and a first message (**Project** lists every project Dwarfwatch has seen a
 fills in its repository's folder), or continues a session that is not running anywhere else: the latest 30, or
 **All** of them, newest first or grouped **By project** (the project with the newest session first). A click
 on one opens its conversation first; **Continue here** under it picks the session up (one whose folder no
-longer exists can only be read). Dwarfwatch runs those sessions itself through the Claude Code CLI, so you can type into them from the chat panel:
+longer exists can only be read). In the form, Enter starts the session (Shift+Enter for a new line), the model,
+effort, mode and worktree are folded under **Options** (the line shows what is picked), and **← Back** (or Esc)
+goes back to the conversation you came from. Dwarfwatch runs those sessions itself through the Claude Code
+CLI, so you can type into them from the chat panel:
 
-- **In its own worktree** (remembered) starts the session in a git worktree of its own, so sessions in the
+- **In its own worktree** (under **Options**, remembered) starts the session in a git worktree of its own, so sessions in the
   same repository don't edit each other's files: the Claude CLI makes it under `.claude\worktrees\dw-…` in
   the repository, on a new branch `worktree-dw-…`, and the session works there from then on, also when
   continued. It needs a folder in a git repository. Merging the branch and removing the worktree when you
   are done are up to you (`git worktree remove`); add `.claude/worktrees/` to the repository's `.gitignore`
   if you don't want git to list it as untracked;
 
-- your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
-  a turn, **End session** in the Session menu stops the session (continue it later from the same panel or from New session);
+- your messages go in from the box at the bottom (paste, drop or attach images too). While Claude works,
+  **Send** is **Stop** as long as the box is empty: it interrupts the turn (type something and it is Send
+  again, to queue the message); **End session** in the Session menu stops the session (continue it later from the same panel or from New session);
   while Claude works or messages wait their turn, the first click asks, and a second one ends it;
 - a message you send while Claude works waits its turn: it shows faded above the box, marked **Queued**,
   till Claude gets to it. **Send now** sends it at once: Claude stops what it is doing (or moves it to the
@@ -347,7 +368,7 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
   wrote before you press **Stop** goes, as it is not kept in the session. A subagent's replies don't show
   this way. It needs Claude Code 2.1.314 or later (before that, a reply shows once it is done);
 - when a request to the API fails and Claude Code tries again (no connection, the API overloaded or rate
-  limiting, a server error), the line above the box says so in amber instead of "Claude is working…": what
+  limiting, a server error), a line above the box says so in amber: what
   went wrong, which try comes next and in how many seconds. It goes as soon as the API answers; if Claude
   Code gives up, the turn ends with its error in red;
 - after a turn, Claude often suggests what you might say next: it shows greyed in the empty box, and
@@ -446,24 +467,29 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
 
 ## Settings
 
-**⚙** in the overlay's or the window's bar, or **⚙ Settings** on the full page, opens them in a dialog over the window (Esc,
-**✕** or a click beside it closes it; the page shows dimmed behind it, so the mine shows the hours as you set
-them):
+**⚙** in the window's bar, or **⚙ Settings** on the full page, opens them in a dialog over the window; the
+small overlay's **⚙** opens them in the Dwarfwatch window, which has the room. Esc, **✕** or a click beside
+it closes it, and Tab stays inside it while it is open. The page shows dimmed behind it, so the mine shows the
+hours as you set them. **Take a new reading** in the Usage panel opens it at the usage meters.
 
 - **Alerts:** a chime when a session finishes or needs you, and in a browser tab a desktop notification
   while the tab is in the background. Each browser tab keeps its own; the app's overlay and window share
-  one, and only one of them chimes.
-- **Usage meters:** the reading described [above](#plan-usage-an-estimate).
+  one, and only one of them chimes. Browsers play sound only after a click on the page: until then the full
+  page's header says **Click for alert sound**.
 - **Jump hotkey** (the overlay app): **Change** and press the new keys; it works at once and is kept. A
   combination another app (or Windows) already has never reaches Dwarfwatch, so if nothing happens when
   you press one, try another. **Turn off** leaves only **N** within the page.
-- **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
-  them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
-- **Chat**: the text size, and on the full page and in the pop-out, docked at the side or over the mine.
+- **Chat**: the text size; on the full page and in the pop-out, docked at the side or over the mine; and the
+  **Context window** the cards and tunnel signs measure against (the real one is not recorded, so pick the one
+  your sessions run with; by default the `CONTEXT_WINDOW` below).
 - **Editor** (the Dwarfwatch window): how the [Editor panel](#the-folder-panel) saves: **Save automatically**, and
   what happens when a file you're editing changes on disk. They apply to an open Editor at once.
-- **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
-  keeps its data.
+- **Usage meters:** the reading described [above](#plan-usage-an-estimate).
+- **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
+  them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
+- **Clock:** 24 hours, or 12.
+- **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), where Dwarfwatch
+  keeps its data, and (in the app and a `?overlay=1` tab) **Open the full page**.
 
 These environment variables are read when the server or the overlay app starts:
 
@@ -473,7 +499,7 @@ These environment variables are read when the server or the overlay app starts:
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | where Claude Code keeps its sessions and transcripts |
 | `DWARFWATCH_ROSTER` | `%LOCALAPPDATA%\Dwarfwatch\roster.json` | the dwarf roster and ore file |
 | `DWARFWATCH_CALIBRATION` | `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` | the plan usage calibration |
-| `CONTEXT_WINDOW` | `1000000` | the context window size the tunnel signs measure against |
+| `CONTEXT_WINDOW` | `1000000` | the context window size the tunnel signs measure against, unless Settings → Chat picks one |
 | `DWARFWATCH_PORT` | `4777` | the port the overlay app connects to |
 | `DWARFWATCH_SERVER` | found next to the app | the `server.js` the overlay app starts when none is running |
 | `DWARFWATCH_CLAUDE` | `claude` | the command that runs the Claude Code CLI for sessions started from the chat (quote a path with spaces) |

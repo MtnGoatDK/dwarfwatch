@@ -102,6 +102,8 @@
   /* the overlay's slim version: two meters side by side under the status bar */
   .ov-usage { flex: none; display: flex; gap: 12px; padding: 3px 10px 5px; background: #1b1511; border-bottom: 1px solid #2c231d; font-size: 11px; color: #b3a594; }
   .ov-usage[hidden] { display: none; }
+  .ov-usage-link { cursor: pointer; }
+  .ov-usage-link:hover { background: #221a14; }
   .ov-usage .u-mini { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; }
   .ov-usage .u-bar { grid-column: auto; height: 4px; background: #2c231d; }
   .ov-usage .u-bar span { background: #6ea8fe; }
@@ -127,7 +129,12 @@
   .ov-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #8a8f99; }
   .ov-bar[data-tone="ready"] .ov-dot { background: #3ddc97; box-shadow: 0 0 0 3px rgba(61, 220, 151, .25); }
   .ov-bar[data-tone="busy"] .ov-dot { background: #6ea8fe; }
+  .ov-count, .ov-name {
+    app-region: no-drag; -webkit-app-region: no-drag;
+    padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 3px;
+  }
   .ov-count { flex: none; font-weight: 600; }
+  .ov-count:hover, .ov-count:focus-visible, .ov-name:hover, .ov-name:focus-visible { text-decoration: underline; outline: none; }
   .ov-bar[data-tone="ready"] .ov-count { color: #3ddc97; }
   /* the server gone (see showOffline): after the tones, so it wins over them */
   .ov-bar[data-offline="true"] .ov-dot { background: #ff6b57; box-shadow: none; }
@@ -211,6 +218,9 @@
   }
   .dv-groupview.dw-solo.dw-reveal > .dv-tabs-and-actions-container,
   body.dock-dragging .dv-groupview.dw-solo > .dv-tabs-and-actions-container { opacity: 1; pointer-events: auto; }
+  /* every tab shows its ✕, not just the one in front: dim until the pointer is on it */
+  .dw-dock .dv-tab.dv-inactive-tab .dv-default-tab .dv-default-tab-action { visibility: visible; opacity: .4; }
+  .dw-dock .dv-tab.dv-inactive-tab .dv-default-tab:hover .dv-default-tab-action { opacity: 1; }
   .dock-empty { padding: 24px 16px; color: #8a7d6e; font-size: 12.5px; text-align: center; }
   .dockview-theme-abyss.dw-dock {
     --dv-group-view-background-color: #120e0b;
@@ -415,7 +425,11 @@
     flex: none; margin-left: -4px; padding: 1px 5px; border: 0; border-radius: 4px; background: none; color: #8a7d6e;
     font: 12px/1.4 system-ui, sans-serif; cursor: pointer; opacity: 0;
   }
-  .mini-pedit[hidden], .mini-pname[hidden] { display: none; }
+  .mini-pedit[hidden], .mini-pname[hidden], .mini-pact[hidden], .mini-pacts[hidden] { display: none; }
+  .mini-pacts { flex: none; display: inline-flex; gap: 2px; margin-left: auto; opacity: 0; }
+  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { opacity: 1; }
+  .mini-pact { padding: 1px 6px; border: 0; border-radius: 4px; background: #241b14; color: #b3a594; font: 11.5px/1.4 system-ui, sans-serif; cursor: pointer; }
+  .mini-pact:hover, .mini-pact:focus-visible { background: #3a2e24; color: #f3e9dc; outline: none; }
   .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
   .mini-pedit:hover, .mini-pedit:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
   /* a project's colour: a stripe down its left edge, its fold arrow, and its name on rows at the top */
@@ -853,12 +867,13 @@
   .ch-tabs[hidden] { display: none; }
   .ch-tab {
     --pc: #8a7d6e;
-    flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 70px; max-width: 200px; padding: 4px 6px 5px 8px;
+    flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 110px; max-width: 200px; padding: 4px 6px 5px 8px;
     border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: transparent; color: #b3a594;
     font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; box-shadow: inset 0 2px 0 var(--pc);
   }
   .ch-tab:hover { background: #241b14; color: #f3e9dc; }
-  .ch-tab[aria-selected="true"] { background: #17120e; border-color: #2c231d; color: #f3e9dc; margin-bottom: -1px; padding-bottom: 6px; }
+  /* (a name needs room to be read: past that the strip scrolls, the open one whole) */
+  .ch-tab[aria-selected="true"] { flex-shrink: 0; background: #17120e; border-color: #2c231d; color: #f3e9dc; margin-bottom: -1px; padding-bottom: 6px; }
   .ch-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); }
   .ch-tab[data-state="ready"] .ch-tab-dot { background: #3ddc97; box-shadow: 0 0 0 2px rgba(61, 220, 151, .25); }
   .ch-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -884,6 +899,11 @@
   /* the bottom of the panel: status, Claude's questions, the message box */
   .ch-bottom { flex: none; position: relative; }
   .ch-bottom[hidden], .ch-scroll[hidden], .ch-new[hidden] { display: none; }
+  .ch-asknote {
+    display: flex; align-items: center; gap: 10px; padding: 6px max(12px, var(--gutter)); border-top: 1px solid #2c231d;
+    background: #17241c; color: #3ddc97; font-size: 12.5px;
+  }
+  .ch-asknote[hidden] { display: none; }
   .ch-status {
     display: flex; align-items: center; gap: 8px; padding: 6px max(12px, var(--gutter)); border-top: 1px solid #2c231d;
     color: #8fc0ff; font-size: 12px;
@@ -902,7 +922,7 @@
   }
   .ch-status[data-k="error"] { color: #ff9b8a; }
   .ch-status[data-k="cut"] { color: #e8c27a; }
-  .ch-stop, .ch-resume, .ch-tobg { padding: 2px 10px; }
+  .ch-resume, .ch-tobg { padding: 2px 10px; }
   /* your messages waiting their turn, with Edit and ✕ */
   .ch-queue { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 6px max(12px, var(--gutter)) 2px; }
   .ch-queue[hidden] { display: none; }
@@ -918,11 +938,17 @@
   .ch-restore[data-state="cannot"], .ch-restore[data-state="failed"] { border-color: #8a4a3e; }
   .ch-restore b { color: #fff3dc; }
   .ch-restore .ch-add { color: #3ddc97; } .ch-restore .ch-del { color: #ff9b8a; }
-  .ch-restore ul { margin: 6px 0 0; padding-left: 18px; max-height: 18vh; overflow: auto; color: #d8c9b4; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; }
+  .ch-restore ul { margin: 6px 0 0; padding-left: 18px; max-height: 14vh; overflow: auto; color: #d8c9b4; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; overflow-wrap: anywhere; }
   .ch-restore-btns { display: flex; gap: 6px; margin-top: 8px; }
   .ch-restore-btns button { padding: 2px 10px; }
   /* Claude's task list: one line with where it is, opening into the whole checklist */
-  .ch-tasks { border-top: 1px solid #2c231d; font-size: 12px; color: #b3a594; }
+  .ch-activity { display: flex; flex-wrap: wrap; border-top: 1px solid #2c231d; }
+  .ch-activity:not(:has(> details:not([hidden]))) { display: none; }
+  .ch-activity > details { flex: 1 1 auto; min-width: 0; }
+  .ch-activity > details[open] { flex-basis: 100%; order: 2; }
+  /* both folded, side by side: the second without the gutter before it */
+  .ch-activity > details:not([hidden]):not([open]) + details:not([hidden]):not([open]) > summary { padding-left: 12px; }
+  .ch-tasks { font-size: 12px; color: #b3a594; }
   .ch-tasks[hidden] { display: none; }
   .ch-tasks > summary {
     display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px max(12px, var(--gutter)); cursor: pointer; list-style: none; white-space: nowrap;
@@ -932,7 +958,7 @@
   .ch-tasks[open] .ch-fold::after { content: "▾"; }
   .ch-tasks > summary b { flex: none; color: #d8c9b4; font-weight: 600; }
   .ch-tasks > summary .ch-detail { color: #8fc0ff; }
-  .ch-tasks ol { list-style: none; margin: 0; padding: 0 max(12px, var(--gutter)) 8px calc(max(12px, var(--gutter)) + 18px); max-height: 32vh; overflow: auto; }
+  .ch-tasks ol { list-style: none; margin: 0; padding: 0 max(12px, var(--gutter)) 8px calc(max(12px, var(--gutter)) + 18px); max-height: 24vh; overflow: auto; }
   .ch-tasks li { position: relative; padding: 2px 0; overflow-wrap: anywhere; }
   .ch-tasks li::before { position: absolute; left: -17px; width: 12px; text-align: center; }
   .ch-tasks li[data-s="pending"]::before { content: "○"; color: #6b5f52; }
@@ -941,7 +967,7 @@
   .ch-tasks li[data-s="completed"] { color: #8a7d6e; text-decoration: line-through; text-decoration-color: #4a3a2c; }
   .ch-tasks li[data-s="completed"]::before { content: "✓"; color: #3ddc97; }
   /* background tasks: one line with how many run, opening into each with its output and Stop */
-  .ch-bg { border-top: 1px solid #2c231d; font-size: 12px; color: #b3a594; }
+  .ch-bg { font-size: 12px; color: #b3a594; }
   .ch-bg[hidden] { display: none; }
   .ch-bg > summary {
     display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px max(12px, var(--gutter)); cursor: pointer; list-style: none; white-space: nowrap;
@@ -951,7 +977,7 @@
   .ch-bg[open] .ch-fold::after { content: "▾"; }
   .ch-bg > summary b { flex: none; color: #d8c9b4; font-weight: 600; }
   .ch-bg > summary .ch-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #8fc0ff; }
-  .ch-bg-list { max-height: 40vh; overflow: auto; padding: 0 max(12px, var(--gutter)) 6px; }
+  .ch-bg-list { max-height: 28vh; overflow: auto; padding: 0 max(12px, var(--gutter)) 6px; }
   .ch-bgtask { padding: 5px 0; border-top: 1px solid #241c16; }
   .ch-bgtask:first-child { border-top: 0; }
   .ch-bgrow { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
@@ -1026,7 +1052,9 @@
     border: 1px solid #4a3a2c; background: #120e0b; color: #f3e9dc; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .ch-compose textarea:focus { outline: none; border-color: #c8962c; }
-  .ch-send { padding: 6px 14px; }
+  .ch-send { padding: 6px 14px; min-width: 58px; }
+  .ch-send[data-stop] { background: #3a2420; border-color: #8a4a3e; color: #ffcfc4; }
+  .ch-send[data-stop]:hover { background: #4a2a24; }
   /* images waiting to go with the message: pasted, dropped, or picked with + */
   .ch-compose { flex-wrap: wrap; }
   .ch-tray { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1113,7 +1141,7 @@
   .ch-rulemeta code { color: #cdbfae; }
   /* side questions (/btw): asked and answered beside the conversation, not in it */
   .ch-btw { margin: 6px max(12px, var(--gutter)); padding: 8px 10px; border: 1px dashed #6b5f52; border-radius: 8px; background: #1f1813;
-    max-height: 40vh; overflow: auto; font-size: 13px; }
+    max-height: 28vh; overflow: auto; font-size: 13px; }
   .ch-btwhead { display: flex; align-items: center; gap: 8px; color: #a89a88; font-size: 12px; }
   .ch-btwhead span { flex: 1; }
   .ch-btwhead button { padding: 0 7px; }
@@ -1127,6 +1155,8 @@
   .ch-dvnote { margin: 4px 0 10px; color: #a89a88; font-size: 12px; }
   .ch-dvnote b { color: #d8c9b4; font-weight: 600; }
   .ch-dvfile { border-top: 1px solid #2c231d; }
+  .fv[data-mode="session"] .fv-filter { display: none; } /* (at most 50 files: nothing to find in) */
+  .fv[data-mode="session"] .fv-tree { padding: 4px 10px 10px; }
   .ch-dvfile > summary { display: flex; gap: 8px; align-items: baseline; padding: 6px 2px; cursor: pointer; list-style: none; min-width: 0; }
   .ch-dvfile > summary::-webkit-details-marker { display: none; }
   .ch-dvfile > summary:hover { background: #221a14; }
@@ -1150,7 +1180,17 @@
   }
   .ch-field textarea { resize: vertical; }
   .ch-field :focus { outline: none; border-color: #c8962c; }
-  .ch-newform .tv-btn.primary { justify-self: start; padding: 6px 18px; }
+  .ch-newform .tv-btn.primary { padding: 6px 18px; }
+  .ch-newbtns { display: flex; gap: 8px; align-items: center; }
+  .ch-newopts { border: 1px solid #2c231d; border-radius: 8px; color: #b3a594; }
+  .ch-newopts > summary { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 6px 10px; cursor: pointer; list-style: none; white-space: nowrap; }
+  .ch-newopts > summary::-webkit-details-marker { display: none; }
+  .ch-newopts > summary:hover { background: #221a14; }
+  .ch-newopts > summary b { color: #d8c9b4; font-weight: 600; }
+  .ch-newopts > summary .ch-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #8a7d6e; }
+  .ch-newopts[open] .ch-fold::after { content: "▾"; }
+  .ch-newopts[open] { display: grid; gap: 10px; padding-bottom: 10px; }
+  .ch-newopts[open] > :not(summary) { margin: 0 10px; }
   .ch-check { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; color: #d8c9b4; cursor: pointer; }
   .ch-check input { margin: 0; accent-color: #c8962c; }
   .ch-check .ch-hint { grid-column: 2; }
@@ -1289,9 +1329,9 @@
     <button id="new-session" type="button" title="Start Claude in a folder, or continue a recent session">＋ New session</button>
     <button id="popout" type="button" hidden
             title="Open the mine in a small always-on-top window that you can drag to a corner of the screen">Pop out</button>
-    <button id="settings-btn" type="button" title="Alerts, usage meters, the jump hotkey, day and night, the chat">⚙ Settings</button>
+    <button id="settings-btn" type="button" title="Alerts, the jump hotkey, the chat, usage meters, day and night">⚙ Settings</button>
     <button id="ledger-btn" type="button" title="Tokens and cost per project and session, today and over the last 7 days">⚖ Ledger</button>
-    <button id="alerts" type="button" aria-pressed="false" title="Chime and desktop notification when a session becomes ready">Alerts off</button>
+    <button id="alerts" type="button" hidden title="Browsers play sound only after a click on the page: click anywhere. Alerts are in Settings">Click for alert sound</button>
   </header>
   <ul class="legend" aria-label="Pickaxe per model price"
       title="Tier by Anthropic API list price per 1M input tokens. Fast mode counts at its higher price.">
@@ -1609,7 +1649,7 @@ const mineOnly = overlayMode && !!appHost && !appWindowed;
 const dockMode = overlayMode && !mineOnly && !!window['dockview-core'];
 // the app's two windows open each other: the window shows the overlay, the overlay the window
 const OTHER_BTN = appWindowed
-  ? ['pin', 'Show the overlay: the mine, small and always on top', () => appHost.postMessage({ type: 'show-overlay' }), 'ov-win']
+  ? ['pip', 'Show the overlay: the mine, small and always on top', () => appHost.postMessage({ type: 'show-overlay' }), 'ov-win']
   : ['window', 'Open the Dwarfwatch window: chats, folders, files, terminals', () => appHost.postMessage({ type: 'show-window' }), 'ov-win'];
 // who this view is, when polling: the server picks one view (the overlay app first) to report the mining
 const VIEW_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 36);
@@ -1622,12 +1662,12 @@ const USAGE_ROWS = [['fiveHour', '5-hour limit', '5h'], ['weekly', 'Weekly · al
 // draws in mixed sizes and some as colour emoji. Mostly Lucide's shapes (ISC licence), as MRAkdown uses.
 const svgIcon = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const ICONS = {
+  pip: svgIcon('<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>'),
   plus: svgIcon('<path d="M12 5v14"/><path d="M5 12h14"/>'),
   layout: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/><path d="M9.5 12H21"/>'),
   settings: svgIcon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
   page: svgIcon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
   window: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>'),
-  pin: svgIcon('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
   close: svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
   minimize: svgIcon('<path d="M5 12h14"/>'),
   maximize: svgIcon('<rect x="5" y="5" width="14" height="14" rx="1"/>'),
@@ -1638,14 +1678,19 @@ const ICONS = {
 };
 const setIcon = (b, name) => { b.innerHTML = ICONS[name]; };
 
+const JUMP_TIP = 'Open the session that has waited longest for you; again for the next';
 function makeOverlayBar(doc, buttons) {
   const bar = doc.createElement('div');
   bar.className = 'ov-bar';
-  for (const cls of ['ov-dot', 'ov-count', 'ov-names']) {
-    const span = doc.createElement('span');
-    span.className = cls;
-    bar.append(span);
-  }
+  // the count jumps to whoever needs you (like the hotkey), and each name opens that session
+  const dot = doc.createElement('span'), count = doc.createElement('button'), names = doc.createElement('span');
+  dot.className = 'ov-dot';
+  count.type = 'button';
+  count.className = 'ov-count';
+  count.title = JUMP_TIP;
+  count.addEventListener('click', () => nextWaiting());
+  names.className = 'ov-names';
+  bar.append(dot, count, names);
   for (const [label, title, onClick, cls] of buttons) {
     const b = doc.createElement('button');
     b.type = 'button';
@@ -1694,7 +1739,7 @@ function paintWindowState(maximized) {
   b.title = maximized ? 'Restore' : 'Maximize';
   b.setAttribute('aria-label', b.title);
 }
-const SETTINGS_BTN = ['settings', 'Settings: alerts, usage meters, the jump hotkey, day and night', () => openSettings(), 'ov-settings'];
+const SETTINGS_BTN = ['settings', 'Settings: alerts, the jump hotkey, the chat, usage meters, day and night', () => openSettings(), 'ov-settings'];
 const NEW_BTN = ['plus', 'New session: start Claude in a folder, or continue a recent session', () => openNewSession(), 'ov-new'];
 // The list: who needs you on top, then everything else by project (its git repository, as the server
 // names it; a worktree or subfolder counts as its repository). A project is one line: its name folds it
@@ -1813,9 +1858,9 @@ if (overlayMode) {
   }, true);
   $('.wrap').hidden = true;
   overlayBar = makeOverlayBar(document, appHost
-    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()], OTHER_BTN,
+    ? [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, OTHER_BTN, // (the full page: Settings → About)
        ...appWindowed ? CAPTION_BTNS : [['close', 'Close the overlay', () => appHost.postMessage({ type: 'close' }), 'ov-win']]]
-    : [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN, ['page', 'Open the full Dwarfwatch page', () => openFull()]]);
+    : [NEW_BTN, ...VIEW_BTNS, SETTINGS_BTN]);
   mineEl.dataset.fit = 'both';
   overlayUsage = makeOverlayUsage(document);
   miniList = makeMiniList(document);
@@ -1897,6 +1942,11 @@ function makeOverlayUsage(doc) {
     m.append(label, bar, pct);
     strip.append(m);
   }
+  if (dockMode && doc === document) { // in the Dwarfwatch window: the meters open the Usage panel, with more
+    strip.classList.add('ov-usage-link');
+    strip.title = 'Open the Usage panel: the forecast, the week by day and the sessions using it';
+    strip.addEventListener('click', () => addDockPanel('usage'));
+  }
   return strip;
 }
 
@@ -1964,7 +2014,9 @@ function showOffline(on) {
   overlayBar.dataset.offline = String(on);
   if (on) {
     set($('.ov-count', overlayBar), 'No server');
-    set($('.ov-names', overlayBar), 'Lost contact with the Dwarfwatch server: what shows is from before');
+    const names = $('.ov-names', overlayBar);
+    names.dataset.key = ''; // the names come back with the next poll
+    set(names, 'Lost contact with the Dwarfwatch server: what shows is from before');
     overlayBar.title = appHost ? 'Close Dwarfwatch and start it again: the app starts the server.' : 'Start it again: node server.js';
   } else overlayBar.title = ''; // the next poll paints the bar again
 }
@@ -1976,7 +2028,24 @@ function renderOverlay(groups) {
   overlayBar.dataset.tone = tone;
   const count = $('.ov-count', overlayBar), names = $('.ov-names', overlayBar);
   set(count, n.ready ? `${n.ready} need${n.ready === 1 ? 's' : ''} you` : n.busy ? `${n.busy} working` : n.done ? 'All finished' : 'No sessions');
-  set(names, (tone === 'done' ? [] : groups[tone]).map((g) => g.s.name).join(' · '));
+  // the names, as links: built again only when they change, so one under the pointer stays put
+  const list = (tone === 'done' ? [] : groups[tone]).map((g) => g.s);
+  const key = JSON.stringify(list.map((x) => [x.id, x.name]));
+  if (names.dataset.key !== key) {
+    names.dataset.key = key;
+    const doc = names.ownerDocument;
+    names.replaceChildren();
+    list.forEach((x, i) => {
+      if (i) names.append(' · ');
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'ov-name';
+      b.textContent = x.name;
+      b.title = `Open ${x.name}`;
+      b.addEventListener('click', () => (mineOnly ? openWhereItRuns(x.id) : dockMode ? openChat(x.id) : jumpToSession(x.id)));
+      names.append(b);
+    });
+  }
   renderMini(groups);
 }
 
@@ -2044,8 +2113,22 @@ function miniProject(key, name) {
   head.innerHTML = '<button type="button" class="mini-pname"><span class="mini-fold"></span><span class="mini-label"></span></button>' +
     '<button type="button" class="mini-pedit" title="Rename this project" aria-label="Rename this project">✎</button>' +
     '<button type="button" class="mini-pedit mini-pcolor" title="Colour this project" aria-label="Colour this project" aria-expanded="false"></button>' +
-    '<span class="mini-pinfo"></span><span class="mini-chips"></span>';
+    '<span class="mini-pinfo"></span><span class="mini-chips"></span>' +
+    // what to do in the project, shown when you point at its line: a session, its files, a shell there
+    '<span class="mini-pacts"><button type="button" class="mini-pact" data-act="new" title="Start a new session in this project">＋ Session</button>' +
+    '<button type="button" class="mini-pact" data-act="folder" title="Show its files in the Folder panel">Folder</button>' +
+    '<button type="button" class="mini-pact" data-act="term" title="Open a terminal in its folder">Terminal</button></span>';
   const nameBtn = head.firstChild;
+  const rootOf = () => sec.root || key; // (the key is the root, lower case on Windows, from an older server)
+  const acts = $('.mini-pacts', head);
+  $('[data-act="folder"]', acts).hidden = !dockMode;
+  $('[data-act="term"]', acts).hidden = !(dockMode && appHost);
+  acts.addEventListener('click', (e) => {
+    const act = e.target.closest('.mini-pact')?.dataset.act;
+    if (act === 'new') openNewSession(rootOf());
+    else if (act === 'folder') showFolderOf(rootOf());
+    else if (act === 'term') { const pid = openTerminal(rootOf()); if (pid) dock.getPanel(pid)?.api.setActive(); }
+  });
   set($('.mini-label', nameBtn), name);
   // rename: ✎ (or F2 on the name) turns the name into a box; Enter or leaving it saves, Escape doesn't,
   // and empty gives the folder's name back. Kept by the server, under the project's repository.
@@ -2275,7 +2358,7 @@ function renderMini(groups) {
     // by its repository's path from the server (two with one folder name stay apart), else by name
     const name = projectOf(s), key = s.projectKey || name.toLowerCase();
     let p = projects.get(key);
-    if (!p) projects.set(key, p = { key, name, color: s.projectColor || '', renamable: !!s.projectKey, nReady: 0, ready: [], busy: [], done: [], closed: [], archived: [], at: 0 });
+    if (!p) projects.set(key, p = { key, name, root: s.projectRoot || '', color: s.projectColor || '', renamable: !!s.projectKey, nReady: 0, ready: [], busy: [], done: [], closed: [], archived: [], at: 0 });
     return p;
   };
   for (const { s } of groups.ready) {
@@ -2302,6 +2385,8 @@ function renderMini(groups) {
     const sec = miniProject(p.key, p.name);
     sec.dataset.live = String(tier(p) < 2);
     sec.renamable = p.renamable; // a server from before project names sends no key to rename by
+    sec.root = p.root;
+    $('.mini-pacts', sec.head).hidden = !p.renamable; // (named by folder only: no folder to act in)
     for (const b of sec.head.querySelectorAll('.mini-pedit')) b.hidden = !p.renamable;
     paintProjectColor(sec, p.color);
     set($('.mini-pname .mini-label', sec.head), p.name);
@@ -2419,7 +2504,8 @@ if (appHost) {
     if (!m || typeof m !== 'object') return;
     if (m.type === 'next') nextWaiting();
     if (m.type === 'open-chat' && typeof m.id === 'string') openFromApp(m.id, !!m.focusAsk); // from the overlay
-    if (m.type === 'new-session') openNewSession();
+    if (m.type === 'new-session') openNewSession(typeof m.cwd === 'string' ? m.cwd : '');
+    if (m.type === 'settings') openSettings(typeof m.at === 'string' ? m.at : ''); // from the overlay
     if (m.type === 'crew') openCrew();
     if (m.type === 'ledger') openLedger();
     if (m.type === 'window-state') paintWindowState(!!m.maximized);
@@ -2428,7 +2514,7 @@ if (appHost) {
       if (m.tried !== undefined && m.tried !== '' || m.triedState) { paintHotkey(m); return; } // an answer to the settings panel
       if (m.state === 'taken') jumpNote(`${m.key} is taken by another app, so the jump hotkey is off`, 8000);
       if (m.state === 'invalid') jumpNote(`"${m.key}" in overlay.json is not a hotkey Dwarfwatch understands`, 8000);
-      if (overlayBar) $('.ov-count', overlayBar).title = m.state === 'on' ? `${m.key} jumps to the session that has waited longest for you` : '';
+      if (overlayBar) $('.ov-count', overlayBar).title = m.state === 'on' ? `${JUMP_TIP} (${m.key} does it from any app)` : JUMP_TIP;
     }
   });
 }
@@ -2550,12 +2636,14 @@ const chatPanel = (() => {
     // the reply Claude is writing goes under the conversation, styled like it, until the transcript has it
     '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div><div class="ch-ask"></div></div>' +
     '<div class="ch-bottom">' +
+      '<div class="ch-asknote" hidden><span>Claude is asking you something.</span> ' +
+        '<button type="button" class="tv-btn primary ch-askshow">Show it</button></div>' +
       '<button type="button" class="ch-jump" hidden>↓ New messages</button>' +
-      '<details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
-      '<details class="ch-bg" hidden><summary></summary><div class="ch-bg-list"></div></details>' +
+      // the task list and the background tasks share one line while folded; an opened one takes a line below
+      '<div class="ch-activity"><details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
+      '<details class="ch-bg" hidden><summary></summary><div class="ch-bg-list"></div></details></div>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-tobg" hidden>Move to background</button>' +
-        '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Resume turn</button></div>' +
       '<div class="ch-btw" hidden></div>' +
       '<div class="ch-restore" hidden></div>' +
@@ -2581,7 +2669,10 @@ const chatPanel = (() => {
     '<div class="ch-drop" hidden>Drop images to attach</div>';
   const scroller = $('.ch-scroll', el);
   const box = $('.ch-compose textarea', el);
-  $('.ch-compose', el).addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+  $('.ch-compose', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    if ($('.ch-send', el).dataset.stop) sessionAction('stop', { id: chat.id }); else sendChat();
+  });
   box.setAttribute('aria-autocomplete', 'list');
   box.setAttribute('aria-controls', 'ch-cmds');
   box.addEventListener('keydown', (e) => {
@@ -2596,16 +2687,16 @@ const chatPanel = (() => {
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
   });
-  box.addEventListener('input', () => { fitBox(box); suggestCommands(); });
+  box.addEventListener('input', () => { fitBox(box); suggestCommands(); paintSend(); });
   box.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== box) closeCommands(); }, 0));
   chatAtt = attachments($('.ch-tray', el), (msg) => chatError(msg));
+  new MutationObserver(() => paintSend()).observe($('.ch-tray', el), { childList: true }); // an image in: Send again
   takePastes(box, chatAtt);
   $('.ch-attachbtn', el).addEventListener('click', () => pickImages(chatAtt));
   takeDrops(el);
   const tasks = $('.ch-tasks', el);
   tasks.open = store.get('dwarfwatch-tasks-open') === '1'; // open or not, the same for every session
   tasks.addEventListener('toggle', () => store.set('dwarfwatch-tasks-open', tasks.open ? '1' : ''));
-  $('.ch-stop', el).addEventListener('click', () => sessionAction('stop', { id: chat.id }));
   $('.ch-tobg', el).addEventListener('click', async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -2621,10 +2712,16 @@ const chatPanel = (() => {
     if (out.error) chatError(out.error);
   });
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  $('.ch-askshow', el).addEventListener('click', () => {
+    showSideView(null);
+    const first = $('.ch-ask .ch-qopt, .ch-ask .tv-btn.primary', el);
+    if (first) first.focus({ preventScroll: true });
+  });
   $('.ch-footopen', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
   $('.ch-footfork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
   $('.ch-ask', el).addEventListener('click', (e) => { if (e.target.closest('button')) chat.answering = true; }); // see renderControl
   $('.ch-changes', el).addEventListener('click', () => toggleSideView('changes'));
+  if (dockMode || chatOnly) $('.ch-changes', el).title = "What this session changed, in the Folder panel";
   $('.ch-ctxchip', el).addEventListener('click', () => toggleSideView('context'));
   $('.ch-mcpchip', el).addEventListener('click', () => toggleSideView('mcp'));
   $('.ch-menu', el).addEventListener('click', () => toggleSessionMenu());
@@ -2711,7 +2808,7 @@ const chatPanel = (() => {
     else return;
     e.preventDefault();
   });
-  $('.ch-jump', el).addEventListener('click', () => { scroller.scrollTop = scroller.scrollHeight; });
+  $('.ch-jump', el).addEventListener('click', () => { showSideView(null); scroller.scrollTop = scroller.scrollHeight; }); // (from a side view too)
   scroller.addEventListener('scroll', () => { if (nearBottom(scroller)) $('.ch-jump', el).hidden = true; });
   // Esc steps back one thing at a time: a view in the conversation's place goes back to the conversation; a
   // box you have typed in lets go of the focus (what you typed stays); a New session form you have started
@@ -2723,7 +2820,11 @@ const chatPanel = (() => {
     if (sideView()) { showSideView(null); scroller.focus({ preventScroll: true }); return; }
     const typed = t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'); // (tags: the pop-out is another window)
     if (typed && t.value.trim()) { t.blur(); if (!scroller.hidden) scroller.focus({ preventScroll: true }); return; }
-    if (!$('.ch-new', el).hidden && ($('.ch-newform textarea', el)?.value.trim() || (newAtt && newAtt.count()))) return;
+    if (!$('.ch-new', el).hidden) {
+      if ($('.ch-newform textarea', el)?.value.trim() || (newAtt && newAtt.count())) return;
+      $('.ch-newbtns .tv-btn:not(.primary)', el)?.click(); // Back: to the conversation you came from
+      return;
+    }
     closeChat();
   });
   mineEl.append(el);
@@ -3012,7 +3113,7 @@ function paintChatTabs() {
   $('.ch-split', chatPanel).hidden = !dockMode || chatOnly || !chat.id;
   if (chatOnly) { strip.hidden = true; return; }
   if (chatTabDrag) return; // not while a tab is being dragged: it would vanish from under the pointer
-  strip.hidden = chatTabs.length < 2;
+  strip.hidden = chatTabs.length < 2 || !chat.id;
   if (strip.hidden) { strip.replaceChildren(); return; }
   const tabs = chatTabs.map((t) => {
     const s = sessionsById.get(t.id);
@@ -3052,6 +3153,7 @@ function openChat(id, fromCard, meta) {
   if (!sessionsById.has(id) && !meta) return;
   const own = dock && dock.getPanel('chat:' + id);
   if (own) { own.api.setActive(); return; } // it has a Chat panel of its own: that one, not a second copy here
+  if (!chatOnly) folderChat = null; // the main chat is the one in use again
   closeSessionMenu(); // it was the last session's
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
@@ -3517,6 +3619,15 @@ function cmdKey(e) {
   return true;
 }
 
+// While Claude works, Send with nothing typed is Stop; something typed is sent to wait its turn (Queued).
+function paintSend() {
+  const send = $('.ch-send', chatPanel), box = $('.ch-compose textarea', chatPanel);
+  const stop = !!chat.working && !box.value.trim() && !(chatAtt && chatAtt.count());
+  if (!!send.dataset.stop === stop) return;
+  if (stop) send.dataset.stop = '1'; else delete send.dataset.stop;
+  set(send, stop ? 'Stop' : 'Send');
+  send.title = stop ? 'Stop what Claude is doing now (type something to send it after this turn instead)' : '';
+}
 async function sendChat() {
   const box = $('.ch-compose textarea', chatPanel), text = box.value.trim();
   const send = $('.ch-send', chatPanel);
@@ -3679,12 +3790,16 @@ function renderControl(c) {
   const working = driven && c.busy && !(c.pending && c.pending.length);
   const cutOff = driven && c.interrupted && !working;
   const retry = working && c.retry; // the API failed and the CLI tries again
-  status.hidden = !working && !err && !cutOff;
+  const fgList = working && Array.isArray(c.foreground) ? c.foreground : [];
+  // working alone needs no line (the header says Working, and Send is Stop); a retry, Move to background, an
+  // error or a cut-off turn do
+  status.hidden = !retry && !fgList.length && !err && !cutOff;
   status.dataset.k = err ? 'error' : retry ? 'retry' : working ? 'busy' : 'cut';
   set(statusText, err || (retry ? DW.retryText(retry) : working ? 'Claude is working…' : 'Dwarfwatch restarted in the middle of this turn, so it stopped.'));
-  $('.ch-stop', chatPanel).hidden = !working;
+  chat.working = working;
+  paintSend();
   // a shell command or subagent Claude waits on can go on in the background while Claude carries on
-  const fg = working && Array.isArray(c.foreground) ? c.foreground : [];
+  const fg = fgList;
   const toBg = $('.ch-tobg', chatPanel);
   toBg.hidden = !fg.length;
   if (fg.length) toBg.title = 'Let Claude carry on while this goes on running in the background: '
@@ -3721,6 +3836,7 @@ function renderControl(c) {
     : s && s.openable ? 'Read-only: this session is open in the Claude app.'
     : 'Read-only: this session is running in a terminal or another app.');
 
+  paintAskNote();
   // the questions: redrawn only when they change, so a half-read card does not jump
   const pending = (driven && c.pending) || [];
   const key = pending.map((p) => p.id).join();
@@ -4064,12 +4180,20 @@ function showSideView(kind) {
   chat.diff = null;
   chat.mcp = null;
   chat.info = null;
+  // only the conversation makes way: the status, the message box and what waits above it stay, so you can
+  // write to Claude while you read a diff; a question Claude asks meanwhile is pointed to (see paintAskNote)
   $('.ch-scroll', chatPanel).hidden = !!kind;
-  $('.ch-bottom', chatPanel).hidden = !!kind;
+  paintAskNote();
   $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(kind === 'changes'));
   $('.ch-ctxchip', chatPanel).setAttribute('aria-pressed', String(kind === 'context'));
   $('.ch-mcpchip', chatPanel).setAttribute('aria-pressed', String(kind === 'mcp'));
   $('.ch-menu', chatPanel).dataset.open = String(kind === 'context' || kind === 'mcp' || kind === 'rules'); // a view from its menu is shown
+}
+// A question waits in the conversation while a side view is in its place: a line above the box says so,
+// and Show it goes back to it.
+function paintAskNote() {
+  const c = chat.control, waiting = !!(c && c.driven && c.pending && c.pending.length);
+  $('.ch-asknote', chatPanel).hidden = !(sideView() && waiting);
 }
 // The side view's head: ← Conversation, the title, what goes with it, ↻.
 function sideHead(title, extra, again) {
@@ -4089,6 +4213,9 @@ function sideHead(title, extra, again) {
 }
 function openChanges() {
   if (!chat.id) return;
+  // the window has one Changes, in the Folder panel; the full page and the pop-out have no Folder panel
+  if (chatOnly) { window.parent.postMessage({ dwChat: 'changes' }, location.origin); return; }
+  if (dockMode) { showChangesInFolder(null); return; }
   showSideView('changes');
   chat.diff = { id: chat.id, open: new Set(), seq: 0 };
   loadChanges();
@@ -4472,8 +4599,9 @@ async function askSide(question) {
   if (chat.id === bt.id) renderBtw(); // else shown when you come back to it
 }
 
-function openNewSession() {
-  if (mineOnly) { toWindow({ type: 'new-session' }); return; }
+// cwd: a folder to start in (a project line's ＋ Session), instead of the last one
+function openNewSession(cwd) {
+  if (mineOnly) { toWindow({ type: 'new-session', ...cwd ? { cwd } : {} }); return; }
   if (mineHidden() && !chatDock) showMine(); // over the mine, the form needs the mine shown
   if (!chatDock) { closeCrew(); closeLedger(); closeSettings(); }
   clearInterval(chat.timer);
@@ -4490,13 +4618,14 @@ function openNewSession() {
   for (const sel of ['.ch-changes', '.ch-menu', '.ch-ctxchip', '.ch-mcpchip']) $(sel, chatPanel).hidden = true;
   closeSessionMenu();
   chatPanel.setAttribute('aria-label', 'New session');
+  paintChatTabs(); // (no tab strip over the form: Back, or the list, goes to a conversation)
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();
   const form = make('form', 'ch-newform');
   const folder = make('input');
   folder.type = 'text'; folder.required = true; folder.spellcheck = false;
   folder.placeholder = 'C:\\path\\to\\project';
-  folder.value = store.get('dwarfwatch-new-folder') || '';
+  folder.value = (typeof cwd === 'string' && cwd) || store.get('dwarfwatch-new-folder') || '';
   const list = make('datalist');
   list.id = 'ch-folders';
   folder.setAttribute('list', list.id);
@@ -4557,7 +4686,7 @@ function openNewSession() {
     make('span', 'ch-hint', 'A copy of the repository on a new branch, under .claude\\worktrees, so other sessions in this folder are not in its way'));
   const text = make('textarea');
   text.rows = 4;
-  text.placeholder = 'What should Claude do? (paste or drop images too)';
+  text.placeholder = 'What should Claude do? Enter starts it, Shift+Enter for a new line (paste or drop images too)';
   const error = make('p', 'ch-newerror');
   const start = make('button', 'tv-btn primary', 'Start');
   start.type = 'submit';
@@ -4593,10 +4722,30 @@ function openNewSession() {
     cliNote.append(words, again);
   };
   checkCli(false);
-  form.append(make('h3', '', 'Start a new session'), cliNote, projectField, field('Folder', folder), list, worktree, row, modeHelp, field('First message', text), attach,
+  // where and what first; the model, effort, mode and worktree folded away, their choices on the fold's line
+  const opts = make('details', 'ch-newopts'), optsSum = make('summary');
+  const paintOpts = () => {
+    const pick = (sel) => sel.options[sel.selectedIndex].textContent;
+    const parts = [pick(model), effort.value ? pick(effort) + ' effort' : '', mode.value ? pick(mode) : '', wtBox.checked ? 'own worktree' : ''];
+    optsSum.replaceChildren(make('span', 'ch-fold'), make('b', '', 'Options'), make('span', 'ch-detail', parts.filter(Boolean).join(' · ')));
+  };
+  for (const x of [model, effort, mode, wtBox]) x.addEventListener('change', paintOpts);
+  paintOpts();
+  opts.append(optsSum, row, modeHelp, worktree);
+  const back = make('button', 'tv-btn', '← Back');
+  back.type = 'button';
+  back.title = lastChat ? 'Back to the conversation you came from (Esc)' : 'Close this form (Esc)';
+  back.addEventListener('click', () => {
+    if (lastChat && (sessionsById.has(lastChat.id) || lastChat.meta)) openChat(lastChat.id, false, sessionsById.has(lastChat.id) ? undefined : lastChat.meta);
+    else closeChat();
+  });
+  const btns = make('div', 'ch-newbtns');
+  btns.append(start, back);
+  form.append(make('h3', '', 'Start a new session'), cliNote, projectField, field('Folder', folder), list, field('First message', text), attach, opts,
     make('p', 'ch-hint', 'Claude can read and change files in this folder; it asks here before it runs commands or edits. Only use folders you trust.'),
-    error, start);
-  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
+    error, btns);
+  // as in the chat box: Enter starts, Shift+Enter is a new line
+  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     start.disabled = true;
@@ -5476,13 +5625,34 @@ function closeSettings() {
   revertSchedule();
 }
 
-function openSettings() {
+// at: a section to open at ('usage', 'hotkey', ...), scrolled to with its first field focused. The small
+// overlay has no room for it: it opens in the Dwarfwatch window.
+function openSettings(at) {
+  if (mineOnly && appHost) { toWindow({ type: 'settings', at: at || '' }); return; }
   const body = $('.st-body', settingsPanel);
-  body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(),
-    ...mineOnly ? [] : [chatSection()], ...appHost && !mineOnly ? [filesSection()] : [], aboutSection()); // (in the dock, the chat is a panel)
+  // what you are told about and do most first; how the mine looks and About last
+  body.replaceChildren(alertsSection(), hotkeySection(), ...mineOnly ? [] : [chatSection()], ...appHost && !mineOnly ? [filesSection()] : [],
+    usageSection(), daySection(), clockSection(), aboutSection());
   settingsDialog.hidden = false;
-  $('.tv-close', settingsPanel).focus();
+  const sec = at && $(`.st-sec[data-k="${at}"]`, settingsPanel);
+  if (sec) {
+    sec.scrollIntoView({ block: 'start' });
+    ($('input, select, button', sec) || $('.tv-close', settingsPanel)).focus({ preventScroll: true });
+  } else $('.tv-close', settingsPanel).focus();
 }
+// Open, the dialog keeps the keyboard: Tab goes round inside it, and Esc closes it wherever you clicked
+document.addEventListener('keydown', (e) => {
+  if (settingsDialog.hidden) return;
+  if (e.key === 'Escape' && !hotkeyCapture && !settingsPanel.contains(e.target)) { e.preventDefault(); closeSettings(); return; }
+  if (e.key !== 'Tab') return;
+  const all = [...settingsPanel.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!all.length) return;
+  const first = all[0], last = all[all.length - 1], at = document.activeElement;
+  if (!settingsPanel.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+}, true);
 
 const stSection = (title, extra) => {
   const sec = make('section', 'st-sec'), h = make('h3', '', title);
@@ -5509,6 +5679,7 @@ const withCode = (el, text) => { text.split(/(`[^`]+`)/).forEach((part) => el.ap
 
 function alertsSection() {
   const sec = stSection('Alerts');
+  sec.dataset.k = 'alerts';
   sec.append(stCheck('Chime when a session finishes or needs you', alertsOn, (on) => setAlerts(on)),
     make('p', 'sc-help', appHost
       ? 'For the app: the overlay and the window share it, and one of them chimes. The taskbar badge and the jump hotkey show who is waiting.'
@@ -5521,6 +5692,7 @@ function alertsSection() {
 // (an hours edit not saved is put back).
 function clockSection() {
   const sec = stSection('Clock');
+  sec.dataset.k = 'clock';
   sec.append(stCheck('24-hour clock (17:15, not 5:15 PM)', !clock12, (on) => setClock12(!on)));
   return sec;
 }
@@ -5663,6 +5835,7 @@ function daySection() {
 
 function chatSection() {
   const sec = stSection('Chat');
+  sec.dataset.k = 'chat';
   const size = make('select');
   size.ariaLabel = 'Text size';
   CHAT_SIZES.forEach(([name], i) => { const o = make('option', '', name); o.value = String(i); size.append(o); });
@@ -5673,7 +5846,18 @@ function chatSection() {
   // undocked, an open chat would go over the mine, where these settings are: it closes instead. (In the
   // dock, the chat is a panel: only its text size is set here.)
   if (!dockMode) sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }));
-  sec.append(row);
+  const win = make('select');
+  win.ariaLabel = 'Context window';
+  for (const [v, label] of [['', `Dwarfwatch's default (${fmtTokens(serverContextWindow)})`], ['200000', '200K'], ['1000000', '1M']]) {
+    const o = make('option', '', label); o.value = v; win.append(o);
+  }
+  win.value = String(contextWindowPick() || '');
+  if (win.selectedIndex < 0) win.value = '';
+  win.addEventListener('change', () => store.set('dwarfwatch-context-window', win.value));
+  const winRow = make('div', 'st-row');
+  winRow.append(make('span', 'st-what', 'Context window'), win);
+  sec.append(row, winRow, make('p', 'sc-help', "What the cards and tunnel signs measure a session's context against. The real window " +
+    "isn't recorded in the transcripts, so pick the one your sessions run with. It applies with the next update."));
   return sec;
 }
 
@@ -5681,6 +5865,7 @@ function chatSection() {
 // MRAkdown's own settings, which keep only its keyboard shortcuts.
 function filesSection() {
   const sec = stSection('Editor');
+  sec.dataset.k = 'editor';
   const s = editorSettings();
   const auto = stCheck('Save automatically', s.autoSave, (on) => { store.set('dwarfwatch-files-autosave', on ? '1' : ''); sendEditorSettings(); });
   const autoHelp = make('p', 'sc-help', "On: edits are saved whenever you switch to another file, tab or mode. Off: a tab keeps its unsaved edits until you save them, and you're asked before they'd be lost.");
@@ -5700,6 +5885,7 @@ function filesSection() {
 
 function aboutSection() {
   const sec = stSection('About');
+  sec.dataset.k = 'about';
   const version = make('p', 'sc-help', 'Dwarfwatch'), data = make('p', 'sc-help'), cli = make('p', 'sc-help', 'Claude CLI: checking…');
   const again = stButton('Check again', () => checkCli(true));
   const checkCli = async (fresh) => {
@@ -5720,6 +5906,11 @@ function aboutSection() {
   const row = make('div', 'st-row');
   row.append(cli, again);
   sec.append(version, row, data);
+  if (overlayMode) { // the full page: the mine big, with the lanes and cards, in a browser tab
+    const bar = make('div', 'sc-bar');
+    bar.append(stButton('Open the full page', () => openFull()));
+    sec.append(bar);
+  }
   return sec;
 }
 
@@ -6048,9 +6239,9 @@ const alertsBtn = $('#alerts');
 const soundReady = () => !!audio && audio.state === 'running';
 
 function paintAlerts() {
-  alertsBtn.setAttribute('aria-pressed', String(alertsOn));
-  // Browsers only allow sound after a click on the page, so after a reload "on" waits for one.
-  alertsBtn.textContent = !alertsOn ? 'Alerts off' : soundReady() ? 'Alerts on' : 'Alerts on · click page for sound';
+  // Browsers only allow sound after a click on the page, so after a reload alerts wait for one: the header
+  // says so then (alerts themselves are turned on and off in Settings)
+  alertsBtn.hidden = !alertsOn || soundReady();
 }
 
 function unlockSound() {
@@ -6058,10 +6249,8 @@ function unlockSound() {
   audio = audio || new AudioContext();
   if (audio.state !== 'running') audio.resume().then(paintAlerts, () => {});
 }
-document.addEventListener('pointerdown', (e) => { if (e.target !== alertsBtn) unlockSound(); });
-document.addEventListener('keydown', (e) => { if (e.target !== alertsBtn) unlockSound(); });
-
-alertsBtn.addEventListener('click', () => setAlerts(!alertsOn));
+document.addEventListener('pointerdown', () => unlockSound());
+document.addEventListener('keydown', () => unlockSound());
 function setAlerts(on) {
   alertsOn = on;
   store.set('dwarfwatch-alerts', alertsOn ? '1' : '0');
@@ -6134,6 +6323,10 @@ function restartPolling() {
   schedulePoll(0);
 }
 
+// The context window the cards and tunnel signs measure against: the server's (CONTEXT_WINDOW, else 1M) unless
+// Settings → Chat picks one. The real window of a session is not recorded, so this is a scale, not a fact.
+let serverContextWindow = 1000000;
+const contextWindowPick = () => Number(store.get('dwarfwatch-context-window')) || 0;
 async function tick(gen) {
   let state = null;
   try {
@@ -6141,6 +6334,7 @@ async function tick(gen) {
     showOffline(false);
     $('#server-error').hidden = res.ok;
     if (res.ok) state = withGrace(await res.json());
+    if (state) { serverContextWindow = state.contextWindow || serverContextWindow; state.contextWindow = contextWindowPick() || serverContextWindow; }
   } catch (err) {
     showOffline(true);
     $('#server-error').hidden = true;
@@ -6182,7 +6376,8 @@ function langOf(p) {
   const lang = hljs.getLanguage(ext) ? ext : FL_LANGS[ext] || '';
   return lang && hljs.getLanguage(lang) ? lang : '';
 }
-const folder = { at: '', data: null, sig: '', tree: null, changed: null, opens: new Map(), mode: store.get('dwarfwatch-folder-mode') === 'changes' ? 'changes' : 'all',
+const folder = { at: '', data: null, sig: '', tree: null, changed: null, opens: new Map(), mode: ['changes', 'session'].includes(store.get('dwarfwatch-folder-mode')) ? store.get('dwarfwatch-folder-mode') : 'all',
+  sess: null, // Session mode: { id, data, open, seq, loading }, Claude Code's own diff of the session followed
   pick: store.get('dwarfwatch-folder-pick') || '', filter: '', busy: false, error: '', seq: 0 };
 const file = { at: '', root: '', path: '', from: '', status: '', show: '', data: null, busy: false, seq: 0 };
 
@@ -6191,7 +6386,8 @@ const folderView = (() => {
   el.setAttribute('aria-label', 'Folder');
   el.innerHTML = '<div class="fv-head"><select class="fv-pick" aria-label="Which folder"></select>' +
     '<span class="fv-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-mode="all" title="Every file">All</button>' +
-    '<button type="button" class="tv-btn" data-mode="changes" title="Only what git says changed since the last commit">Changes</button></span>' +
+    '<button type="button" class="tv-btn" data-mode="changes" title="Only what git says changed since the last commit">Changes</button>' +
+    '<button type="button" class="tv-btn" data-mode="session" hidden title="What the chat&#39;s session changed, as Claude Code compares it: on a branch, everything since it left the base branch, committed or not; else since the last commit">Session</button></span>' +
     '<button type="button" class="fv-icon fv-refresh" title="Load it again" aria-label="Load it again">⟳</button></div>' +
     '<input class="fv-filter" type="search" placeholder="Find a file" aria-label="Find a file" spellcheck="false">' +
     '<p class="fv-note" hidden></p><div class="fv-tree" role="tree" aria-label="Files"></div>';
@@ -6201,7 +6397,7 @@ const folderView = (() => {
   for (const b of el.querySelectorAll('[data-mode]')) {
     b.addEventListener('click', () => { folder.mode = b.dataset.mode; store.set('dwarfwatch-folder-mode', folder.mode); paintFolderModes(); renderFolder(); });
   }
-  $('.fv-refresh', el).addEventListener('click', () => loadFolder(true));
+  $('.fv-refresh', el).addEventListener('click', () => (folderMode() === 'session' ? loadSessionChanges(true) : loadFolder(true)));
   $('.fv-filter', el).addEventListener('input', (e) => { folder.filter = e.target.value.trim().toLowerCase(); renderFolder(); });
   return el;
 })();
@@ -6223,10 +6419,21 @@ const fileView = (() => {
 
 // The folder to show: the one you picked, else the open chat's session folder (or the last chat's, or the
 // one shown before Dwarfwatch was last closed).
+// A Chat panel of its own you were in last counts as the chat (folderChat), until you use the main one.
+let folderChat = null; // a session id
 function folderAt() {
   if (folder.pick) return folder.pick;
   const cwdOf = (id, meta) => (sessionsById.get(id) && sessionsById.get(id).cwd) || (meta && meta.cwd) || '';
-  return (chat.id ? cwdOf(chat.id, chat.meta) : lastChat ? cwdOf(lastChat.id, lastChat.meta) : '') || store.get('dwarfwatch-folder-last') || '';
+  return (folderChat && chatFloats.has('chat:' + folderChat) ? cwdOf(folderChat) : '')
+    || (chat.id ? cwdOf(chat.id, chat.meta) : lastChat ? cwdOf(lastChat.id, lastChat.meta) : '') || store.get('dwarfwatch-folder-last') || '';
+}
+// A project's files in the Folder panel (its line's Folder button): picked, as if from the panel's list.
+function showFolderOf(root) {
+  addDockPanel('folder')?.api.setActive();
+  folder.pick = root;
+  store.set('dwarfwatch-folder-pick', root);
+  loadFolderProjects();
+  loadFolder(true);
 }
 const dockShown = (id) => !!(dock && dock.getPanel(id) && dock.getPanel(id).api.isVisible);
 
@@ -6294,15 +6501,92 @@ function buildFolderTree() {
   folder.tree = root;
 }
 function paintFolderModes() {
-  for (const b of folderView.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === folder.mode));
+  const mode = folderMode();
+  for (const b of folderView.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   const n = folder.data ? folder.data.changes.length : 0;
   $('[data-mode="changes"]', folderView).textContent = n ? `Changes · ${n}` : 'Changes';
+  const sb = $('[data-mode="session"]', folderView), sv = folder.sess, id = folderSession();
+  sb.hidden = !id;
+  const m = id && sv && sv.id === id && sv.data && sv.data.diff ? sv.data.diff.count : 0;
+  sb.textContent = m ? `Session · ${m}` : 'Session';
+}
+
+// The session the Folder panel follows, when Dwarfwatch runs it (only then can Claude Code be asked for its
+// diff): the chat you used last, unless a project is picked.
+function folderSession() {
+  if (folder.pick) return '';
+  const id = folderChat && chatFloats.has('chat:' + folderChat) ? folderChat : chat.id;
+  const s = id && sessionsById.get(id);
+  return s && s.driven ? id : '';
+}
+// The mode shown: Session falls back to Changes while no such session is followed.
+const folderMode = () => (folder.mode === 'session' && !folderSession() ? 'changes' : folder.mode);
+// Session mode: what the chat showed as its Changes, here. Asked for when you come to it, when the session
+// followed changes and on ⟳ (not every poll: Claude Code works it out each time).
+async function loadSessionChanges(force = false) {
+  const id = folderSession();
+  if (!id) return;
+  let sv = folder.sess;
+  if (!sv || sv.id !== id) sv = folder.sess = { id, data: null, open: new Set(), seq: 0, loading: false };
+  else if (!force && (sv.data || sv.loading)) return;
+  const n = ++sv.seq;
+  sv.loading = true;
+  renderFolder();
+  let d;
+  try {
+    const res = await fetch('/api/chat/diff?' + new URLSearchParams({ id }), { cache: 'no-store' });
+    d = await res.json().catch(() => ({}));
+    if (!res.ok) d = { error: d.error || (res.status === 404 ? 'This session is not running here.' : 'The server said no.') };
+  } catch { d = { error: 'Could not reach the server.' }; }
+  if (folder.sess !== sv || sv.seq !== n) return; // another session, or read again since
+  sv.data = d;
+  sv.loading = false;
+  renderFolder();
+}
+function renderSessionChanges(box, say) {
+  const id = folderSession(), sv = folder.sess;
+  if (!sv || sv.id !== id) { box.replaceChildren(); delete box.dataset.sess; say('Loading…'); loadSessionChanges(); return; }
+  const key = sv.id + ':' + sv.seq + ':' + sv.loading;
+  if (box.dataset.sess === key) return; // drawn already: a poll leaves the open files be
+  box.dataset.sess = key;
+  const d = sv.data, diff = d && d.diff, rows = [];
+  const s = sessionsById.get(id);
+  if (!d) say(`Asking Claude Code what ${s ? s.name : 'the session'} changed…`);
+  else if (d.error) say(d.error);
+  else if (!diff) say("There is no diff: this folder isn't in a git repository, or git is in the middle of a merge or rebase.");
+  else {
+    say('');
+    const base = make('p', 'ch-dvnote');
+    if (diff.base) base.append('Compared with ', make('b', '', diff.base.branch || 'the base branch'), ' where this branch left it: committed on the branch and not committed yet.');
+    else base.append('Not committed yet: compared with the last commit.');
+    if (diff.files.length < diff.count) base.append(` Claude Code lists at most ${diff.files.length} files.`);
+    if (!diff.files.length) base.append(' Nothing has changed.');
+    rows.push(base, ...diff.files.map((f) => changeFileEl(f, sv)));
+  }
+  box.replaceChildren(...rows);
+}
+// The chat's Changes, in the Dwarfwatch window: the Folder panel following that chat (session: a Chat panel
+// of its own's, else the main chat's), in Session mode when Claude Code can be asked, else Changes.
+function showChangesInFolder(session) {
+  useChatForFolder(session || null);
+  folder.pick = '';
+  store.set('dwarfwatch-folder-pick', '');
+  folder.mode = folderSession() ? 'session' : 'changes';
+  store.set('dwarfwatch-folder-mode', folder.mode);
+  const p = addDockPanel('folder');
+  if (p) p.api.setActive();
+  loadFolderProjects();
+  if (folder.mode === 'session') loadSessionChanges(true);
+  loadFolder(true);
 }
 
 function renderFolder() {
   paintFolderModes();
   const box = $('.fv-tree', folderView), note = $('.fv-note', folderView);
   const say = (t) => { note.hidden = !t; note.textContent = t || ''; };
+  folderView.dataset.mode = folderMode();
+  if (folderMode() === 'session') { renderSessionChanges(box, say); return; }
+  delete box.dataset.sess;
   if (!folder.data) { box.replaceChildren(); say(folder.error || 'Loading…'); return; }
   const d = folder.data, keep = box.scrollTop;
   const opens = folder.opens.get(d.root) || new Set();
@@ -6628,7 +6912,7 @@ setInterval(() => loadUsagePanel(), USAGE_POLL_MS);
 function renderUsagePanel() {
   const u = usagePanel.data, el = usageView, keep = el.scrollTop;
   el.replaceChildren();
-  const settingsButton = (label) => stButton(label, () => openSettings());
+  const settingsButton = (label) => stButton(label, () => openSettings('usage'));
   if (!u) { el.append(make('p', 'up-empty', 'Loading…')); return; }
   if (u.error) { el.append(make('p', 'up-empty', 'Could not load the usage.')); return; }
   if (!u.ready) {
@@ -7037,8 +7321,18 @@ window.addEventListener('message', (e) => {
     if (e.data.dwChat === 'close' && p) p.api.close();
     if (e.data.dwChat === 'title' && p && typeof e.data.name === 'string') p.api.setTitle(e.data.name.slice(0, 80) || 'Chat');
     if (e.data.dwChat === 'run' && typeof e.data.command === 'string' && typeof e.data.id === 'string') runInTerminal(e.data.id, String(e.data.cwd || ''), e.data.command);
+    if (e.data.dwChat === 'used') useChatForFolder(f.session); // a click in it (the dock sees none in a frame)
+    if (e.data.dwChat === 'changes') showChangesInFolder(f.session);
   }
 });
+// The chat you use is the one the Folder panel follows: a Chat panel of its own (session), or the main one (null).
+function useChatForFolder(session) {
+  if (folderChat === session) return;
+  folderChat = session;
+  if (!folder.pick) loadFolder();
+}
+if (chatOnly) document.addEventListener('pointerdown', () => window.parent.postMessage({ dwChat: 'used' }, location.origin), true);
+else chatPanel.addEventListener('pointerdown', () => useChatForFolder(null), true);
 
 const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, crew: crewPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
 function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; if (!dockQuiet) sweepPanels(); } }
@@ -7119,7 +7413,12 @@ function initDock() {
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
-  dock.onDidActivePanelChange(() => { loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); placeChatFloats(); syncDock(); }); // shown again: at once, not at the next poll
+  dock.onDidActivePanelChange(() => {
+    const p = dock.activePanel;
+    if (p && p.id.startsWith('chat:') && chatFloats.has(p.id)) folderChat = chatFloats.get(p.id).session; // the Folder panel follows it
+    else if (p && p.id === 'chat') folderChat = null; // (loadFolder below)
+    loadFolder(); loadFile(); loadUsagePanel(); placeEditor(); placeChatFloats(); syncDock(); // shown again: at once, not at the next poll
+  });
   dock.onDidLayoutChange(() => { placeEditor(); placeChatFloats(); paintUsageStrip(); });
   // while a tab is dragged, the editor's frame lets the drop through to the dock under it
   dock.onWillDragPanel(() => document.body.classList.add('dock-dragging'));
@@ -7284,6 +7583,14 @@ function addDockPanel(id) {
   else if (id === 'file' && mine) position = { referencePanel: mine, direction: 'within' };
   else if (id === 'editor' && (dock.getPanel('file') || mine)) position = { referencePanel: dock.getPanel('file') || mine, direction: 'within' };
   else if (id === 'chat' && dock.panels.length) position = chatSpot();
+  // not over the panel you are using: stacked into the group you are in, it goes into another group, or
+  // beside yours when there is no other (the chat keeps the spot you gave it)
+  const using = dock.activeGroup;
+  if (!dockQuiet && id !== 'chat' && position && position.direction === 'within' && using && position.referencePanel.group === using) {
+    const other = dock.groups.find((g) => g !== using && !g.panels.some((x) => x.id === 'chat' || x.id.startsWith('chat:')))
+      || dock.groups.find((g) => g !== using);
+    position = other ? { referenceGroup: other, direction: 'within' } : { referencePanel: position.referencePanel, direction: 'right' };
+  }
   const widths = groupWidths();
   const p = dock.addPanel({ id, component: id, title: DOCK_TITLES[id], ...position ? { position } : {} });
   keepWidths(widths); // its room comes from the widest panel
