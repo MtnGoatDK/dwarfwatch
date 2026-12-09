@@ -187,7 +187,10 @@ from its file checkpoints in `~/.claude/file-history/<session>/`, filed under ea
 came from. In print mode the CLI only keeps and restores those copies with
 `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`, so Dwarfwatch starts every session with it; without it the
 answer is "File rewinding is not enabled." That variable and `rewind_files` are what the Agent SDK uses, not
-documented on their own. Names you give, and archived sessions, are kept in
+documented on their own. Sessions also get the CLI's Artifact tools (`Artifact`, `ArtifactComments`,
+`ArtifactData`: create, edit and read claude.ai artifacts), which print mode leaves off unless
+`CLAUDE_CODE_ARTIFACT` is set, so Dwarfwatch sets it to `1` (an explicit `0` in its environment is kept). The
+docs say only that print mode has them off by default; the variable was found in the CLI (2.1.314). Names you give, and archived sessions, are kept in
 `session-names.json` and `archived-sessions.json` next to the roster.
 
 Before a session starts, the server checks the CLI (`/api/cli`): `claude --version` and

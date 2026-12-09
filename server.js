@@ -882,10 +882,15 @@ const drivers = new Map(); // session id -> driver
 // sessions Dwarfwatch starts, which use your CLI login.
 // File checkpointing is on, as in the Claude app: the CLI keeps a copy of each file before Claude changes
 // it, so a rewind can put the files back. In print mode it does that only when asked to.
+// Artifacts are on, as in an interactive CLI: the CLI's Artifact tools (Artifact, ArtifactComments,
+// ArtifactData) are off by default in print/SDK mode unless CLAUDE_CODE_ARTIFACT is set (seen in 2.1.314; not
+// in the docs, which only say print mode is off by default). An explicit CLAUDE_CODE_ARTIFACT=0 is kept, and
+// the enableArtifact setting, CLAUDE_CODE_DISABLE_ARTIFACT and a deny rule still turn them off.
 function driverEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!process.env.CLAUDECODE || k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
   env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = 'true';
+  if (env.CLAUDE_CODE_ARTIFACT === undefined) env.CLAUDE_CODE_ARTIFACT = '1';
   return env;
 }
 
