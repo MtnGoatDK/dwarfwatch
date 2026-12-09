@@ -266,7 +266,7 @@ shown moves to its neighbour, or closes the chat with the last. A tab has its pr
 along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per
 window, at most 12 (the oldest one not shown goes). Drag a tab along the strip to put it in another place.
 
-In the Dwarfwatch window, **⧉** in the chat's header moves the conversation shown to a **Chat panel of its own**, next
+In the Dwarfwatch window, **Open in its own panel** in the chat's **Session ▾** menu moves the conversation shown to a **Chat panel of its own**, next
 to the Chat panel (or drag its tab out of the strip onto the panels: it lands where you drop it, beside a panel
 or stacked with it, like a panel's tab), so you can keep two or more side by side, stacked or wherever you drag them; the Chat
 panel goes on with its next tab. Each such panel shows one conversation, with everything the chat has
@@ -291,7 +291,7 @@ background** shows above the box, as Ctrl+B does in the terminal: what Claude wa
 the background, and Claude carries on (or ends its turn) without it. It then shows with the background tasks.
 
 The chat's header keeps to a few buttons: **Changes**, the **Session ▾** menu (Context, MCP servers and
-Rules, then Fork, Open in Claude and End session), **⧉**, **◨** and **✕**; the text size is in ⚙ Settings.
+Rules, then Open in its own panel, Fork, Open in Claude and End session), **◨** and **✕**; the text size is in ⚙ Settings.
 Under the session's name, after its state, a session Dwarfwatch runs shows how much context it has (the same
 number as on its tunnel sign) and, when one failed to connect, how many MCP servers failed, in red: a click on
 either opens that view. When the panel is too narrow for the buttons, they go on a second row. A view in the

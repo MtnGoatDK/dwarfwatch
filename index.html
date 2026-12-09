@@ -426,8 +426,13 @@
     font: 12px/1.4 system-ui, sans-serif; cursor: pointer; opacity: 0;
   }
   .mini-pedit[hidden], .mini-pname[hidden], .mini-pact[hidden], .mini-pacts[hidden] { display: none; }
-  .mini-pacts { flex: none; display: inline-flex; gap: 2px; margin-left: auto; opacity: 0; }
-  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { opacity: 1; }
+  /* over the end of the line while you point at it (or tab to them), taking no room from the name otherwise */
+  .mini-phead { position: relative; }
+  .mini-pacts {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 2px;
+    padding-left: 6px; background: #120e0b; box-shadow: -14px 0 10px -4px #120e0b; opacity: 0; pointer-events: none;
+  }
+  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { opacity: 1; pointer-events: auto; }
   .mini-pact { padding: 1px 6px; border: 0; border-radius: 4px; background: #241b14; color: #b3a594; font: 11.5px/1.4 system-ui, sans-serif; cursor: pointer; }
   .mini-pact:hover, .mini-pact:focus-visible { background: #3a2e24; color: #f3e9dc; outline: none; }
   .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
@@ -687,7 +692,7 @@
      instead of squeezing the title and its status under them */
   .chat .tv-head { flex-wrap: wrap; row-gap: 6px; }
   .chat .tv-close { margin-left: auto; }
-  .ch-title { flex: 1 1 160px; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .ch-title { flex: 1 1 110px; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
   .ch-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-state { flex: none; color: #b3a594; white-space: nowrap; }
   .ch-state[data-k="busy"] { color: #8fc0ff; }
@@ -859,9 +864,8 @@
   body.chatonly > :not(.tavern.chat) { display: none !important; }
   body.chatonly { margin: 0; padding: 0 !important; height: 100vh; overflow: hidden; background: #17120e; }
   body.chatonly .tavern.chat.docked { position: fixed; inset: 0; width: auto; border-left: 0; box-shadow: none; }
-  body.chatonly .ch-grip, body.chatonly .ch-dock, body.chatonly .ch-split { display: none !important; }
+  body.chatonly .ch-grip, body.chatonly .ch-dock { display: none !important; }
   body.docking .ch-dock { display: none !important; } /* in the dock the chat is always a panel: nothing to toggle */
-  .ch-split { padding: 3px 8px; }
   /* the conversations open in the chat, as tabs (shown from two on), each in its project's colour */
   .ch-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px max(8px, var(--gutter)) 0; border-bottom: 1px solid #2c231d; background: #1b1511; scrollbar-width: thin; }
   .ch-tabs[hidden] { display: none; }
@@ -1086,7 +1090,8 @@
   .ch-opts[hidden] { display: none; }
   .ch-opts + .ch-compose { border-top: 0; padding-top: 4px; }
   .ch-opt {
-    max-width: 12em; padding: 2px 4px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+    /* as wide as the choice shown, not the longest one in the list: the four fit one row at a chat's usual width */
+    field-sizing: content; max-width: 12em; padding: 2px 4px; border: 1px solid transparent; border-radius: 6px; background: transparent;
     color: #d8c9b4; font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; color-scheme: dark;
   }
   .ch-opt:hover, .ch-opt:focus-visible { border-color: #4a3a2c; background: #241b14; outline: none; }
@@ -2626,7 +2631,6 @@ const chatPanel = (() => {
       '<button type="button" class="ch-chip ch-mcpchip" hidden title="Which MCP servers failed to connect (MCP)"></button></div></div>' +
     '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
     '<button type="button" class="tv-btn ch-menu" hidden aria-haspopup="menu" aria-expanded="false" title="This session\'s context, MCP servers and rules; fork, open in Claude or end it">Session ▾</button>' +
-    '<button type="button" class="tv-btn ch-split" hidden title="Open this conversation in a Chat panel of its own, to keep it beside another">⧉</button>' +
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
@@ -2778,7 +2782,6 @@ const chatPanel = (() => {
   for (const sel of el.querySelectorAll('.ch-opt')) sel.addEventListener('change', () => changeSetting(sel));
   $('.tv-close', el).addEventListener('click', () => closeChat());
   $('.ch-dock', el).addEventListener('click', () => setChatDock(!chatDock));
-  $('.ch-split', el).addEventListener('click', () => splitChat());
   // Resizing measures in screen pixels: in the overlay app the window itself moves as it widens, which
   // would throw off positions measured inside the page.
   const grip = $('.ch-grip', el);
@@ -2974,6 +2977,8 @@ function toggleSessionMenu() {
       view('Rules', 'rules', "This session's permission rules: what Claude may do without asking, must ask about, or may not do"));
   }
   const acts = [];
+  // (was ⧉ in the header, which then wrapped at a chat's usual width)
+  if (dockMode && !chatOnly) acts.push(item('Open in its own panel', 'Open this conversation in a Chat panel of its own, to keep it beside another', null, () => splitChat()));
   if (chat.version !== null && chat.version >= 0) { // once there is a transcript to copy
     acts.push(item('Fork', 'Start a copy of this session here, with all of it so far; this one stays as it is', null, () => forkSession({}, btn)));
   }
@@ -3110,7 +3115,6 @@ function endChatTabDrag() {
 
 function paintChatTabs() {
   const strip = $('.ch-tabs', chatPanel);
-  $('.ch-split', chatPanel).hidden = !dockMode || chatOnly || !chat.id;
   if (chatOnly) { strip.hidden = true; return; }
   if (chatTabDrag) return; // not while a tab is being dragged: it would vanish from under the pointer
   strip.hidden = chatTabs.length < 2 || !chat.id;
@@ -3241,7 +3245,7 @@ function paintChatHead() {
   // the Session menu, when it has something in it (see toggleSessionMenu)
   paintFootActions();
   const menu = $('.ch-menu', chatPanel);
-  menu.hidden = !(running || (s && s.openable) || (chat.version !== null && chat.version >= 0));
+  menu.hidden = !((dockMode && !chatOnly) || running || (s && s.openable) || (chat.version !== null && chat.version >= 0));
   if (menu.hidden) closeSessionMenu();
   // the context sent with the latest model call: the same number as on the tunnel sign
   const ctxTokens = running && s && s.tokens ? s.tokens.context || 0 : 0;

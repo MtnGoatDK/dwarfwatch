@@ -248,9 +248,9 @@ test('overlay: the chat header: Changes, the Session menu, and the context and f
     paintChatHead();
     const ended = [...head.querySelectorAll('.ch-changes, .ch-chip')].every((b) => b.hidden);
     return { shown, chips, items, focused, closed, ended };`);
-  assert.deepEqual(r.shown, ['Changes', 'Session ▾', '⧉', '▣', '✕']);
+  assert.deepEqual(r.shown, ['Changes', 'Session ▾', '▣', '✕'], '⧉ is in the Session menu, so the header fits one row');
   assert.deepEqual(r.chips, ['123k context', '⚠ 2 MCP failed']);
-  assert.deepEqual(r.items, ['Context', 'MCP servers', 'Rules', 'Fork', 'End session']);
+  assert.deepEqual(r.items, ['Context', 'MCP servers', 'Rules', 'Open in its own panel', 'Fork', 'End session']);
   assert.equal(r.focused, true, 'the menu opens with its first item focused');
   assert.equal(r.closed, true, 'Esc closes the menu, not the chat');
   assert.equal(r.ended, true, 'an ended session has no Changes and no context or MCP links');
