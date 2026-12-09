@@ -177,12 +177,15 @@ test('overlay: ready-made layouts, and a lone panel\'s tab bar that shows at its
     await new Promise((d) => setTimeout(d, 250)); // its fade out, the layout just made
     const atRest = op();
     revealTabBar(r.left + 40, r.top + 2);
-    await new Promise((d) => setTimeout(d, 250));
+    await new Promise((d) => setTimeout(d, 100));
+    const passing = op(); // not yet: passing through the edge does not bring it
+    await new Promise((d) => setTimeout(d, 450));
     const atEdge = op();
     revealTabBar(r.left + 40, r.top + 150);
-    return { solo: g.element.classList.contains('dw-solo'), atRest, atEdge };`);
+    return { solo: g.element.classList.contains('dw-solo'), atRest, passing, atEdge };`);
   assert.equal(tab.solo, true);
   assert.equal(tab.atRest, '0');
+  assert.equal(tab.passing, '0');
   assert.equal(tab.atEdge, '1');
   noErrors();
 });

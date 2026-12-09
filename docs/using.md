@@ -83,7 +83,8 @@ tab has one, dim until you point at it), and right-click a tab to maximize it. A
 it belongs, but never over the one you are using: rather into another group, or beside it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
 ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. A panel alone in its
-group shows no tab bar, so it shows only its own header: point at its top edge and its tab appears over it,
+group shows no tab bar, so it shows only its own header: hold the pointer at its top edge a moment and its tab
+appears over it (passing over the edge, say on the way to a chat's tabs, doesn't bring it),
 to drag or close it (and it shows on every panel while you drag one). A group with more panels keeps its tabs,
 to switch between them. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
@@ -260,7 +261,7 @@ and sessions Dwarfwatch runs do from this version on. For a message from before 
 can't be put back. Only files Claude changed with its own tools (Edit, Write and the like) are kept, not what
 a shell command changed.
 
-Each conversation you open gets a **tab** under the chat's title (the strip shows from two on), next to the
+Each conversation you open gets a **tab** above the chat's header (the strip shows from two on), next to the
 one you were reading: a click shows it again, its **✕** (or a middle click) closes it, and closing the one
 shown moves to its neighbour, or closes the chat with the last. A tab has its project's colour, as a line
 along its top and its dot, and the dot turns green while that session needs you. The tabs are kept per

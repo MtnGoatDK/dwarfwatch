@@ -867,7 +867,7 @@
   body.chatonly .ch-grip, body.chatonly .ch-dock { display: none !important; }
   body.docking .ch-dock { display: none !important; } /* in the dock the chat is always a panel: nothing to toggle */
   /* the conversations open in the chat, as tabs (shown from two on), each in its project's colour */
-  .ch-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px max(8px, var(--gutter)) 0; border-bottom: 1px solid #2c231d; background: #1b1511; scrollbar-width: thin; }
+  .ch-tabs { flex: none; display: flex; gap: 2px; overflow-x: auto; padding: 4px 8px 0; border-bottom: 1px solid #3a2e24; background: #120e0b; scrollbar-width: thin; }
   .ch-tabs[hidden] { display: none; }
   .ch-tab {
     --pc: #8a7d6e;
@@ -877,7 +877,7 @@
   }
   .ch-tab:hover { background: #241b14; color: #f3e9dc; }
   /* (a name needs room to be read: past that the strip scrolls, the open one whole) */
-  .ch-tab[aria-selected="true"] { flex-shrink: 0; background: #17120e; border-color: #2c231d; color: #f3e9dc; margin-bottom: -1px; padding-bottom: 6px; }
+  .ch-tab[aria-selected="true"] { flex-shrink: 0; background: #1b1511; border-color: #3a2e24; color: #f3e9dc; margin-bottom: -1px; padding-bottom: 6px; }
   .ch-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); }
   .ch-tab[data-state="ready"] .ch-tab-dot { background: #3ddc97; box-shadow: 0 0 0 2px rgba(61, 220, 151, .25); }
   .ch-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2623,6 +2623,8 @@ const chatPanel = (() => {
   el.setAttribute('role', 'dialog');
   el.innerHTML = '<div class="ch-grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the chat"' +
     ' title="Drag to resize · double-click for the default width"></div>' +
+    // the conversations open here, as tabs above the header of the one shown (from two on)
+    '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     // the header: the name, and under or beside it what state the session is in, with its context and any failed
     // MCP servers as links to those views. Then only Changes, the Session menu (the other views, Fork, Open in
     // Claude, End) and what places the panel: the text size is in Settings.
@@ -2633,7 +2635,6 @@ const chatPanel = (() => {
     '<button type="button" class="tv-btn ch-menu" hidden aria-haspopup="menu" aria-expanded="false" title="This session\'s context, MCP servers and rules; fork, open in Claude or end it">Session ▾</button>' +
     '<button type="button" class="tv-btn ch-dock"></button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
-    '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
     '<div class="ch-sideview" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
@@ -7249,6 +7250,8 @@ const DOCK_LIST_W = 300;                    // the list's width when it is added
 // A panel alone in its group hides its tab bar until the pointer comes to the group's top edge (see
 // revealTabBar), so nothing needs locking to look clean; groups with more panels keep their tabs, to switch.
 const REVEAL_EDGE = 8;   // px from a lone panel's top that bring its tab bar
+const REVEAL_DELAY_MS = 250; // how long the pointer stays there first: passing through (from the bar above, to a
+                             // panel's own tabs or header) does not bring it
 let revealed = null;      // the group whose tab bar shows now
 // --- chat panels: more conversations at once ------------------------------------------
 // The Chat panel shows one conversation at a time (with tabs); ⧉ in its header moves the one shown to a Chat
@@ -7535,10 +7538,24 @@ function revealTabBar(x, y) {
     const reach = g === revealed && bar ? bar.offsetHeight + 2 : REVEAL_EDGE;
     if (y - r.top <= reach) hit = g;
   }
-  if (hit === revealed) return;
+  if (hit === revealed) { clearTimeout(revealTimer); revealWant = null; return; }
+  if (hit && !revealed) { // shown once the pointer stays (no move is needed for that)
+    if (revealWant === hit) return;
+    revealWant = hit;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => { revealWant = null; setRevealed(hit); }, REVEAL_DELAY_MS);
+    return;
+  }
+  clearTimeout(revealTimer);
+  revealWant = null;
+  setRevealed(hit);
+}
+let revealTimer = 0, revealWant = null;
+function setRevealed(g) {
+  if (g && !dock.groups.includes(g)) g = null; // gone meanwhile
   if (revealed) revealed.element.classList.remove('dw-reveal');
-  revealed = hit;
-  if (hit) hit.element.classList.add('dw-reveal');
+  revealed = g;
+  if (g) g.element.classList.add('dw-reveal');
   placeEditor();
   placeChatFloats();
 }
