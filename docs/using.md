@@ -49,7 +49,7 @@ are going without walking, and clouds, smoke and swings stand still.
 ## The page and the pop-out
 
 Run from source, the page is at <http://localhost:4777>. It lists the sessions as cards under the mine, in
-three lanes: needs your input, working, finished. Each card has a **Chat** button, and desktop-app sessions
+three lanes: needs you, working, finished. Each card has a **Chat** button, and desktop-app sessions
 an **Open in Claude** button. **Pop out** puts the mine in a small always-on-top window (Chrome and Edge's
 Document Picture-in-Picture). On the page, **N** opens the session that has waited longest for your input,
 like the overlay's hotkey (see [below](#the-overlay-app)).
@@ -72,7 +72,7 @@ The app starts the server itself if nothing is running on the port, and ends whe
 the next time, it opens the ones that were open then. Each window remembers where you put it.
 
 The window's views are panels you arrange like an editor's tool windows: **Mine**, **Sessions** (the list below),
-**Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **File** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
+**Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **Diff**, **Editor** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab, and
 right-click a tab to maximize it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
@@ -103,25 +103,26 @@ git knows (tracked, and new ones it doesn't ignore; outside git, a walk that ski
 says changed since the last commit, marked **M** (modified), **A** (added), **D** (deleted), **R** (renamed)
 or **!** (a conflict). **Find a file** lists the files whose path contains what you type.
 
-In the Dwarfwatch window, a click on a file opens it in the **File** panel, stacked with the mine: that is
+In the Dwarfwatch window, a click on a file opens it in the **Editor** panel, stacked with the mine: that is
 [MRAkdown](https://github.com/MtnGoatDK/MRAkdown), run inside the app, so the file opens as a page you can
 read and edit. Markdown reads as it looks, and edits as it looks or as source; JSON, XML and CSV show as
 trees and tables; other text and code are coloured by language. Each file you open gets a tab there, and
 MRAkdown's toolbar has its views and comparing with git. It looks like Dwarfwatch (dark, amber accent),
 whatever theme the MRAkdown app uses; its ⚙ keeps only its keyboard shortcuts (kept apart from the MRAkdown
-app's), and how it saves is under **Files** in Dwarfwatch's [⚙ Settings](#settings): **Save automatically**,
+app's), and how it saves is under **Editor** in Dwarfwatch's [⚙ Settings](#settings): **Save automatically**,
 and what happens when a file you're editing changes on disk (**Ask me**, **Keep mine** or **Take new**; a
 session editing the file counts). Its own folder panel is left out: the Folder panel picks the files. It follows changes made on disk,
 a session's edits included, without losing yours. It saves when you choose, or automatically if you turn
 that on. Closing the panel, or the window, with edits not saved asks first (Save,
-Don't save, Cancel); Cancel keeps it open. **File** under **Layout** opens or closes it. Opening a folder in it
+Don't save, Cancel); Cancel keeps it open. **Editor** under **Layout** opens or closes it. Opening a folder in it
 also makes it the MRAkdown app's last folder.
 
-A changed file's mark in the Folder panel (**M**, **A**, ...) opens what changed since the last commit in a
-**Diff** panel instead; its **File** button shows the file as it is, and **✎** opens it in the File panel.
+A changed file's mark in the Folder panel (**M**, **A**, ...) opens what changed since the last commit in the
+**Diff** panel instead (its tab says "Diff: name"); **Whole file** there shows the file as it is now, and
+**✎** opens it in the Editor. **Diff** under **Layout** opens it again with the file you last picked.
 
-In a `?overlay=1` browser tab, without the app, a click on a file opens that view (titled with the file's
-name): for a changed file what changed (**Diff**), else the file as it is (**File**), its code coloured
+In a `?overlay=1` browser tab, without the app, a click on a file opens the Diff panel: for a changed file
+what changed (**Diff**), else the whole file (titled with its name), its code coloured
 by language (C#, JavaScript, TypeScript, Python, JSON, XML and project files, YAML, SQL, Markdown and more;
 files over 400 KB show plain). A deleted file shows how it was.
 
@@ -160,8 +161,8 @@ input (9+ above nine; none when nothing waits). The window title says it too, fo
 opens the session that has waited longest for your input, where it runs: a session Dwarfwatch runs opens at
 its chat in the Dwarfwatch window with **Allow** (or the question's first option) ready for the keyboard, a
 Claude desktop app session opens in Claude. Press it again within 10 seconds for the next one; a note under
-the bar says which one of how many it is, or that nothing needs you. Sessions that just finished ("Waiting
-for you") are left out. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
+the bar says which one of how many it is, or that nothing needs you. Finished sessions (their turn done,
+nothing asked) are left out. To use another key, or none, use [⚙ Settings](#settings); it applies at once. (It is kept as
 `"Hotkey"` in `%LOCALAPPDATA%\Dwarfwatch\overlay.json`, which can also be edited while Dwarfwatch is
 closed.) If another app already has the key when Dwarfwatch starts, Dwarfwatch says so.
 
@@ -206,8 +207,9 @@ panel, for example) show under its line, and so do charts and diagrams Claude dr
 (`show_widget`), live, in a sandboxed frame; a `sendPrompt` button in one puts its text in the message box.
 Screenshots from driving a browser or the desktop stay folded with the calls around them. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
-desktop-app sessions have **Open in Claude** in the **Session ▾** menu to reply there. Finished sessions can be read too:
-pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
+desktop-app sessions have **Open in Claude** under the conversation (and in the **Session ▾** menu) to reply
+there. Closed sessions can be read too: pick one in **＋ New session**'s list or the ledger; **Continue here**
+at the bottom starts it again.
 
 A tool call Claude Code refused without asking you (the auto mode classifier, or a built-in safety check)
 shows as **Refused** in amber, with by whom and why (such as "Refused by the auto mode classifier: Production
@@ -336,7 +338,7 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End session** in the Session menu stops the session (continue it later from the same panel or from New session);
   while Claude works or messages wait their turn, the first click asks, and a second one ends it;
-- a message you send while Claude works waits its turn: it shows faded above the box, marked **Waiting**,
+- a message you send while Claude works waits its turn: it shows faded above the box, marked **Queued**,
   till Claude gets to it. **Send now** sends it at once: Claude stops what it is doing (or moves it to the
   background) and takes the message. **Edit** takes it back into the box to change and send again, **✕**
   drops it; once Claude has started on it, it can't be taken back. Pictures sent with it are not put back:
@@ -387,12 +389,17 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
   title (see [How it works](how-it-works.md#sessions-dwarfwatch-runs)). A continued session keeps the
   title the Claude app gave it.
 
-Sessions open in the desktop app or a terminal belong to that process and stay read-only here; they have
-**Open in Claude** instead.
+Sessions open in the desktop app or a terminal belong to that process and stay read-only here. Under the
+conversation, **Open in Claude** (desktop-app sessions) opens them there to reply, and **Fork here** starts a
+copy here to type into.
+
+A session's state reads the same everywhere (its card, the list, the chat's header): **Needs you** (it asked
+you something), **Working**, **Finished** (its turn is done, nothing asked), **Ended** (a session Dwarfwatch ran
+that you or it stopped) and **Closed** (not running anywhere; **Continue here** picks it up).
 
 The sessions Dwarfwatch runs end when it stops (closing or updating the overlay app, a crash), but they
 come back on its next start, with the model, effort, permission mode and thinking budget they had. One that was in the
-middle of a turn says so in the chat, with a **Continue** button; it is not continued by itself, since the
+middle of a turn says so in the chat, with a **Resume turn** button; it is not continued by itself, since the
 turn may have been cut off halfway through a command (Claude runs that command again when you continue,
 asking first as usual). Sessions you **End**, ones that stopped by themselves, and ones you have since
 opened in the Claude app are not resumed.
@@ -453,8 +460,8 @@ them):
 - **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
   them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
 - **Chat**: the text size, and on the full page and in the pop-out, docked at the side or over the mine.
-- **Files** (the Dwarfwatch window): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
-  what happens when a file you're editing changes on disk. They apply to an open File panel at once.
+- **Editor** (the Dwarfwatch window): how the [Editor panel](#the-folder-panel) saves: **Save automatically**, and
+  what happens when a file you're editing changes on disk. They apply to an open Editor at once.
 - **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch
   keeps its data.
 

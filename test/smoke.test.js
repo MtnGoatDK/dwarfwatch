@@ -149,7 +149,7 @@ test('overlay: the dock starts with the mine, without errors', opts, async () =>
 
 test('overlay: every view in the Layout menu opens a panel with its name, and closes again', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
-  const views = { Sessions: 'list', Ledger: 'ledger', Crew: 'crew', Folder: 'folder', Usage: 'usage' };
+  const views = { Sessions: 'list', Ledger: 'ledger', Crew: 'crew', Folder: 'folder', Usage: 'usage', Diff: 'file' };
   const items = await page('document.querySelector(".ov-layout").click(); const t = [...document.querySelectorAll(".dock-item")].map((b) => b.textContent.replace("✓", "")); closeDockMenu(); return t;');
   for (const name of ['Mine', 'Chat', ...Object.keys(views), 'Mine alone', 'Sessions alone', 'Sessions beside the mine']) assert.ok(items.includes(name), `the menu has ${name}`);
   for (const [name, id] of Object.entries(views)) {
@@ -441,6 +441,30 @@ test('overlay: the bar says when the server is gone, and End session asks first 
   assert.deepEqual(r.off, { flag: 'true', count: 'No server' });
   assert.equal(r.back, 'false');
   assert.deepEqual(r.asked, { text: 'End it? Claude stops mid-turn', open: true }, 'the first click asks, the menu stays');
+  noErrors();
+});
+
+test('overlay: one name per state, and a read-only session says where to reply, with a copy to type into', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    sessionsById.set('${ID(15)}', { id: '${ID(15)}', name: 'Fifteenth', cwd: '', openable: true, status: 'done' });
+    openChat('${ID(15)}');
+    await new Promise((d) => setTimeout(d, 150));
+    chat.version = 2;
+    const look = (c) => {
+      chat.control = c; paintChatHead(); renderControl(c);
+      const shown = (sel) => !document.querySelector(sel).hidden;
+      return { state: document.querySelector('.ch-state').textContent, text: document.querySelector('.ch-foot-text').textContent,
+        open: shown('.ch-footopen'), fork: shown('.ch-footfork'), cont: shown('.ch-continue') };
+    };
+    const elsewhere = look({ driven: false, canSend: false });
+    const driven = look({ driven: true, canSend: true, busy: false });
+    sessionsById.delete('${ID(15)}');
+    const closed = look({ driven: false, canSend: false, closed: true });
+    return { elsewhere, driven, closed };`);
+  assert.deepEqual(r.elsewhere, { state: 'Finished', text: 'Read-only: this session is open in the Claude app.', open: true, fork: true, cont: false });
+  assert.equal(r.driven.state, 'Finished', 'a turn done is Finished, as on its card (not "Waiting for you")');
+  assert.deepEqual(r.closed, { state: 'Closed', text: 'This session is closed. Continue it here to reply.', open: false, fork: false, cont: true });
   noErrors();
 });
 

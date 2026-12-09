@@ -2395,7 +2395,7 @@
           tip: `${nameOf(lead)}${w ? ` · level ${w.level}` : ''}\n${s.name}\nLead · ${shortModel(s.model)} · ${TIER_NAMES[p.tier]} pickaxe (${priceText(p)})\n` +
             (w ? `${w.xp - w.levelAt} of ${w.nextAt - w.levelAt} XP to level ${w.level + 1} · ${w.xp} XP over ${w.sessions} session${w.sessions === 1 ? '' : 's'}\n` : '') +
             tokenLine(G.galleries.get(s.id)) + '\n' +
-            ({ ready: 'Asked you something', done: 'Finished', busy: stepText(s.activity) })[stateOf(s)] +
+            ({ ready: 'Needs you', done: 'Finished', busy: stepText(s.activity) })[stateOf(s)] +
             '\nClick to read its conversation',
         });
       }

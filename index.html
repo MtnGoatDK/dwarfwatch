@@ -267,7 +267,7 @@
   .fv-row[data-st="renamed"] .fv-name, .fv-st[data-st="renamed"] { color: #6ea8fe; }
   .fv-note { margin: 0; padding: 10px 12px; color: #8a7d6e; }
   .fv-note[hidden] { display: none; }
-  /* the File panel: one file, as it is or what changed since the last commit */
+  /* the Diff panel: one file, what changed since the last commit or the whole file */
   .fl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ffe9b8; font-weight: 600; }
   .fl-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b5f52; font-size: 11px; direction: rtl; text-align: left; }
   .fl-stat { flex: none; font: 11px ui-monospace, "Cascadia Mono", Consolas, monospace; color: #8a7d6e; }
@@ -293,7 +293,7 @@
   .fl-text .hljs-strong { font-weight: 700; }
   .fl-text .hljs-addition { color: #aff5b4; background-color: #033a16; }
   .fl-text .hljs-deletion { color: #ffdcd7; background-color: #67060c; }
-  /* the File panel in the app (the editor): MRAkdown in a frame that floats over the panel (so moving or closing the panel never
+  /* the Editor panel in the app: MRAkdown in a frame that floats over the panel (so moving or closing the panel never
      reloads it), served by the overlay app */
   .ed-pane { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; background: #17120e; }
   .ed-note { max-width: 360px; margin: 0; color: #8a7d6e; font: 12.5px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: center; }
@@ -1194,7 +1194,7 @@
   .ch-archive { margin-left: 4px; padding: 2px 10px; }
   .ch-recent h4 { margin: 10px 0 2px; padding: 0 8px; color: #ffe9b8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-age { color: #8a7d6e; font-size: 12px; white-space: nowrap; }
-  .ch-state[data-k="ended"] { color: #8a7d6e; }
+  .ch-state[data-k="ended"], .ch-state[data-k="closed"] { color: #8a7d6e; }
   .ch-foot { flex: none; padding: 5px 12px; border-top: 1px solid #2c231d; color: #8a7d6e; background: #1b1511; font-size: 11px; text-align: center; }
   .ch-foot[hidden] { display: none; }
   .ch-continue { margin-left: 6px; padding: 2px 10px; }
@@ -1307,7 +1307,7 @@
   </p>
   <div class="usage" id="usage" hidden></div>
   <div id="mine" class="mine-wrap" role="img"
-       aria-label="Mine scene: each session is a dwarf digging its own tunnel; dwarves waiting on the surface need your input">
+       aria-label="Mine scene: each session is a dwarf digging its own tunnel; dwarves waiting on the surface need you">
     <canvas></canvas>
     <div class="tip" hidden></div>
   </div>
@@ -1318,7 +1318,7 @@
   <p id="live" class="sr-only" aria-live="polite"></p>
 
   <section id="ready">
-    <h2>Needs your input <span class="count">0</span></h2>
+    <h2>Needs you <span class="count">0</span></h2>
     <p class="hint">No session has asked you anything.</p>
     <div class="grid"></div>
   </section>
@@ -1480,7 +1480,7 @@ function renderCard(el, s, now, contextWindow) {
   const cwd = $('.cwd', el);
   set(cwd, '‎' + s.cwd); // LRM keeps the path readable inside the rtl-ellipsis box
   cwd.title = s.cwd;
-  set($('.pill', el), state === 'busy' ? 'Working' : state === 'done' ? 'Finished' : 'Needs your input');
+  set($('.pill', el), state === 'busy' ? 'Working' : state === 'done' ? 'Finished' : 'Needs you');
 
   const [step, detail] = state === 'ready' ? ['Asked you something', '']
     : state === 'done' ? (s.turn ? ['Finished', 'last reply asked nothing'] : ['Idle', 'no messages yet'])
@@ -1558,17 +1558,17 @@ function render(state) {
   } else {
     summary.replaceChildren();
     const b = document.createElement('b');
-    b.textContent = nReady + ' need' + (nReady === 1 ? 's' : '') + ' your input';
+    b.textContent = nReady + ' need' + (nReady === 1 ? 's' : '') + ' you';
     summary.append(b, ` · ${nBusy} working · ${groups.done.length} finished · ${nWorkers} subagent${nWorkers === 1 ? '' : 's'} digging`);
   }
-  document.title = (nReady ? `(${nReady}) Needs input · ` : '') + 'Dwarfwatch';
+  document.title = (nReady ? `(${nReady}) Needs you · ` : '') + 'Dwarfwatch';
   // the overlay app shows it on its taskbar button (as a normal window) and in its window title
   if (appHost && nReady !== sentWaiting) { sentWaiting = nReady; appHost.postMessage({ type: 'waiting', n: nReady }); }
   renderOverlay(groups);
   lastGroups = groups;
   renderUsage(state.usage);
   followHash();
-  set($('#live'), nReady ? 'Needs your input: ' + groups.ready.map((g) => g.s.name).join(', ') : 'Nothing needs your input');
+  set($('#live'), nReady ? 'Needs you: ' + groups.ready.map((g) => g.s.name).join(', ') : 'Nothing needs you');
   setFavicon(nReady ? 'ready' : nBusy ? 'busy' : 'done');
 }
 
@@ -2352,8 +2352,8 @@ function renderMini(groups) {
 
 // --- jumping to whoever needs you ------------------------------------------------
 // The overlay app's global hotkey ({ type: 'next' } from the app) and N on the page open the session in
-// "Needs your input" that has waited longest; pressing again within JUMP_ROUND_MS moves on to the next,
-// and after the last it starts from the top. "Waiting for you" sessions (finished, nothing asked) are
+// "Needs you" that has waited longest; pressing again within JUMP_ROUND_MS moves on to the next,
+// and after the last it starts from the top. Finished sessions (their turn done, nothing asked) are
 // left out. A session Dwarfwatch runs opens in the chat (its Allow/Deny or question at the bottom), a
 // desktop-app session in Claude, anything else at its card.
 const JUMP_ROUND_MS = 10000;
@@ -2556,7 +2556,7 @@ const chatPanel = (() => {
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
         '<button type="button" class="tv-btn ch-tobg" hidden>Move to background</button>' +
         '<button type="button" class="tv-btn ch-stop" hidden title="Stop what Claude is doing now">Stop</button>' +
-        '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Continue</button></div>' +
+        '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Resume turn</button></div>' +
       '<div class="ch-btw" hidden></div>' +
       '<div class="ch-restore" hidden></div>' +
       '<div class="ch-queue" hidden></div>' +
@@ -2574,6 +2574,8 @@ const chatPanel = (() => {
         '<button type="submit" class="tv-btn primary ch-send">Send</button></form>' +
       '<div class="ch-foot"><span class="ch-foot-text"></span> ' +
         '<button type="button" class="tv-btn ch-continue" hidden title="Start this session again here, where you left it">Continue here</button> ' +
+        '<button type="button" class="tv-btn ch-footopen" hidden title="Open this session in the Claude app, to reply there">Open in Claude</button> ' +
+        '<button type="button" class="tv-btn ch-footfork" hidden title="Start a copy of it here, with all of it so far, to type into; the session itself stays as it is">Fork here</button> ' +
         '<button type="button" class="tv-btn ch-archive" hidden></button></div>' +
     '</div>' +
     '<div class="ch-drop" hidden>Drop images to attach</div>';
@@ -2619,6 +2621,8 @@ const chatPanel = (() => {
     if (out.error) chatError(out.error);
   });
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  $('.ch-footopen', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
+  $('.ch-footfork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
   $('.ch-ask', el).addEventListener('click', (e) => { if (e.target.closest('button')) chat.answering = true; }); // see renderControl
   $('.ch-changes', el).addEventListener('click', () => toggleSideView('changes'));
   $('.ch-ctxchip', el).addEventListener('click', () => toggleSideView('context'));
@@ -3126,13 +3130,14 @@ function paintChatHead() {
   chatPanel.setAttribute('aria-label', 'Conversation: ' + name);
   $('h2', chatPanel).title = (s ? s.cwd : chat.meta ? chat.meta.cwd : '') + '\nClick to rename';
   const st = $('.ch-state', chatPanel);
-  const state = c && c.driven && c.ended ? 'ended' : c && c.driven && c.pending && c.pending.length ? 'ready'
+  const state = c && c.driven && c.ended ? 'ended' : c && c.closed && !s ? 'closed' : c && c.driven && c.pending && c.pending.length ? 'ready'
     : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
   st.dataset.k = state;
-  set(st, { busy: 'Working', done: c && c.driven ? 'Waiting for you' : 'Finished', ready: 'Needs your input', ended: 'Ended' }[state]);
+  set(st, { busy: 'Working', done: 'Finished', ready: 'Needs you', ended: 'Ended', closed: 'Closed' }[state]); // the same words as the cards and the list
   const running = !!(c && c.driven && !c.ended);
   $('.ch-changes', chatPanel).hidden = !running;
   // the Session menu, when it has something in it (see toggleSessionMenu)
+  paintFootActions();
   const menu = $('.ch-menu', chatPanel);
   menu.hidden = !(running || (s && s.openable) || (chat.version !== null && chat.version >= 0));
   if (menu.hidden) closeSessionMenu();
@@ -3147,6 +3152,14 @@ function paintChatHead() {
   mcp.hidden = !failed;
   set(mcp, `⚠ ${failed} MCP failed`);
   if (!running && sideView()) showSideView(null);
+}
+// Read-only, running elsewhere: under the conversation, where to reply and a copy here to type into. Painted
+// with the head too, as Fork waits for the transcript (chat.version), which comes after the control.
+function paintFootActions() {
+  const s = sessionsById.get(chat.id), c = chat.control;
+  const elsewhere = !!c && !c.driven && !(c.closed && !s);
+  $('.ch-footopen', chatPanel).hidden = !(elsewhere && s && s.openable);
+  $('.ch-footfork', chatPanel).hidden = !(elsewhere && chat.version !== null && chat.version >= 0);
 }
 // The views that take the conversation's place: a second click on the same one goes back to the conversation.
 function toggleSideView(kind) {
@@ -3177,7 +3190,9 @@ async function loadChat() {
       if (chat.gen !== null) clearChat();
       chat.gen = data.gen;
     }
+    const first = chat.version === null;
     chat.version = data.version;
+    if (first && data.version >= 0) { paintFootActions(); paintChatHead(); } // Fork needs a transcript: shown now, not a poll later
     if (data.version === -1 && chat.control && chat.control.driven) { // started, nothing written yet
       if (!$('.ch-list', chatPanel).children.length) $('.ch-list', chatPanel).append(noteEl('Starting…'));
       chat.version = null;
@@ -3599,7 +3614,7 @@ function renderQueue(list) {
     drop.setAttribute('aria-label', "Don't send this message");
     drop.addEventListener('click', () => take(false));
     const text = q.text || (q.images ? (q.images === 1 ? 'A picture' : q.images + ' pictures') : '');
-    row.append(make('span', 'ch-queued-tag', 'Waiting'), now, edit, drop, make('div', 'ch-bubble', text));
+    row.append(make('span', 'ch-queued-tag', 'Queued'), now, edit, drop, make('div', 'ch-bubble', text));
     row.title = 'Sent while Claude works: it goes to Claude once Claude is done with what it is doing';
     return row;
   }));
@@ -3699,11 +3714,12 @@ function renderControl(c) {
   set(arch, archived ? 'Unarchive' : 'Archive');
   arch.title = archived ? 'Put it back in the list of sessions to continue' : 'Take it out of the list of sessions to continue';
   const s = sessionsById.get(chat.id);
+  paintFootActions();
   set($('.ch-foot-text', foot), driven && c.ended ? 'This session has ended.'
-    : gone ? 'Read-only: this session has finished, and its folder no longer exists.'
-    : closed ? 'This session has finished. Continue it here to reply.'
-    : s && s.openable ? 'Read-only: this session is open in the Claude app. Reply there.'
-    : 'Read-only: this session is running in a terminal or another app. Reply there.');
+    : gone ? 'Read-only: this session is closed, and its folder no longer exists.'
+    : closed ? 'This session is closed. Continue it here to reply.'
+    : s && s.openable ? 'Read-only: this session is open in the Claude app.'
+    : 'Read-only: this session is running in a terminal or another app.');
 
   // the questions: redrawn only when they change, so a half-read card does not jump
   const pending = (driven && c.pending) || [];
@@ -5661,10 +5677,10 @@ function chatSection() {
   return sec;
 }
 
-// The File panel's editing (MRAkdown, in the app): kept here and handed to it (editorSettings), instead of in
+// The Editor panel's editing (MRAkdown, in the app): kept here and handed to it (editorSettings), instead of in
 // MRAkdown's own settings, which keep only its keyboard shortcuts.
 function filesSection() {
-  const sec = stSection('Files');
+  const sec = stSection('Editor');
   const s = editorSettings();
   const auto = stCheck('Save automatically', s.autoSave, (on) => { store.set('dwarfwatch-files-autosave', on ? '1' : ''); sendEditorSettings(); });
   const autoHelp = make('p', 'sc-help', "On: edits are saved whenever you switch to another file, tab or mode. Off: a tab keeps its unsaved edits until you save them, and you're asked before they'd be lost.");
@@ -5678,7 +5694,7 @@ function filesSection() {
   disk.addEventListener('change', () => { store.set('dwarfwatch-files-diskchange', disk.value); paintHelp(); sendEditorSettings(); });
   paintHelp();
   row.append(make('span', 'st-what', 'Changed on disk while you edit'), disk);
-  sec.append(make('p', 'sc-help', 'How the File panel edits; a session editing a file you have open counts as a change on disk.'), auto, autoHelp, row, diskHelp);
+  sec.append(make('p', 'sc-help', 'How the Editor panel edits; a session editing a file you have open counts as a change on disk.'), auto, autoHelp, row, diskHelp);
   return sec;
 }
 
@@ -6088,7 +6104,7 @@ function announce(state) {
     if (appHost && !state.reporter) continue;
     chime();
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(stateOf(s) === 'done' ? 'Finished' : 'Needs your input', { body: s.name, tag: s.id });
+      new Notification(stateOf(s) === 'done' ? 'Finished' : 'Needs you', { body: s.name, tag: s.id });
     }
   }
 }
@@ -6146,7 +6162,7 @@ async function tick(gen) {
   }
   if (gen === pollGen) schedulePoll(1000);
 }
-// --- the Folder and File panels (in the dock) ----------------------------------------
+// --- the Folder and Diff panels (in the dock) ----------------------------------------
 // Folder: the files of the open chat's project (the git checkout its session runs in), or of a project you
 // pick, as a tree; or just what git says changed. A click on a file shows it in the File panel: what changed
 // since the last commit, or the file itself. Read only. Both follow along every few seconds while shown.
@@ -6192,11 +6208,11 @@ const folderView = (() => {
 
 const fileView = (() => {
   const el = make('section', 'fl');
-  el.setAttribute('aria-label', 'File');
+  el.setAttribute('aria-label', 'Diff');
   el.innerHTML = '<div class="fl-head"><span class="fl-name"></span><span class="fl-path"></span><span class="fl-stat"></span>' +
     '<span class="fl-modes" role="group" aria-label="Show"><button type="button" class="tv-btn" data-show="diff" title="What changed since the last commit">Diff</button>' +
-    '<button type="button" class="tv-btn" data-show="file" title="The file as it is">File</button></span>' +
-    '<button type="button" class="fv-icon fl-edit" title="Open it in the File panel, to read or edit" aria-label="Open it to edit">✎</button>' +
+    '<button type="button" class="tv-btn" data-show="file" title="The whole file, as it is now">Whole file</button></span>' +
+    '<button type="button" class="fv-icon fl-edit" title="Open it in the Editor, to read or edit" aria-label="Open it in the Editor">✎</button>' +
     '<button type="button" class="fv-icon fl-refresh" title="Load it again" aria-label="Load it again">⟳</button></div><div class="fl-body"></div>';
   for (const b of el.querySelectorAll('[data-show]')) b.addEventListener('click', () => { file.show = b.dataset.show; renderFile(); });
   $('.fl-refresh', el).addEventListener('click', () => loadFile(true));
@@ -6310,7 +6326,7 @@ function renderFolder() {
       b.append(st);
     }
     b.title = p + (c ? `\n${c.status}${c.from ? ' from ' + c.from : ''}` : '');
-    // in the app, the file opens in MRAkdown (the File panel); its change mark shows the diff (Changes)
+    // in the app, the file opens in MRAkdown (the Editor); its change mark shows the diff (Changes)
     b.addEventListener('click', () => (appHost ? openInEditor(d.root, p) : openFile(folder.at, p, c ? c.from || '' : '', c ? c.status : '')));
     rows.push(b);
   };
@@ -6349,7 +6365,7 @@ function renderFolder() {
   box.scrollTop = keep;
 }
 
-// A file in the File panel (made for it, stacked with the mine), remembered for the next start.
+// A file in the Diff panel (made for it, stacked with the mine), remembered for the next start.
 function openFile(at, p, from, status, root = folder.data ? folder.data.root : at) {
   Object.assign(file, { at, root, path: p, from, status, show: status && status !== 'added' ? 'diff' : 'file', data: null });
   store.set('dwarfwatch-file-open', JSON.stringify({ at, root, path: p, from, status }));
@@ -6360,8 +6376,8 @@ function openFile(at, p, from, status, root = folder.data ? folder.data.root : a
   for (const b of folderView.querySelectorAll('.fv-row[aria-selected]')) b.removeAttribute('aria-selected');
   renderFolder();
 }
-// The diff view's tab: the file's name (in the app, "Diff: name", as File is MRAkdown there)
-const fileTitle = (p) => (appHost ? 'Diff: ' : '') + p.slice(p.lastIndexOf('/') + 1);
+// The Diff panel's tab: "Diff: name" while it shows what changed, else the file's name (the whole file)
+const fileTitle = (p) => (file.show === 'diff' ? 'Diff: ' : '') + p.slice(p.lastIndexOf('/') + 1);
 function restoreFile() {
   let f = null;
   try { f = JSON.parse(store.get('dwarfwatch-file-open') || 'null'); } catch { /* none */ }
@@ -6402,6 +6418,8 @@ function renderFile() {
   modes.hidden = !changed;
   if (d && !changed && file.show === 'diff') file.show = 'file'; // (not while it loads)
   for (const b of modes.querySelectorAll('[data-show]')) b.setAttribute('aria-pressed', String(b.dataset.show === file.show));
+  const tab = dock && file.path && dock.getPanel('file');
+  if (tab && tab.title !== fileTitle(file.path)) tab.api.setTitle(fileTitle(file.path));
   body.replaceChildren();
   const note = (t) => body.append(make('p', 'fl-note', t));
   if (!file.path) { note('Pick a file in the Folder panel.'); return; }
@@ -6437,7 +6455,7 @@ function renderFile() {
 }
 setInterval(() => { loadFolder(); loadFile(); }, FOLDER_POLL_MS);
 
-// --- the editor: the File panel in the app ---------------------------------------------------
+// --- the editor: the Editor panel in the app -------------------------------------------------
 // MRAkdown (external/MRAkdown), served by the overlay app on a host name only its WebView knows (EditorHost.cs):
 // its tabs, edit / source / split views, JSON and CSV editing, comparing with git. It runs in a frame that
 // floats over the panel's place instead of inside it, so moving the panel doesn't reload it and closing it can
@@ -6934,9 +6952,9 @@ if (appHost) {
 // dockview (vendor/dockview-core.min.js). Each view is one element made once (the mine, the list, the chat,
 // the ledger) and its panel only holds it. The layout is remembered per kind of window (the overlay app, a
 // tab); the chat's panel comes and goes with the chat, where it last was.
-// The views' names, the same in their tabs, the Layout menu and the docs. In the app, File is MRAkdown (editor)
-// and Diff the diff view (file); without the app, the diff view is the File view.
-const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', crew: 'Crew', folder: 'Folder', file: appHost ? 'Diff' : 'File', editor: 'File', usage: 'Usage' };
+// The views' names, the same in their tabs, the Layout menu and the docs. Editor is MRAkdown (the app only);
+// Diff (id file) shows one file, what changed or the whole of it, in the app and in a browser tab alike.
+const DOCK_TITLES = { mine: 'Mine', list: 'Sessions', chat: 'Chat', ledger: 'Ledger', crew: 'Crew', folder: 'Folder', file: 'Diff', editor: 'Editor', usage: 'Usage' };
 const DOCK_KEY = 'dwarfwatch-dock-' + (appHost ? 'app' : 'tab');
 const DOCK_CHAT_KEY = DOCK_KEY + '-chat';  // where the chat's panel was: stacked with another panel, or at the right
 const DOCK_LIST_W = 300;                    // the list's width when it is added beside the mine
@@ -7352,7 +7370,13 @@ function toggleDockMenu() {
     item('Folder', !!dock.getPanel('folder'), () => toggleView('folder')),
     item('Usage', !!dock.getPanel('usage'), () => toggleView('usage')),
     ...appHost ? [item('New terminal', null, () => openTerminal())] : [],
-    ...!appHost ? [] : [item('File', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')
+    // Diff: the file you last picked in the Folder panel, or how to pick one
+    item('Diff', !!dock.getPanel('file'), () => {
+      if (dock.getPanel('file')) { toggleView('file'); return; }
+      addDockPanel('file');
+      if (file.path || restoreFile()) loadFile(true); else renderFile();
+    }),
+    ...!appHost ? [] : [item('Editor', !!dock.getPanel('editor'), () => (dock.getPanel('editor') ? toggleView('editor')
       : openInEditor(file.path ? file.root || file.at : folder.data ? folder.data.root : '', file.path || null)))],
     make('div', 'dock-mhead', 'Layouts'),
     item('Mine alone', null, () => applyPreset('mine')),
