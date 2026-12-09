@@ -209,6 +209,41 @@ the terminal shows goes to Claude when it reads it, so don't read secrets there 
 Claude desktop app don't get them: Dwarfwatch can only add tools to sessions it starts or continues. They work
 while the Dwarfwatch window is open (the terminals are in it); set `DWARFWATCH_TERMINAL_TOOLS=0` to leave them out.
 
+### The Browser panel
+
+Sessions Dwarfwatch runs can use a web browser you watch live: a **Browser** panel in the Dwarfwatch window, one
+per session, named after it. It opens, stacked with the mine, the first time that session's Claude uses one of
+its browser tools, and you can use it yourself too: type an address in its bar (Enter), and use **←**, **→** and
+**⟳**. The page in it is a real browser (the app's WebView2), so you can click, scroll and sign in.
+
+The tools are **browser_navigate** (open an address, or go back, forward or reload), **browser_read** (the page's
+text, and what can be clicked or typed in, each with a ref such as `e12`), **browser_screenshot** (a picture of
+what the panel shows), **browser_click** (an element by its ref, or a point of a screenshot), **browser_type**
+(text into a field, emptying it first or pressing Enter after if asked), **browser_key** (Enter, Tab, Escape,
+arrows, or ctrl+a and the like), **browser_scroll** and **browser_wait** (for some text to show, or a while).
+While Claude works in it, a line under the address bar says what it is doing. As with the terminal tools, your
+permission mode decides whether Claude asks before each one, and they work while the Dwarfwatch window is open.
+
+What it can do is kept small:
+
+- **Sites**: the first time Claude wants a site (by opening an address, or by a click that leads to another site),
+  the panel asks: **Allow once** (while Claude stays on that site), **Always for this session**, or **No**. Its
+  tool waits for your answer, up to five minutes. A site is its host and port, so `localhost:3000` and
+  `localhost:5173` are asked about apart. What you open yourself, in its address bar or by clicking, is allowed
+  while you are on it.
+- **Only http and https**, and never Dwarfwatch itself (its own address is refused, from pages too).
+- **Downloads are blocked**, and so are requests for the camera, microphone, location, notifications and the like.
+- **A new window** a page opens comes up in the same panel, through the same checks.
+- **Alerts and confirm boxes** are answered at once (OK) and told to Claude with its next answer.
+- It has **its own profile** (cookies, sign-ins, history) in `Browser` in Dwarfwatch's data folder, apart from
+  the Dwarfwatch window's, kept between starts. Whatever is on a page Claude reads or takes a picture of goes to
+  Claude, so think before signing in to something there.
+
+The app's browser is drawn on top of the page, so while a menu, Settings or a dragged tab would be under it, it
+steps aside, and the panel shows the page's title instead. Reloading the Dwarfwatch page closes the browsers; their
+panels open them again at the pages they were on. Settings → Chat → **Let Claude use a browser** turns the tools
+off (a session asking then hears they are off).
+
 ## Reading a session's conversation
 
 **Click a dwarf or a sign** to read that session's conversation over the mine: your prompts, Claude's
@@ -482,7 +517,7 @@ hours as you set them. **Take a new reading** in the Usage panel opens it at the
 - **Jump hotkey** (the overlay app): **Change** and press the new keys; it works at once and is kept. A
   combination another app (or Windows) already has never reaches Dwarfwatch, so if nothing happens when
   you press one, try another. **Turn off** leaves only **N** within the page.
-- **Chat**: the text size; on the full page and in the pop-out, docked at the side or over the mine; and the
+- **Chat**: the text size; in the Dwarfwatch window, whether Claude may use a browser (the Browser panel); on the full page and in the pop-out, docked at the side or over the mine; and the
   **Context window** the cards and tunnel signs measure against (the real one is not recorded, so pick the one
   your sessions run with; by default the `CONTEXT_WINDOW` below).
 - **Editor** (the Dwarfwatch window): how the [Editor panel](#the-folder-panel) saves: **Save automatically**, and

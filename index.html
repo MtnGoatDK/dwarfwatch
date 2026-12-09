@@ -637,6 +637,21 @@
   .tv-btn:hover, .tv-btn:focus-visible { background: #3a2e24; }
   .tv-btn.primary { background: #c8962c; border-color: #c8962c; color: #2a1c05; }
   .tv-btn.primary:hover, .tv-btn.primary:focus-visible { background: #e0aa38; }
+  /* the Browser panel: its bar, a question about a site, what Claude is doing, and the place the app's view goes */
+  .web-box { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #120e0b; }
+  .web-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 4px 8px; border-bottom: 1px solid #3a2e24; background: #1b1511; }
+  .web-nav { min-width: 28px; padding: 2px 6px; }
+  .web-nav:disabled { opacity: .35; cursor: default; }
+  .web-addr { flex: 1; min-width: 60px; padding: 4px 8px; border: 1px solid #3a2e24; border-radius: 6px; background: #120e0b; color: #e8dccb; font: 12px/1.4 system-ui, sans-serif; }
+  .web-addr:focus { outline: none; border-color: #c8962c; }
+  .web-loading .web-head { box-shadow: inset 0 -2px 0 #c8962c; }
+  .web-ask { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: #3a2a10; color: #ffe9b8; font-size: 12px; }
+  .web-ask[hidden], .web-busy[hidden] { display: none; }
+  .web-asktext { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+  .web-busy { flex: none; padding: 3px 10px; background: #18222e; color: #a5d6ff; font-size: 12px; }
+  .web-busy.web-err { background: #3a2420; color: #ff9b8a; }
+  .web-view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .web-note { margin: 0; padding: 12px; max-width: 80%; color: #8a7d6e; font-size: 12px; text-align: center; overflow-wrap: anywhere; }
   .tv-close { border: 0; background: transparent; color: #b3a594; font: 16px/1 system-ui, sans-serif; padding: 4px 6px; cursor: pointer; border-radius: 4px; }
   .tv-close:hover, .tv-close:focus-visible { background: #2c231d; color: #f3e9dc; }
   .dw-tabbed > .tv-head .tv-close { display: none; }
@@ -5867,6 +5882,12 @@ function chatSection() {
   // undocked, an open chat would go over the mine, where these settings are: it closes instead. (In the
   // dock, the chat is a panel: only its text size is set here.)
   if (!dockMode) sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }));
+  if (appHost && dockMode) {
+    sec.append(stCheck('Let Claude use a browser (a Browser panel per session) in sessions Dwarfwatch runs', browserToolsOn(), (on) => {
+      store.set('dwarfwatch-browser-tools', on ? '' : 'off');
+      appHost.postMessage({ type: 'web-tools', on });
+    }));
+  }
   const win = make('select');
   win.ariaLabel = 'Context window';
   for (const [v, label] of [['', `Dwarfwatch's default (${fmtTokens(serverContextWindow)})`], ['200000', '200K'], ['1000000', '1M']]) {
@@ -7155,6 +7176,140 @@ if (chatOnly) {
   });
 }
 
+// --- the Browser panel (in the dock) ----------------------------------------------------
+// A web browser for a session Dwarfwatch runs, one per session ("web:<session>"), opened the first time its Claude
+// uses a browser tool. The page is a WebView of the app's own, laid over the panel's .web-view (BrowserPanels.cs):
+// this keeps telling the app where that is, and hides it while something of the page would be under it (a menu,
+// Settings, a tab being dragged), since the app's view is always drawn on top. Its address bar, back, forward and
+// reload are here; so is the question when Claude wants to open a site you haven't allowed.
+const webs = new Map(); // panel id -> { box, session, addr, ask, busy, view, note, back, fwd, url, placed, askReq }
+const browserToolsOn = () => store.get('dwarfwatch-browser-tools') !== 'off';
+function browserTitle(session) { const s = sessionsById.get(session); return 'Browser: ' + ((s && s.name) || 'session'); }
+function openBrowserPanel(session, focus = true) {
+  if (!dock || !session) return null;
+  const pid = 'web:' + session;
+  const have = dock.getPanel(pid);
+  if (have) { if (focus && !have.api.isVisible) have.api.setActive(); return have; }
+  // stacked with the mine, the biggest space, else beside the session's chat
+  const mine = dock.getPanel('mine'), chat = dock.getPanel('chat:' + session) || dock.getPanel('chat');
+  const position = mine ? { referencePanel: mine, direction: 'within' } : chat ? { referencePanel: chat, direction: 'right' } : null;
+  return dock.addPanel({ id: pid, component: 'web', title: browserTitle(session), params: { session, url: '' }, ...position ? { position } : {} });
+}
+function makeWeb(pid, pane, params) {
+  const had = webs.get(pid);
+  if (had) { pane.append(had.box); requestAnimationFrame(placeWebs); return; } // put back by a layout: the same browser
+  const go = (to) => { if (appHost) appHost.postMessage({ type: 'web-go', id: pid, to }); };
+  const btn = (label, title, to) => {
+    const b = make('button', 'tv-btn web-nav', label);
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.disabled = to !== 'reload';
+    b.addEventListener('click', () => go(to));
+    return b;
+  };
+  const box = make('div', 'web-box'), head = make('div', 'web-head');
+  const back = btn('←', 'Back', 'back'), fwd = btn('→', 'Forward', 'forward'), reload = btn('⟳', 'Reload', 'reload');
+  const addr = make('input', 'web-addr');
+  addr.type = 'text';
+  addr.spellcheck = false;
+  addr.placeholder = 'Type a web address, then Enter';
+  addr.setAttribute('aria-label', 'Web address');
+  head.append(back, fwd, reload, addr);
+  const ask = make('div', 'web-ask'), busy = make('div', 'web-busy'), view = make('div', 'web-view');
+  ask.hidden = busy.hidden = true;
+  ask.setAttribute('role', 'alert');
+  busy.setAttribute('role', 'status');
+  const note = make('p', 'web-note', appHost ? 'Opening the browser…' : 'The browser runs in the Dwarfwatch app: open its window to use it.');
+  view.append(note);
+  box.append(head, ask, busy, view);
+  pane.append(box);
+  const w = { box, session: params.session || '', addr, ask, busy, view, note, back, fwd, url: '', placed: '', askReq: 0 };
+  webs.set(pid, w);
+  addr.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (addr.value.trim()) go(addr.value.trim()); }
+    else if (e.key === 'Escape') { addr.value = w.url; addr.blur(); }
+  });
+  addr.addEventListener('focus', () => addr.select());
+  new ResizeObserver(() => placeWebs()).observe(view);
+  if (appHost) appHost.postMessage({ type: 'web-open', id: pid, session: w.session, url: params.url || '' });
+}
+function dropWeb(pid) {
+  if (!webs.delete(pid)) return;
+  if (appHost) appHost.postMessage({ type: 'web-close', id: pid });
+}
+// Something of the page over the dock: the app's view would hide it, so the view steps aside meanwhile.
+function webCovered() {
+  return !!document.querySelector('.dock-menu') || document.body.classList.contains('dock-dragging') || !!document.querySelector('.st-dialog:not([hidden])');
+}
+function placeWebs() {
+  if (!appHost || !dock || !webs.size) return;
+  const covered = webCovered(), dpr = window.devicePixelRatio || 1;
+  for (const [pid, w] of webs) {
+    const p = dock.getPanel(pid);
+    const show = !covered && !!p && p.api.isVisible && w.view.isConnected && w.view.clientWidth > 0 && w.view.clientHeight > 0;
+    const r = w.view.getBoundingClientRect();
+    const at = show ? [Math.round(r.left * dpr), Math.round(r.top * dpr), Math.round(r.width * dpr), Math.round(r.height * dpr)] : null;
+    const key = at ? at.join(',') : 'hidden';
+    if (key === w.placed) continue;
+    w.placed = key;
+    appHost.postMessage({ type: 'web-place', id: pid, show: !!at, ...at ? { x: at[0], y: at[1], w: at[2], h: at[3] } : {} });
+  }
+}
+if (appHost && dockMode) {
+  window.addEventListener('resize', () => placeWebs());
+  // menus come and go in the body, Settings is shown and hidden, a drag marks the body
+  new MutationObserver(() => placeWebs()).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+  appHost.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m.type !== 'string' || !m.type.startsWith('web-')) return;
+    if (m.type === 'web-ensure') { openBrowserPanel(String(m.session || '')); return; }
+    const pid = String(m.id || ''), w = webs.get(pid);
+    if (!w) return;
+    const p = dock && dock.getPanel(pid);
+    if (m.type === 'web-state') {
+      if (m.error) {
+        w.busy.textContent = m.error;
+        w.busy.hidden = false;
+        w.busy.classList.add('web-err');
+        clearTimeout(w.errTimer);
+        w.errTimer = setTimeout(() => { w.busy.hidden = true; w.busy.classList.remove('web-err'); }, 6000);
+      }
+      if (typeof m.url === 'string') {
+        w.url = m.url === 'about:blank' ? '' : m.url;
+        if (document.activeElement !== w.addr) w.addr.value = w.url;
+        if (p && p.params && p.params.url !== w.url) p.api.updateParameters({ ...p.params, url: w.url }); // opened there again with the layout
+      }
+      if ('back' in m) { w.back.disabled = !m.back; w.fwd.disabled = !m.forward; }
+      if ('title' in m) w.note.textContent = m.title || w.url || 'Nothing open yet: type an address above.';
+      if ('loading' in m) w.box.classList.toggle('web-loading', !!m.loading);
+      if (p && p.title !== browserTitle(w.session)) p.api.setTitle(browserTitle(w.session));
+    }
+    if (m.type === 'web-busy' && !w.busy.classList.contains('web-err')) { w.busy.textContent = m.text || ''; w.busy.hidden = !m.text; }
+    if (m.type === 'web-ask') {
+      if (m.done) { if (w.askReq === m.req) { w.ask.hidden = true; w.askReq = 0; } return; }
+      w.askReq = m.req;
+      const answer = (label, value, title) => {
+        const b = make('button', 'tv-btn', label);
+        b.type = 'button';
+        b.title = title;
+        b.addEventListener('click', () => { appHost.postMessage({ type: 'web-answer', id: pid, req: m.req, answer: value, site: m.site }); w.ask.hidden = true; });
+        return b;
+      };
+      const say = make('span', 'web-asktext');
+      say.append('Claude wants to open ', make('b', '', String(m.site || '')));
+      say.title = String(m.url || '');
+      w.ask.replaceChildren(say,
+        answer('Allow once', 'once', 'Allow it while Claude stays on this site'),
+        answer('Always for this session', 'session', "Allow this site for the rest of this session's browsing"),
+        answer('No', 'no', "Don't open it"));
+      w.ask.hidden = false;
+      openBrowserPanel(w.session);
+      jumpNote(`${browserTitle(w.session).replace(/^Browser: /, '')}: Claude wants to open ${m.site}`);
+    }
+  });
+}
+
 // --- Claude's terminal tools -------------------------------------------------------------
 // Sessions Dwarfwatch runs get two tools (dwarfwatch-mcp.js): terminal_read and terminal_run. They reach the
 // overlay app, which asks here as { type: 'term-tool', reqId, tool, session, cwd, ... } and gets the answer back
@@ -7326,6 +7481,7 @@ function dropChatFloat(pid) {
   if (f) { f.float.remove(); chatFloats.delete(pid); }
 }
 function placeChatFloats() {
+  placeWebs(); // (called everywhere the dock moves things)
   for (const [pid, f] of chatFloats) {
     const pane = dockPanes.get(pid), p = dock && dock.getPanel(pid);
     const show = !!(pane && pane.isConnected && p && p.api.isVisible);
@@ -7365,18 +7521,24 @@ function sweepPanels() {
   if (!dock) return;
   for (const pid of [...terms.keys()]) if (!dock.getPanel(pid)) dropTerminal(pid);
   for (const pid of [...chatFloats.keys()]) if (!dock.getPanel(pid)) dropChatFloat(pid);
+  for (const pid of [...webs.keys()]) if (!dock.getPanel(pid)) dropWeb(pid);
 }
 // A layout never ends a shell or closes a conversation: the terminals and Chat panels of their own open
 // before it are put back if it leaves them out (terminals under the mine, chats beside the chat).
 function keptPanels() {
-  return dock.panels.filter((p) => p.id.startsWith('term:') || p.id.startsWith('chat:'))
-    .map((p) => ({ id: p.id, component: p.id.startsWith('term:') ? 'term' : 'chatx', title: p.title, params: p.params }));
+  return dock.panels.filter((p) => p.id.startsWith('term:') || p.id.startsWith('chat:') || p.id.startsWith('web:'))
+    .map((p) => ({ id: p.id, component: p.id.startsWith('term:') ? 'term' : p.id.startsWith('web:') ? 'web' : 'chatx', title: p.title, params: p.params }));
 }
 function putBackKept(kept) {
   let lastTerm = null;
   for (const k of kept) {
     if (dock.getPanel(k.id)) { if (k.component === 'term') lastTerm = dock.getPanel(k.id); continue; }
     const term = k.component === 'term';
+    if (k.component === 'web') { // browsers: stacked with the mine, as they open
+      const mine = dock.getPanel('mine');
+      dock.addPanel({ id: k.id, component: 'web', title: k.title, params: k.params, ...mine ? { position: { referencePanel: mine, direction: 'within' } } : {} });
+      continue;
+    }
     const ref = term ? lastTerm || dock.getPanel('mine') || dock.panels[0]
       : dock.getPanel('chat') || dock.panels.find((p) => p.id.startsWith('chat:')) || dock.getPanel('mine');
     const p = dock.addPanel({ id: k.id, component: k.component, title: k.title, params: k.params,
@@ -7399,6 +7561,9 @@ function initDock() {
       dockPanes.set(id, pane);
       if (name === 'term') { // a terminal: xterm.js in this pane, its shell in the app
         return { element: pane, init(p) { makeTerminal(id, pane, (p && p.params) || {}); } };
+      }
+      if (name === 'web') { // a browser: the app's own view, laid over this pane
+        return { element: pane, init(p) { makeWeb(id, pane, (p && p.params) || {}); } };
       }
       if (name === 'chatx') { // a chat panel: its frame floats over this pane
         new ResizeObserver(() => placeChatFloats()).observe(pane);
@@ -7438,6 +7603,7 @@ function initDock() {
     dockPanes.delete(p.id);
     if (!dockQuiet && p.id.startsWith('chat:')) dropChatFloat(p.id); // (while rearranging, see sweepPanels)
     if (!dockQuiet && p.id.startsWith('term:')) dropTerminal(p.id); // its shell ends
+    if (!dockQuiet && p.id.startsWith('web:')) dropWeb(p.id); // its browser closes
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
@@ -7788,6 +7954,8 @@ document.addEventListener('pointerdown', (e) => { if (dockMenu && !dockMenu.cont
 document.addEventListener('keydown', (e) => { if (dockMenu && e.key === 'Escape') { e.stopPropagation(); closeDockMenu(); } }, true);
 
 if (appHost) appHost.postMessage({ type: 'term-reset' }); // shells the page had before a reload end; its layout opens new ones
+if (appHost) appHost.postMessage({ type: 'web-reset' }); // so do its browsers (their panels open them again, at their pages)
+if (appHost) appHost.postMessage({ type: 'web-tools', on: browserToolsOn() });
 if (dockMode) initDock();
 if (chatOnly) {
   document.body.classList.add('chatonly');

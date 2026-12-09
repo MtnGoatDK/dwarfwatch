@@ -224,6 +224,9 @@ sealed partial class OverlayForm : Form
                 case "term-open": case "term-input": case "term-resize": case "term-close": case "term-reset":
                     OnTerminalMessage(root.GetProperty("type").GetString()!, root, e.Source); // the Terminal panels (TerminalPanels.cs)
                     break;
+                case "web-open": case "web-place": case "web-go": case "web-answer": case "web-close": case "web-tools": case "web-reset":
+                    OnBrowserMessage(root.GetProperty("type").GetString()!, root, e.Source); // the Browser panels (BrowserPanels.cs)
+                    break;
                 case "term-tool-result": // the page answers Claude's terminal tools (TerminalTools.cs)
                     OnTerminalToolResult(root, e.Source);
                     break;

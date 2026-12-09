@@ -421,6 +421,58 @@ test('app window: a layout keeps the terminals and Chat panels of their own, wit
   noErrors();
 });
 
+test('app window: a Browser panel for a session: opened by the app, placed, steps aside for a menu, asks about a site', opts, async () => {
+  await openInApp('/?overlay=1&window=1', 'dock && dock.panels.length', 'the window');
+  const r = await page(`
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const of = (type) => sent.filter((m) => m.type === type);
+    const startup = { reset: of('web-reset').length, tools: of('web-tools').map((m) => m.on) };
+    sessionsById.set('${ID(20)}', { id: '${ID(20)}', name: 'Twentieth', cwd: '' });
+    sent.length = 0;
+    fromApp({ type: 'web-ensure', session: '${ID(20)}' }); // Claude asked for its browser
+    await wait(300);
+    const pid = 'web:${ID(20)}', p = dock.getPanel(pid);
+    const opened = { title: p && p.title, open: of('web-open').map((m) => [m.id, m.session, m.url]), withMine: p && p.group === dock.getPanel('mine')?.group };
+    const placed = of('web-place').pop();
+    // the app's view is drawn over everything: a menu over the dock sends it aside, and back after
+    sent.length = 0;
+    toggleDockMenu(); await wait(50);
+    const aside = of('web-place').pop();
+    closeDockMenu(); await wait(50);
+    const back = of('web-place').pop();
+    // the app says where it is; Claude wants a site
+    fromApp({ type: 'web-state', id: pid, url: 'http://localhost:3000/', title: 'My app', loading: false, back: true, forward: false });
+    const addr = document.querySelector('.web-addr').value, backOn = !document.querySelector('.web-nav[aria-label="Back"]').disabled;
+    fromApp({ type: 'web-ask', id: pid, req: 7, site: 'example.com', url: 'https://example.com/' });
+    const ask = document.querySelector('.web-ask');
+    const asking = { shown: !ask.hidden, text: ask.textContent, buttons: [...ask.querySelectorAll('button')].map((b) => b.textContent) };
+    sent.length = 0;
+    [...ask.querySelectorAll('button')].find((b) => b.textContent === 'Always for this session').click();
+    const answered = of('web-answer')[0];
+    // typing an address
+    const box = document.querySelector('.web-addr');
+    box.value = 'example.org';
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const went = of('web-go')[0];
+    // closed by you: its browser closes
+    p.api.close();
+    return { startup, opened, placed, aside, back, addr, backOn, asking, askGone: ask.hidden, answered, went, closed: of('web-close').map((m) => m.id) };`);
+  assert.deepEqual(r.startup, { reset: 1, tools: [true] });
+  assert.deepEqual(r.opened, { title: 'Browser: Twentieth', open: [['web:' + ID(20), ID(20), '']], withMine: true });
+  assert.equal(r.placed.show, true);
+  assert.ok(r.placed.w > 100 && r.placed.h > 100, 'a real size: ' + JSON.stringify(r.placed));
+  assert.equal(r.aside.show, false, 'aside while the Layout menu is open');
+  assert.equal(r.back.show, true, 'back once it closes');
+  assert.equal(r.addr, 'http://localhost:3000/');
+  assert.equal(r.backOn, true);
+  assert.deepEqual(r.asking, { shown: true, text: 'Claude wants to open example.comAllow onceAlways for this sessionNo', buttons: ['Allow once', 'Always for this session', 'No'] });
+  assert.equal(r.askGone, true);
+  assert.deepEqual(r.answered, { type: 'web-answer', id: 'web:' + ID(20), req: 7, answer: 'session', site: 'example.com' });
+  assert.deepEqual(r.went, { type: 'web-go', id: 'web:' + ID(20), to: 'example.org' });
+  assert.deepEqual(r.closed, ['web:' + ID(20)]);
+  noErrors();
+});
+
 test('overlay: a draft stays with its session, Esc steps back, and the chat comes to the front', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
   const r = await page(`

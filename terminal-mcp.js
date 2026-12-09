@@ -1,7 +1,8 @@
 'use strict';
-// Claude's terminal tools, for the sessions Dwarfwatch runs: an MCP server on stdio that the Claude CLI starts
+// Claude's terminal and browser tools, for the sessions Dwarfwatch runs: an MCP server on stdio that the Claude CLI starts
 // for each of them (server.js passes it with --mcp-config, with the session's id in DWARFWATCH_SESSION). It
-// offers terminal_read and terminal_run, and answers them by asking the overlay app on its named pipe (whose
+// offers terminal_read and terminal_run, and the browser_ tools for the session's Browser panel, and answers them
+// by asking the overlay app on its named pipe (whose
 // name and secret are in terminal-tools.json in Dwarfwatch's data folder, while the app runs), which asks the
 // page, where the Terminal panels are. No dependencies: the protocol is JSON-RPC, one message per line.
 
@@ -39,6 +40,70 @@ const TOOLS = [
       required: ['command'],
     },
   },
+  // the Browser panel (BrowserPanels.cs, BrowserTools.cs in the app): answered by the app itself
+  {
+    name: 'browser_navigate',
+    description: "Open a web page in this session's Browser panel in Dwarfwatch, which the user sees live (opened the first "
+      + 'time). The first time you open a site, the user is asked in the panel to allow it, and the call waits for their '
+      + 'answer. Also takes "back", "forward" or "reload". Only http and https; downloads are blocked. Use it when the user '
+      + 'asks you to look at, test or use a web page, such as their own app on localhost.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The address (https:// is added when missing; http:// for localhost), or back, forward, reload' } }, required: ['url'] },
+  },
+  {
+    name: 'browser_read',
+    description: "Read the page in this session's Browser panel: its address, title and text, and what can be clicked or typed "
+      + 'in, each with a ref (e1, e2...) for browser_click and browser_type. Refs change when the page does: read again after it changes.',
+    inputSchema: { type: 'object', properties: { max_chars: { type: 'integer', minimum: 500, maximum: 100000, description: 'At most this much of the text (default 20000)' } } },
+  },
+  {
+    name: 'browser_screenshot',
+    description: "A picture of what this session's Browser panel shows now. Use it to see layout, images or anything the text "
+      + "doesn't say; browser_click takes x and y in this picture's pixels.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_click',
+    description: "Click in this session's Browser panel: an element by its ref from browser_read (scrolled into view first), or a "
+      + 'point x, y of a browser_screenshot. Waits for what it starts (a page loading) and says where the browser is then.',
+    inputSchema: { type: 'object', properties: {
+      ref: { type: 'string', description: 'A ref from browser_read, such as e12' },
+      x: { type: 'number', description: "With y: a point in the screenshot's pixels, instead of a ref" },
+      y: { type: 'number' },
+    } },
+  },
+  {
+    name: 'browser_type',
+    description: "Type text in this session's Browser panel: into the field with this ref (clicked first), or wherever the "
+      + 'focus is. clear empties the field first; submit presses Enter after.',
+    inputSchema: { type: 'object', properties: {
+      text: { type: 'string', description: 'What to type' },
+      ref: { type: 'string', description: 'The field, as a ref from browser_read' },
+      clear: { type: 'boolean', description: 'Empty the field first' },
+      submit: { type: 'boolean', description: 'Press Enter after' },
+    }, required: ['text'] },
+  },
+  {
+    name: 'browser_key',
+    description: "Press a key in this session's Browser panel: Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, "
+      + 'Home, End, PageUp, PageDown, Space or a single character, with ctrl+, alt+, shift+ before it if needed (ctrl+a).',
+    inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
+  },
+  {
+    name: 'browser_scroll',
+    description: "Scroll the page in this session's Browser panel, by screens.",
+    inputSchema: { type: 'object', properties: {
+      direction: { type: 'string', enum: ['down', 'up'] },
+      amount: { type: 'number', minimum: 0.1, maximum: 20, description: 'How many screens (default 1)' },
+    } },
+  },
+  {
+    name: 'browser_wait',
+    description: "Wait in this session's Browser panel: until some text appears on the page, or simply for a while.",
+    inputSchema: { type: 'object', properties: {
+      text: { type: 'string', description: 'Wait until this text is on the page' },
+      seconds: { type: 'number', minimum: 0.5, maximum: 60, description: 'At most this long (default 5)' },
+    } },
+  },
 ];
 
 // One request to the app: a line of JSON there, a line back.
@@ -46,7 +111,7 @@ function askApp(request) {
   return new Promise((resolve) => {
     let info;
     try { info = JSON.parse(fs.readFileSync(toolsFile(), 'utf8')); } catch {
-      resolve({ ok: false, text: "The Dwarfwatch window isn't open, so there are no terminals to reach." });
+      resolve({ ok: false, text: "The Dwarfwatch window isn't open, so there are no terminals or browser to reach." });
       return;
     }
     const sock = net.connect(info.pipe);
@@ -65,12 +130,25 @@ function askApp(request) {
   });
 }
 
+const BROWSER_TOOLS = new Set(TOOLS.map((t) => t.name).filter((n) => n.startsWith('browser_')));
+
 async function callTool(name, args = {}) {
   if (!SESSION) return { ok: false, text: 'These tools only work in sessions Dwarfwatch runs.' };
   if (name === 'terminal_read') return askApp({ tool: 'read', lines: Number(args.lines) || 0 });
   if (name === 'terminal_run') {
     if (typeof args.command !== 'string' || !args.command.trim()) return { ok: false, text: 'No command given.' };
     return askApp({ tool: 'run', command: args.command, timeout: Number(args.timeout_seconds) || 60 });
+  }
+  if (BROWSER_TOOLS.has(name)) {
+    // as strings and numbers the app reads as they are (booleans as 'true')
+    const pick = {};
+    for (const k of ['url', 'ref', 'text', 'key', 'direction']) if (typeof args[k] === 'string') pick[k] = args[k];
+    for (const k of ['x', 'y', 'amount', 'seconds', 'max_chars']) if (Number.isFinite(Number(args[k])) && args[k] !== '' && args[k] !== null && args[k] !== undefined) pick[k] = Number(args[k]);
+    for (const k of ['clear', 'submit']) if (args[k] === true || args[k] === 'true') pick[k] = 'true';
+    if (name === 'browser_navigate' && !pick.url) return { ok: false, text: 'No address given.' };
+    if (name === 'browser_type' && pick.text === undefined) return { ok: false, text: 'No text given.' };
+    if (name === 'browser_key' && !pick.key) return { ok: false, text: 'No key given.' };
+    return askApp({ tool: name, ...pick });
   }
   return { ok: false, text: 'Unknown tool: ' + name };
 }
@@ -87,7 +165,9 @@ async function handle(msg) {
   if (method === 'tools/list') return send({ id, result: { tools: TOOLS } });
   if (method === 'tools/call') {
     const r = await callTool(params && params.name, (params && params.arguments) || {});
-    return send({ id, result: { content: [{ type: 'text', text: r.text }], isError: !r.ok } });
+    const content = [{ type: 'text', text: r.text }];
+    if (r.ok && typeof r.image === 'string' && r.image) content.unshift({ type: 'image', data: r.image, mimeType: 'image/jpeg' });
+    return send({ id, result: { content, isError: !r.ok } });
   }
   send({ id, error: { code: -32601, message: 'Method not found: ' + method } });
 }

@@ -59,16 +59,16 @@ sealed partial class OverlayForm
         }
     }
 
-    // One request per connection: a line of JSON { secret, tool, session, cwd, lines?, command?, timeout? }, and
-    // one line back: { ok, text }.
+    // One request per connection: a line of JSON { secret, tool, session, cwd, ... }, and one line back:
+    // { ok, text, image? } (a screenshot, base64).
     async Task AnswerToolPipe(NamedPipeServerStream pipe)
     {
         await using var _ = pipe;
         try
         {
             var line = await ReadLineAsync(pipe);
-            var (ok, text) = line is null ? (false, "No request.") : await AskPageForTool(line);
-            var answer = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok, text }) + "\n");
+            var (ok, text, image) = line is null ? (false, "No request.", null) : await AskPageForTool(line);
+            var answer = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok, text, image }) + "\n");
             await pipe.WriteAsync(answer);
             await pipe.FlushAsync();
         }
@@ -89,16 +89,17 @@ sealed partial class OverlayForm
         return null;
     }
 
-    async Task<(bool ok, string text)> AskPageForTool(string line)
+    async Task<(bool ok, string text, string? image)> AskPageForTool(string line)
     {
         using var doc = JsonDocument.Parse(line);
         var m = doc.RootElement;
         string Str(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         int Num(string name) => m.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
         if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Str("secret")), Encoding.UTF8.GetBytes(_pipeSecret)))
-            return (false, "Not allowed.");
+            return (false, "Not allowed.", null);
         var tool = Str("tool");
-        if (tool is not ("read" or "run")) return (false, "Unknown tool.");
+        if (tool.StartsWith("browser_")) return await BrowserToolAsync(tool, m.Clone()); // the Browser panels' (BrowserTools.cs)
+        if (tool is not ("read" or "run")) return (false, "Unknown tool.", null);
         var timeout = Math.Clamp(Num("timeout") is > 0 and var t ? t : 60, 1, 600);
         var wait = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var asked = await InvokeAsync(() =>
@@ -117,7 +118,9 @@ sealed partial class OverlayForm
             }));
             return true;
         });
-        return asked ? await wait.Task : (false, "Dwarfwatch's page isn't loaded.");
+        if (!asked) return (false, "Dwarfwatch's page isn't loaded.", null);
+        var (ok, text) = await wait.Task;
+        return (ok, text, null);
     }
 
     // the page's answer to a "term-tool" request
