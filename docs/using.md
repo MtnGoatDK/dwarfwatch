@@ -215,6 +215,8 @@ Sessions Dwarfwatch runs can use a web browser you watch live: a **Browser** pan
 per session, named after it. It opens, stacked with the mine, the first time that session's Claude uses one of
 its browser tools, and you can use it yourself too: type an address in its bar (Enter), and use **←**, **→** and
 **⟳**. The page in it is a real browser (the app's WebView2), so you can click, scroll and sign in.
+A web link in a session's chat has a small window button after it: it opens the link in that session's Browser
+panel (opening the panel if needed), as if you had typed it there; the link itself still opens your own browser.
 
 The tools are **browser_navigate** (open an address, or go back, forward or reload), **browser_read** (the page's
 text, and what can be clicked or typed in, each with a ref such as `e12`), **browser_screenshot** (a picture of

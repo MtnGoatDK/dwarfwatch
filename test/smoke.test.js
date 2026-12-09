@@ -473,6 +473,31 @@ test('app window: a Browser panel for a session: opened by the app, placed, step
   noErrors();
 });
 
+test("app window: a web link in the chat opens in its session's Browser panel from the button after it", opts, async () => {
+  await openInApp('/?overlay=1&window=1', 'dock && dock.panels.length', 'the window');
+  const r = await page(`
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const id = '${ID(31)}';
+    sessionsById.set(id, { id, name: 'Thirty-first', cwd: '', status: 'idle' });
+    openChat(id, false, { name: 'Thirty-first', cwd: '' });
+    await wait(200);
+    const p = document.createElement('div');
+    renderMarkdown(p, 'See https://example.com/a and [docs](https://example.com/b).');
+    document.querySelector('.ch-scroll').append(p);
+    const btns = [...p.querySelectorAll('.ch-inweb')];
+    sent.length = 0;
+    btns[0].click(); await wait(300);
+    const panel = dock.getPanel('web:' + id);
+    const opened = sent.filter((m) => m.type === 'web-open').map((m) => [m.session, m.url]);
+    sent.length = 0;
+    btns[1].click(); await wait(100);
+    return { n: btns.length, after: btns.map((b) => b.previousSibling.tagName), title: panel && panel.title, opened,
+      went: sent.filter((m) => m.type === 'web-go').map((m) => m.to), panels: dock.panels.filter((x) => x.id.startsWith('web:')).length };`);
+  assert.deepEqual(r, { n: 2, after: ['A', 'A'], title: 'Browser: Thirty-first', opened: [[ID(31), 'https://example.com/a']],
+    went: ['https://example.com/b'], panels: 1 });
+  noErrors();
+});
+
 test('overlay: while Claude works, a line at the end of the conversation says so, with what it does and how long', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
   const r = await page(`

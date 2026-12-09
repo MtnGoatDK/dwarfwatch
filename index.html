@@ -797,6 +797,8 @@
   .ch-reply blockquote { padding-left: 10px; border-left: 3px solid #4a3a2c; color: #cbbca7; }
   .ch-reply hr { border: 0; border-top: 1px solid #3a2e24; }
   .ch-reply a { color: #8fc0ff; }
+  .ch-inweb { display: inline-flex; align-items: center; justify-content: center; vertical-align: -1px; width: 18px; height: 16px; margin: 0 1px 0 3px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: none; color: #6f8aa8; cursor: pointer; }
+  .ch-inweb:hover, .ch-inweb:focus-visible { color: #cfe4ff; background: #1f2b3a; border-color: #30455e; outline: none; }
   .ch-ref { color: #e8c98c; text-decoration: underline dotted; text-underline-offset: 2px; }
   .ch-list code { font: .88em/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
   .ch-list :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: #2c231d; color: #f5d9a8; }
@@ -1466,7 +1468,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // the logic that needs no page (page-lib.js, which the tests load too)
 const {
   fmtAge, fmtTokens, fmtBig, fmtCost, plural, levelOf, stepOf, stateOf, sinceOf, waitingQueue, pickNext,
-  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt, renderMarkdown, hunksOf, patchStats, renderPatch,
+  MODEL_CHOICES, modelLabel, modelAlias, suggestionText, commandMatches, mentionAt, renderMarkdown, setLinkExtra, hunksOf, patchStats, renderPatch,
   resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf, parseHM, fmtHM,
 } = DW;
 const clone = (id) => $(id).content.firstElementChild.cloneNode(true);
@@ -7234,16 +7236,32 @@ if (chatOnly) {
 const webs = new Map(); // panel id -> { box, session, addr, ask, busy, view, note, back, fwd, url, placed, askReq }
 const browserToolsOn = () => store.get('dwarfwatch-browser-tools') !== 'off';
 function browserTitle(session) { const s = sessionsById.get(session); return 'Browser: ' + ((s && s.name) || 'session'); }
-function openBrowserPanel(session, focus = true) {
+function openBrowserPanel(session, focus = true, url = '') {
   if (!dock || !session) return null;
   const pid = 'web:' + session;
   const have = dock.getPanel(pid);
-  if (have) { if (focus && !have.api.isVisible) have.api.setActive(); return have; }
+  if (have) {
+    if (focus && !have.api.isVisible) have.api.setActive();
+    if (url && appHost) appHost.postMessage({ type: 'web-go', id: pid, to: url });
+    return have;
+  }
   // stacked with the mine, the biggest space, else beside the session's chat
   const mine = dock.getPanel('mine'), chat = dock.getPanel('chat:' + session) || dock.getPanel('chat');
   const position = mine ? { referencePanel: mine, direction: 'within' } : chat ? { referencePanel: chat, direction: 'right' } : null;
-  return dock.addPanel({ id: pid, component: 'web', title: browserTitle(session), params: { session, url: '' }, ...position ? { position } : {} });
+  return dock.addPanel({ id: pid, component: 'web', title: browserTitle(session), params: { session, url }, ...position ? { position } : {} });
 }
+// In the app window, a web link in the chat gets a small button after it: open it in the session's Browser panel
+// (as if you had typed it there) rather than in your own browser.
+if (appHost && dockMode) setLinkExtra((doc, url) => {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.className = 'ch-inweb';
+  b.title = 'Open in the Browser panel';
+  b.setAttribute('aria-label', 'Open ' + url + ' in the Browser panel');
+  b.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.5 5.5h13" stroke="currentColor" stroke-width="1.4"/></svg>';
+  b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (chat.id) openBrowserPanel(chat.id, true, url); });
+  return b;
+});
 function makeWeb(pid, pane, params) {
   const had = webs.get(pid);
   if (had) { pane.append(had.box); requestAnimationFrame(placeWebs); return; } // put back by a layout: the same browser

@@ -368,6 +368,10 @@
     return wrap;
   }
 
+  // Something to put after each web link (the app window's "open in the Browser panel" button), or nothing.
+  let linkExtra = null;
+  const setLinkExtra = (f) => { linkExtra = typeof f === 'function' ? f : null; };
+
   function inline(el, text) {
     const doc = el.ownerDocument;
     text = String(text);
@@ -375,13 +379,13 @@
     for (const m of text.matchAll(MD_INLINE)) {
       if (m.index > last) el.append(doc.createTextNode(text.slice(last, m.index)));
       last = m.index + m[0].length;
-      let node;
+      let node, web = '';
       if (m[1] !== undefined) node = elIn(doc, 'code', '', m[1]);
       else if (m[2] !== undefined) {
         const url = m[3];
         if (/^https?:\/\//i.test(url)) {
           node = elIn(doc, 'a');
-          node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer';
+          node.href = web = url; node.target = '_blank'; node.rel = 'noopener noreferrer';
         } else node = elIn(doc, 'span', 'ch-ref');
         node.title = url;
         inline(node, m[2]);
@@ -389,12 +393,14 @@
         const url = bareUrl(m[4]), angled = m[0].startsWith('<') && m[0].endsWith('>') && url === m[4];
         if (m[0].startsWith('<') && !angled) el.append(doc.createTextNode('<')); // a < that wasn't a bracket pair
         node = elIn(doc, 'a', '', url);
-        node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer'; node.title = url;
+        node.href = web = url; node.target = '_blank'; node.rel = 'noopener noreferrer'; node.title = url;
         // what was trimmed off its end goes back as text
         last = m.index + (angled ? m[0].length : (m[0].startsWith('<') ? 1 : 0) + url.length);
       } else if (m[5] !== undefined) { node = elIn(doc, 'b'); inline(node, m[5]); }
       else { node = elIn(doc, 'i'); inline(node, m[6]); }
       el.append(node);
+      const extra = web && linkExtra ? linkExtra(doc, web) : null;
+      if (extra) el.append(extra);
     }
     if (last < text.length) el.append(doc.createTextNode(text.slice(last)));
   }
@@ -688,7 +694,7 @@
     resetIn, nextWeekday, untilParts, weekdayTime, hotkeyOf, parseHM, fmtHM,
     stepOf, stateOf, sinceOf, waitingQueue, pickNext,
     MODEL_CHOICES, modelLabel, modelAlias, suggestionText, retryText, commandMatches, mentionAt,
-    CHAT_GAP_MS, chatUnits, renderMarkdown,
+    CHAT_GAP_MS, chatUnits, renderMarkdown, setLinkExtra,
     diffLines: (a, b) => { const id = numbering(); return diff(a.map(id), b.map(id)); },
     linesOf, hunksOf, patchStats, wordSpans, renderPatch, DIFF_SHOW_MAX,
   };

@@ -219,6 +219,12 @@ test('markdown: inline, and nothing runs', () => {
   assert.deepEqual(md('<https://x.com/c> and **at https://x.com/d**'), [`p(${a('https://x.com/c')} " and " b("at " ${a('https://x.com/d')}))`]);
   assert.deepEqual(md('`https://x.com/code` and mail@https://no and ftp://x.com'), ['p(code("https://x.com/code") " and mail@https://no and ftp://x.com")'],
     'in code, after other text, or another scheme: not a link');
+  // something after each web link, when asked for (the app window's Browser panel button); not after other targets
+  DW.setLinkExtra((doc, url) => doc.createElement('button'));
+  try {
+    assert.deepEqual(md('[a](https://x.com/a) https://x.com/b [f](src/a.js)'),
+      [`p(a[href=https://x.com/a target=_blank rel=noopener noreferrer title=https://x.com/a]("a") button " " ${a('https://x.com/b')} button " " span.ch-ref[title=src/a.js]("f"))`]);
+  } finally { DW.setLinkExtra(null); }
 });
 
 // --- diffs (the line diff is MRAkdown's) ---------------------------------------------------------
