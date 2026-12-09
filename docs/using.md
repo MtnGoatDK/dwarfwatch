@@ -94,7 +94,8 @@ No layout, saved or ready-made, ends a terminal or closes a Chat panel of its ow
 put back under the mine and beside the chat when the layout has no place for them.
 The current layout is remembered too. Both are kept in the window's own browser storage, so the Dwarfwatch
 window and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
-panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
+panel (usually the mine) takes the difference, so the list and the chat keep their widths; a window made
+narrow squeezes them, and widened again it gives them back the widths you left them at. The chat's
 panel opens with the chat, where you last had it: at the right, or stacked with the panel you put it with.
 The pop-out window (from the full page) keeps the simpler views: **Sessions** for just the list, **Mine** for the
 mine, **Split** for the list beside the mine.
@@ -424,7 +425,8 @@ come back on its next start, with the model, effort, permission mode and thinkin
 middle of a turn says so in the chat, with a **Resume turn** button; it is not continued by itself, since the
 turn may have been cut off halfway through a command (Claude runs that command again when you continue,
 asking first as usual). Sessions you **End**, ones that stopped by themselves, and ones you have since
-opened in the Claude app are not resumed.
+opened in the Claude app are not resumed. (Right after a restart, a session can still look open elsewhere
+for a few seconds while its old Claude Code process closes: Dwarfwatch waits for it, up to about 15 seconds.)
 
 This needs the Claude Code CLI installed and logged in once (`claude auth login`, the same account as the
 desktop app); Dwarfwatch never sees your credentials.

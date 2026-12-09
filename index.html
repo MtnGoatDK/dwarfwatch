@@ -404,7 +404,7 @@
   .mini-sec[data-k="ready"] .mini-head { color: #3ddc97; }
   .mini-n { font-variant-numeric: tabular-nums; }
   .mini-hint { margin: 0; padding: 2px 10px 4px; color: #8a7d6e; }
-  .mini-rows { display: grid; }
+  .mini-rows { display: grid; grid-template-columns: minmax(0, 1fr); } /* as wide as the list, not as its longest row */
   [data-fold]:not([data-open="true"]) > :is(.mini-rows, .mini-pbody) { display: none; }
   /* everything but "needs you", by project: one line each, its name folds it and its counts open those
      sessions; projects with nothing running in Other projects at the bottom */
@@ -639,6 +639,7 @@
   .tv-btn.primary:hover, .tv-btn.primary:focus-visible { background: #e0aa38; }
   .tv-close { border: 0; background: transparent; color: #b3a594; font: 16px/1 system-ui, sans-serif; padding: 4px 6px; cursor: pointer; border-radius: 4px; }
   .tv-close:hover, .tv-close:focus-visible { background: #2c231d; color: #f3e9dc; }
+  .dw-tabbed > .tv-head .tv-close { display: none; }
   .tv-list { flex: 1; min-height: 0; overflow: auto; padding: 6px max(12px, var(--gutter)) 16px; }
   .tv-empty { color: #b3a594; padding: 16px 4px; }
   .tv-dwarf { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid #2c231d; }
@@ -7409,16 +7410,21 @@ function initDock() {
   });
   // The window resized: the widest panel (the mine, mostly) takes the difference, like an editor's
   // document area, instead of every panel scaling. Sized at once too, so the panels added next get their widths.
+  // The widths held are the ones you left them at, not the ones a narrow window squeezed them to: else, once
+  // the window was wide again, whichever panel was squeezed least (the chat, often) took all the room.
   const host = $('.dock');
-  let size = '';
+  let size = '', wanted = null;
   const fit = () => {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h || size === w + 'x' + h) return;
     size = w + 'x' + h;
-    const widths = groupWidths();
+    if (!wanted || dock.groups.some((g) => !wanted.has(g.id))) wanted = groupWidths();
+    dockFitAt = Date.now();
     dock.layout(w, h);
-    keepWidths(widths);
+    keepWidths(wanted);
   };
+  // anything else that changes the layout (a drag, a panel added or closed) is what you want from now on
+  dock.onDidLayoutChange(() => { if (!dockResizing()) wanted = groupWidths(); });
   fit();
   new ResizeObserver(fit).observe(host);
   dock.onDidRemovePanel((p) => {
@@ -7532,9 +7538,12 @@ function paintUsageStrip() {
 // which groups have one panel (their tab bar waits for the pointer); a layout saved by the old lock may have
 // hidden tab bars, shown again here
 function paintSoloGroups() {
+  // a view stacked with others has its tab, with its ✕, in sight: its own ✕ would be a second one
+  for (const id of Object.keys(DOCK_TITLES)) { const v = dockView(id); if (v) v.classList.remove('dw-tabbed'); }
   for (const g of dock.groups) {
     if (g.header.hidden) g.header.hidden = false;
     g.element.classList.toggle('dw-solo', g.panels.length === 1);
+    if (g.panels.length > 1) for (const p of g.panels) { const v = dockView(p.id); if (v) v.classList.add('dw-tabbed'); }
   }
   if (revealed && !dock.groups.includes(revealed)) revealed = null;
   placeEditor(); // frames over lone panels leave the top edge free
@@ -7590,14 +7599,15 @@ function paneRect(pane, pid) {
   const off = g.classList.contains('dw-reveal') && bar ? bar.offsetHeight : REVEAL_EDGE / 2;
   return { left: r.left, top: r.top + off, width: r.width, height: Math.max(0, r.height - off) };
 }
-let dockSaveTimer = 0;
+let dockSaveTimer = 0, dockFitAt = 0;
+const dockResizing = () => Date.now() - dockFitAt < 400; // the layout changes now come from the window's size
 function saveDock() {
   if (!dock || dockQuiet) return;
   clearTimeout(dockSaveTimer);
   dockSaveTimer = setTimeout(() => {
     store.set(DOCK_KEY, JSON.stringify(dock.toJSON()));
     const c = dock.getPanel('chat'); // a chat panel you widened opens that wide next time
-    if (c && c.group && c.group.api.width >= CHAT_MIN_W && c.group.panels.length === 1) store.set(chatWidthKey(), String(Math.round(c.group.api.width)));
+    if (c && c.group && c.group.api.width >= CHAT_MIN_W && c.group.panels.length === 1 && !dockResizing()) store.set(chatWidthKey(), String(Math.round(c.group.api.width)));
   }, 300);
 }
 

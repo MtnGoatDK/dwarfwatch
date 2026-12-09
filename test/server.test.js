@@ -1428,7 +1428,7 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
   const logged = () => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const cwd = path.join(tmp, 'drive-resume');
   fs.mkdirSync(cwd, { recursive: true });
-  const liveFile = path.join(CLAUDE, 'sessions', '4242424242.json');
+  const liveFile = path.join(CLAUDE, 'sessions', '4242424242.json'), closingFile = path.join(CLAUDE, 'sessions', '4242424243.json');
   try {
     // started: saved with what was picked, busy while its turn runs, idle once it is done
     const { id } = JSON.parse((await post('start', { cwd, text: 'make a file', model: 'haiku', effort: 'high', mode: 'plan' })).body);
@@ -1445,9 +1445,10 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     await post('end', { id });
     assert.equal(saved(id), undefined);
 
-    // after a restart: the saved sessions come back, unless their folder is gone or they are open elsewhere
+    // after a restart: the saved sessions come back, unless their folder is gone; one open elsewhere is waited
+    // for (a CLI of the server before may still be on its way out), and dropped if it stays open
     const crypto = require('crypto');
-    const [cut, gone, elsewhere] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const [cut, gone, elsewhere, closing] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     const transcript = (sid, dir) => {
       const folder = path.join(CLAUDE, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
       fs.mkdirSync(folder, { recursive: true });
@@ -1456,18 +1457,26 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     transcript(cut, cwd);
     transcript(gone, path.join(tmp, 'no-such-folder'));
     transcript(elsewhere, cwd);
+    transcript(closing, cwd);
     fs.writeFileSync(liveFile, JSON.stringify({ pid: process.pid, sessionId: elsewhere, cwd, status: 'idle', startedAt: 1 }));
+    fs.writeFileSync(closingFile, JSON.stringify({ pid: process.ppid, sessionId: closing, cwd, status: 'idle', startedAt: 1 }));
     fs.writeFileSync(dw.drivenFile(), JSON.stringify([
       { id: cut, cwd, model: 'sonnet', effort: 'low', mode: 'acceptEdits', thinking: '4000', busy: true },
       { id: gone, cwd, model: '', effort: '', mode: '', busy: false },
       { id: elsewhere, cwd, model: '', effort: '', mode: '', busy: false },
+      { id: closing, cwd, model: 'haiku', effort: '', mode: '', busy: false },
       { id: 'not-a-session', cwd },
     ]));
-    dw.resumeDriven();
+    await dw.resumeDriven({ tries: 4, wait: 300 });
+    assert.ok(saved(elsewhere) && saved(closing), 'kept while they are open elsewhere');
+    fs.rmSync(closingFile); // its CLI has gone now
     const startedWith = () => logged().filter((m) => m.args && m.args.includes(cut)).pop();
     for (let i = 0; i < 100 && !startedWith(); i++) await new Promise((r) => setTimeout(r, 50));
     const { args } = startedWith();
     for (const flag of ['--resume', cut, '--model', 'sonnet', '--effort', 'low', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(flag), 'passes ' + flag);
+    for (let i = 0; i < 100 && !logged().some((m) => m.args && m.args.includes(closing)); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(logged().some((m) => m.args && m.args.includes(closing) && m.args.includes('--resume')), 'resumed once it was no longer open elsewhere');
+    for (let i = 0; i < 100 && saved(elsewhere); i++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(!logged().some((m) => m.args && (m.args.includes(gone) || m.args.includes(elsewhere))), 'skipped');
     // the thinking budget has no flag: it is set again once the CLI runs
     for (let i = 0; i < 100 && !logged().some((m) => m.request && m.request.subtype === 'set_max_thinking_tokens' && m.request.max_thinking_tokens === 4000); i++) await new Promise((r) => setTimeout(r, 50));
@@ -1491,6 +1500,7 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     assert.equal(saved(cut).busy, false);
   } finally {
     fs.rmSync(liveFile, { force: true });
+    fs.rmSync(closingFile, { force: true });
     dw.endAllDrivers();
     server.close();
   }

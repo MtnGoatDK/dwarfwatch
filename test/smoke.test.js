@@ -163,6 +163,44 @@ test('overlay: every view in the Layout menu opens a panel with its name, and cl
   noErrors();
 });
 
+test('overlay: widths kept through a narrow window, one ✕ on a stacked view, and a list that never scrolls sideways', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    applyPreset('split');
+    const host = document.querySelector('.dock'), wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const widths = () => dock.groups.map((g) => g.panels.map((p) => p.id).join('+') + ':' + Math.round(g.api.width));
+    host.style.width = '1200px'; await wait(200);
+    // three side by side, so that once squeezed the widest is no longer the mine (it then took all the room back)
+    openLedger(); await wait(300);
+    dock.getPanel('ledger').api.moveTo({ group: dock.getPanel('mine').group, position: 'right' }); await wait(300);
+    dock.getPanel('list').group.api.setSize({ width: 300 }); // (drags: what you want from now on)
+    dock.getPanel('ledger').group.api.setSize({ width: 360 }); await wait(600);
+    const before = widths();
+    host.style.width = '420px'; await wait(200);
+    const squeezed = widths();
+    host.style.width = '1200px'; await wait(200);
+    const after = widths();
+    host.style.width = '';
+    closeLedger(true); applyPreset('split'); await wait(300);
+    // the Ledger stacked with the mine has its tab's ✕ only; on its own, its tab bar hides, so its own ✕ shows
+    openLedger(); await wait(300);
+    const x = () => getComputedStyle(ledgerPanel.querySelector('.tv-close')).display;
+    const stacked = { with: dock.getPanel('ledger').group.panels.length, x: x() };
+    for (const p of dock.getPanel('ledger').group.panels.filter((p) => p.id !== 'ledger')) p.api.close();
+    await wait(300);
+    const alone = { with: dock.getPanel('ledger').group.panels.length, x: x() };
+    closeLedger(true);
+    applyPreset('split'); await wait(300);
+    return { before, squeezed, after, stacked, alone, sideways: miniList.scrollWidth - miniList.clientWidth };`);
+  assert.equal(r.before.length, 3);
+  assert.notDeepEqual(r.squeezed, r.before, 'the narrow window squeezed them');
+  assert.deepEqual(r.after, r.before, 'back to the widths you left them at');
+  assert.deepEqual(r.stacked, { with: 2, x: 'none' });
+  assert.deepEqual(r.alone, { with: 1, x: 'block' });
+  assert.equal(r.sideways, 0);
+  noErrors();
+});
+
 test('overlay: ready-made layouts, and a lone panel\'s tab bar that shows at its top edge', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
   const ids = async () => (await page('return dock.panels.map((p) => p.id).sort();'));

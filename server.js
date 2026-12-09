@@ -2314,14 +2314,29 @@ function forgetDriven(id) {
 }
 
 // Called once the port is ours: when it is not, another Dwarfwatch runs these sessions. The CLI is checked
-// first, for the flags its version takes.
-async function resumeDriven() {
+// first, for the flags its version takes. One that looks open elsewhere (in the Claude app, a terminal) is
+// waited for rather than dropped: after a quick restart the CLIs this server ran a moment ago can still be
+// on their way out, and their session files make them look open in a terminal. It stays in drivers.json
+// while it is waited for, and is dropped only if it is still open elsewhere after the last try.
+const RESUME_TRIES = 6, RESUME_WAIT_MS = 3000;
+
+async function resumeDriven({ tries = RESUME_TRIES, wait = RESUME_WAIT_MS } = {}) {
   await checkCli();
   const saved = readJson(drivenFile());
-  state('', 0); // which sessions are open elsewhere now (in the Claude app, a terminal)
-  for (const e of Array.isArray(saved) ? saved : []) {
+  resumeSaved(Array.isArray(saved) ? saved : [], tries, wait);
+}
+
+function resumeSaved(list, tries, wait) {
+  state('', 0); // which sessions are open elsewhere now
+  const later = [];
+  for (const e of list) {
     const id = e && typeof e.id === 'string' ? e.id : '';
-    if (!UUID.test(id) || liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) continue;
+    if (!UUID.test(id) || (drivers.get(id) && !drivers.get(id).ended)) continue;
+    driven.delete(id); // back below if it is resumed or waited for
+    if (liveSessions.has(id)) {
+      if (tries > 1) { later.push(e); driven.set(id, e); }
+      continue;
+    }
     if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) break;
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
@@ -2331,6 +2346,7 @@ async function resumeDriven() {
     if (e.busy) { d.interrupted = true; keepDriven(d); }
   }
   saveDriven(); // without the ones skipped
+  if (later.length) setTimeout(() => resumeSaved(later, tries - 1, wait), wait).unref();
 }
 
 const activityOf = (s) => (s ? { at: s.at, ...s.step } : null);
