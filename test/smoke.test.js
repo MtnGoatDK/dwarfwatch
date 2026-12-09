@@ -193,14 +193,16 @@ test('overlay: settings opens as a dialog, and Esc or a click beside it closes i
     document.querySelector('.ov-settings').click();
     const dlg = document.querySelector('.st-dialog'), shown = !dlg.hidden;
     const sections = [...dlg.querySelectorAll('.st-sec h3')].map((h) => h.firstChild.textContent.trim());
+    const chatSec = [...dlg.querySelectorAll('.st-sec')].find((s) => s.querySelector('h3').textContent.trim() === 'Chat');
+    const chatParts = chatSec ? { size: !!chatSec.querySelector('select'), dock: !!chatSec.querySelector('input[type=checkbox]') } : null;
     dlg.querySelector('.tavern.settings').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     const afterEsc = dlg.hidden;
     openSettings();
     dlg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    return { shown, sections, afterEsc, afterBeside: dlg.hidden };`);
+    return { shown, sections, chatParts, afterEsc, afterBeside: dlg.hidden };`);
   assert.equal(r.shown, true);
   assert.ok(r.sections.includes('Alerts') && r.sections.includes('About'));
-  assert.ok(!r.sections.includes('Chat'), 'no chat section in the dock: the chat is a panel there');
+  assert.deepEqual(r.chatParts, { size: true, dock: false }, 'the chat section has the text size, but not docking: in the dock the chat is a panel');
   assert.equal(r.afterEsc, true);
   assert.equal(r.afterBeside, true);
   noErrors();
@@ -222,6 +224,37 @@ test('overlay: chat tabs: two conversations, reordered, closed', opts, async () 
   assert.deepEqual(r.two, { panel: true, names: ['First', 'Second'], shown: true });
   assert.deepEqual(r.moved, ['Second', 'First']);
   assert.deepEqual(r.afterClose, { strip: true, shown: true }, 'one tab left: no strip, and its conversation shows');
+});
+
+test('overlay: the chat header: Changes, the Session menu, and the context and failed MCP servers as links', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    openChat('${ID(7)}', false, { name: 'Seventh', cwd: '' });
+    await new Promise((d) => setTimeout(d, 200));
+    sessionsById.set('${ID(7)}', { id: '${ID(7)}', name: 'Seventh', driven: true, tokens: { context: 123456, output: 0 } });
+    chat.control = { driven: true, busy: false, mcpFailed: 2 };
+    chat.version = 3;
+    paintChatHead();
+    const head = document.querySelector('.chat .tv-head');
+    const shown = [...head.querySelectorAll(':scope > button')].filter((b) => !b.hidden).map((b) => b.textContent);
+    const chips = [...head.querySelectorAll('.ch-chip')].filter((b) => !b.hidden).map((b) => b.textContent);
+    head.querySelector('.ch-menu').click();
+    const menu = document.querySelector('.ch-smenu');
+    const items = [...menu.querySelectorAll('.dock-item')].map((b) => b.children[1].textContent);
+    const focused = document.activeElement === menu.querySelector('.dock-item');
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const closed = !document.querySelector('.ch-smenu') && !document.querySelector('.chat').hidden;
+    chat.control = { driven: true, ended: true };
+    paintChatHead();
+    const ended = [...head.querySelectorAll('.ch-changes, .ch-chip')].every((b) => b.hidden);
+    return { shown, chips, items, focused, closed, ended };`);
+  assert.deepEqual(r.shown, ['Changes', 'Session ▾', '⧉', '▣', '✕']);
+  assert.deepEqual(r.chips, ['123k context', '⚠ 2 MCP failed']);
+  assert.deepEqual(r.items, ['Context', 'MCP servers', 'Rules', 'Fork', 'End session']);
+  assert.equal(r.focused, true, 'the menu opens with its first item focused');
+  assert.equal(r.closed, true, 'Esc closes the menu, not the chat');
+  assert.equal(r.ended, true, 'an ended session has no Changes and no context or MCP links');
+  noErrors();
 });
 
 test('overlay: the bar stays in sight: chat tabs behind another panel, and a page scrolled anyway', opts, async () => {

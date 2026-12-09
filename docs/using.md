@@ -204,7 +204,7 @@ panel, for example) show under its line, and so do charts and diagrams Claude dr
 (`show_widget`), live, in a sandboxed frame; a `sendPrompt` button in one puts its text in the message box.
 Screenshots from driving a browser or the desktop stay folded with the calls around them. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
-desktop-app sessions get an **Open in Claude** button to reply there. Finished sessions can be read too:
+desktop-app sessions have **Open in Claude** in the **Session ▾** menu to reply there. Finished sessions can be read too:
 pick one in **＋ New session**'s list or the ledger; **Continue here** at the bottom starts it again.
 
 A tool call Claude Code refused without asking you (the auto mode classifier, or a built-in safety check)
@@ -222,7 +222,7 @@ Claude app's and Dwarfwatch's own; an empty one gives theirs back. A finished se
 to Continue here: it leaves the list of sessions to continue, and **Archived** in that list shows them (with
 **Unarchive**).
 
-**Fork** in the title bar starts a copy of the session, run here, with all of it so far; **↶ Rewind**, under
+**Fork** in the **Session ▾** menu starts a copy of the session, run here, with all of it so far; **↶ Rewind**, under
 any of your messages but the first (point at it), starts a copy from just before that message and puts the
 message in the box to change and send. Either way the session itself is left as it is, so it also works on
 one that is running elsewhere. The copy is named "Fork of …" or "Rewound: …"; rename it as you like.
@@ -265,7 +265,13 @@ While Claude waits on a shell command or subagent (Claude Code says so after a f
 background** shows next to **Stop**, as Ctrl+B does in the terminal: what Claude waits on goes on running in
 the background, and Claude carries on (or ends its turn) without it. It then shows with the background tasks.
 
-**Changes** in the title bar of a session Dwarfwatch runs shows everything changed in its folder, in place of
+The chat's header keeps to a few buttons: **Changes**, the **Session ▾** menu (Context, MCP servers and
+Rules, then Fork, Open in Claude and End session), **⧉**, **◨** and **✕**; the text size is in ⚙ Settings.
+Under the session's name, after its state, a session Dwarfwatch runs shows how much context it has (the same
+number as on its tunnel sign) and, when one failed to connect, how many MCP servers failed, in red: a click on
+either opens that view. When the panel is too narrow for the buttons, they go on a second row.
+
+**Changes** in the header of a session Dwarfwatch runs shows everything changed in its folder, in place of
 the conversation: each file with whether it is new, changed, deleted or renamed and its lines added and
 removed, opening into its diff (**← Conversation** goes back, **↻** reads it again). It is Claude Code's own
 diff, the one the Claude app shows: on a branch with commits beyond the default branch, it compares with where
@@ -273,22 +279,22 @@ the branch left it, so what is committed on the branch and what is not show toge
 is not committed yet. It needs a git repository, and lists at most 50 files; a binary file, one too big, or
 one git doesn't know yet shows only its counts.
 
-**MCP** next to it lists the session's MCP servers, in place of the conversation: whether each is connected,
+**MCP servers** (in the Session menu) lists the session's MCP servers, in place of the conversation: whether each is connected,
 failed (with why), connecting, off or waiting for you to sign in, where it is set up (yours, this folder, the
 project's `.mcp.json`, claude.ai) and how many tools it gives Claude. **Reconnect** connects one again, and
 **Turn off** / **Turn on** switch it. Claude Code saves that for the folder, as its `/mcp` does, so later
-sessions there start the same way. The button turns red (**MCP !**) when a server failed to connect. A server
+sessions there start the same way. A server that failed to connect shows in red under the session's name. A server
 waiting for you to sign in has **Sign in**: its sign-in page opens in your browser, and once you are done
 there Claude Code connects it by itself (the list reads itself again every few seconds). A claude.ai
 connector is connected on claude.ai instead: **Sign in** opens its page there; press **Reconnect** after.
 
-**Context** shows what fills the session's context window, as `/context` does in Claude Code: how much of it
+**Context** (in the Session menu, or a click on the context under the name) shows what fills the session's context window, as `/context` does in Claude Code: how much of it
 is used, as a bar and per part (system prompt, tools, MCP tools, memory files, skills, messages, the buffer
 kept free for compacting), and when Claude Code compacts the conversation. Tools that are only loaded when
 Claude needs them are listed but not counted. Below, folded: messages by kind, each MCP server's tools, the
 memory files, skills and agents, with their tokens.
 
-**Rules** lists the session's permission rules, as `/permissions` does: what Claude may do without asking,
+**Rules** (in the Session menu) lists the session's permission rules, as `/permissions` does: what Claude may do without asking,
 what it asks you about first and what it may not do, each in plain words with the rule as written and where
 it comes from (your settings, the project's, your organization's, how the session started, or allowed while
 it runs), and the folders Claude works in. To change them, edit the settings files (or `/permissions` in
@@ -317,7 +323,7 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
   if you don't want git to list it as untracked;
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
-  a turn, **End** stops the session (continue it later from the same panel or from New session);
+  a turn, **End session** in the Session menu stops the session (continue it later from the same panel or from New session);
 - a message you send while Claude works waits its turn: it shows faded above the box, marked **Waiting**,
   till Claude gets to it. **Send now** sends it at once: Claude stops what it is doing (or moves it to the
   background) and takes the message. **Edit** takes it back into the box to change and send again, **✕**
@@ -433,7 +439,7 @@ them):
   you press one, try another. **Turn off** leaves only **N** within the page.
 - **Day and night:** the work days and daylight hours, with presets. Changes show in the mine as you make
   them; **Save hours** keeps them, and closing the panel without saving puts the saved ones back.
-- **Chat** (the full page and the pop-out): docked at the side or over the mine, and the text size.
+- **Chat**: the text size, and on the full page and in the pop-out, docked at the side or over the mine.
 - **Files** (the Dwarfwatch window): how the [File panel](#the-folder-panel) saves: **Save automatically**, and
   what happens when a file you're editing changes on disk. They apply to an open File panel at once.
 - **About:** Dwarfwatch's version, the Claude CLI's (and whether it is logged in), and where Dwarfwatch

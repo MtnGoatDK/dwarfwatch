@@ -664,14 +664,28 @@
   .tv-note { color: #b3a594; align-self: center; }
 
   /* the chat panel: one session's conversation, read-only, over the mine like the tavern. Solid, and the
-     text in a column of comfortable width, at the size chosen with the Aa button (--ch-font). */
+     text in a column of comfortable width, at the size chosen in Settings (--ch-font). */
   .tavern.chat { --ch-font: 14px; --col: calc(var(--ch-font) * 48); }
-  .ch-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  /* the buttons don't shrink: when they don't fit beside the title, they wrap to a row of their own
+     instead of squeezing the title and its status under them */
+  .chat .tv-head { flex-wrap: wrap; row-gap: 6px; }
+  .chat .tv-close { margin-left: auto; }
+  .ch-title { flex: 1 1 160px; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
   .ch-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-state { flex: none; color: #b3a594; white-space: nowrap; }
   .ch-state[data-k="busy"] { color: #8fc0ff; }
   .ch-state[data-k="ready"] { color: #3ddc97; }
-  .ch-size { padding: 3px 8px; }
+  /* the state, then the context and failed MCP servers as small links to their views */
+  .ch-sub { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; } /* narrow: the links go under the state */
+  .ch-chip {
+    flex: none; padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: #8a7d6e;
+    font: inherit; white-space: nowrap; cursor: pointer;
+  }
+  .ch-chip::before { content: "·"; margin-right: 6px; color: #5a4d40; }
+  .ch-chip:hover, .ch-chip:focus-visible { color: #ffe9b8; text-decoration: underline; outline: none; }
+  .ch-chip[aria-pressed="true"] { color: #ffe9b8; }
+  .ch-mcpchip { color: #ff9b8a; }
+  .ch-menu[aria-expanded="true"], .ch-menu[data-open="true"] { background: #3a2e24; color: #ffe9b8; }
   .ch-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .ch-scroll:focus-visible { outline: 2px solid #c8962c; outline-offset: -2px; }
   .ch-list {
@@ -1050,13 +1064,13 @@
   .ch-fieldrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .ch-field select { color-scheme: dark; }
   .ch-send:disabled, .ch-askrow .tv-btn:disabled, .ch-newform .tv-btn:disabled { opacity: .6; cursor: default; }
-  .ch-end { padding: 3px 8px; }
   /* New session */
   /* Changes: the whole session's diff, in place of the conversation */
   .ch-sideview { flex: 1; min-height: 0; overflow: auto; padding: 10px max(16px, var(--gutter)) 20px; font-size: 13px; }
   .ch-sideview[hidden] { display: none; }
-  .ch-changes[aria-pressed="true"], .ch-mcp[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
-  .ch-mcp[data-failed="true"] { color: #ff9b8a; }
+  .ch-changes[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
+  .dock-menu .ch-mfail { margin-left: auto; padding-left: 12px; color: #ff9b8a; }
+  .dock-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid #3a2e24; }
   .ch-mcprow { padding: 7px 2px; border-top: 1px solid #2c231d; }
   .ch-mcpmain { display: flex; gap: 8px; align-items: center; min-width: 0; }
   .ch-mcpdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #6b5f52; }
@@ -1073,7 +1087,6 @@
   .ch-mcpmeta { margin: 2px 0 0 16px; color: #8a7d6e; font-size: 12px; overflow-wrap: anywhere; }
   .ch-mcpbad, .ch-dvnote.ch-mcpbad { color: #ff9b8a; }
   .ch-mcpmeta a { color: #e8c27a; }
-  .ch-ctx[aria-pressed="true"], .ch-rules[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
   /* the context window: a bar of what fills it, then each part */
   .ch-ctxbar { display: flex; height: 14px; margin: 10px 2px 4px; border-radius: 4px; overflow: hidden; background: #2a211b; }
   .ch-ctxbar span { flex: none; height: 100%; }
@@ -2499,17 +2512,16 @@ const chatPanel = (() => {
   el.setAttribute('role', 'dialog');
   el.innerHTML = '<div class="ch-grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the chat"' +
     ' title="Drag to resize · double-click for the default width"></div>' +
-    '<div class="tv-head"><div class="ch-title"><h2></h2><span class="ch-state"></span></div>' +
+    // the header: the name, and under or beside it what state the session is in, with its context and any failed
+    // MCP servers as links to those views. Then only Changes, the Session menu (the other views, Fork, Open in
+    // Claude, End) and what places the panel: the text size is in Settings.
+    '<div class="tv-head"><div class="ch-title"><h2></h2><div class="ch-sub"><span class="ch-state"></span>' +
+      '<button type="button" class="ch-chip ch-ctxchip" hidden title="What fills the context window (Context)"></button>' +
+      '<button type="button" class="ch-chip ch-mcpchip" hidden title="Which MCP servers failed to connect (MCP)"></button></div></div>' +
+    '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
+    '<button type="button" class="tv-btn ch-menu" hidden aria-haspopup="menu" aria-expanded="false" title="This session\'s context, MCP servers and rules; fork, open in Claude or end it">Session ▾</button>' +
     '<button type="button" class="tv-btn ch-split" hidden title="Open this conversation in a Chat panel of its own, to keep it beside another">⧉</button>' +
     '<button type="button" class="tv-btn ch-dock"></button>' +
-    '<button type="button" class="tv-btn ch-size">Aa</button>' +
-    '<button type="button" class="tv-btn ch-fork" hidden title="Start a copy of this session here, with all of it so far; this one stays as it is">Fork</button>' +
-    '<button type="button" class="tv-btn ch-changes" hidden title="Everything changed in this session\'s folder, as a diff">Changes</button>' +
-    '<button type="button" class="tv-btn ch-mcp" hidden title="This session\'s MCP servers: connected or not, turn them off or on, reconnect">MCP</button>' +
-    '<button type="button" class="tv-btn ch-ctx" hidden title="What fills this session\'s context window, as /context shows it">Context</button>' +
-    '<button type="button" class="tv-btn ch-rules" hidden title="This session\'s permission rules: what Claude may do without asking, must ask about, or may not do">Rules</button>' +
-    '<button type="button" class="tv-btn ch-open" hidden title="Open this session in the Claude app">Open in Claude</button>' +
-    '<button type="button" class="tv-btn ch-end" hidden title="End this session: Dwarfwatch stops its Claude process. You can continue it later.">End</button>' +
     '<button type="button" class="tv-close" title="Back to the mine (Esc)" aria-label="Close">✕</button></div>' +
     '<div class="ch-tabs" role="tablist" aria-label="Open conversations" hidden></div>' +
     '<div class="ch-new" hidden></div>' +
@@ -2586,13 +2598,11 @@ const chatPanel = (() => {
     btn.disabled = false;
     if (out.error) chatError(out.error);
   });
-  $('.ch-end', el).addEventListener('click', () => sessionAction('end', { id: chat.id }));
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
-  $('.ch-fork', el).addEventListener('click', (e) => forkSession({}, e.currentTarget));
-  $('.ch-changes', el).addEventListener('click', () => { if (sideView() === 'changes') showSideView(null); else openChanges(); });
-  $('.ch-mcp', el).addEventListener('click', () => { if (sideView() === 'mcp') showSideView(null); else openMcp(); });
-  $('.ch-ctx', el).addEventListener('click', () => { if (sideView() === 'context') showSideView(null); else openInfo('context'); });
-  $('.ch-rules', el).addEventListener('click', () => { if (sideView() === 'rules') showSideView(null); else openInfo('rules'); });
+  $('.ch-changes', el).addEventListener('click', () => toggleSideView('changes'));
+  $('.ch-ctxchip', el).addEventListener('click', () => toggleSideView('context'));
+  $('.ch-mcpchip', el).addEventListener('click', () => toggleSideView('mcp'));
+  $('.ch-menu', el).addEventListener('click', () => toggleSessionMenu());
   $('.ch-btw', el).addEventListener('click', (e) => { if (e.target.closest('.ch-btwclose')) { sideQuestions.delete(chat.id); renderBtw(); } });
   // archive a finished session: out of the list of sessions to continue (and back)
   $('.ch-archive', el).addEventListener('click', async (e) => {
@@ -2645,8 +2655,6 @@ const chatPanel = (() => {
   title.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rename(); } });
   for (const sel of el.querySelectorAll('.ch-opt')) sel.addEventListener('change', () => changeSetting(sel));
   $('.tv-close', el).addEventListener('click', () => closeChat());
-  $('.ch-open', el).addEventListener('click', () => { if (chat.id) openInClaude(chat.id); });
-  $('.ch-size', el).addEventListener('click', () => setChatSize((chatSize + 1) % CHAT_SIZES.length));
   $('.ch-dock', el).addEventListener('click', () => setChatDock(!chatDock));
   $('.ch-split', el).addEventListener('click', () => splitChat());
   // Resizing measures in screen pixels: in the overlay app the window itself moves as it widens, which
@@ -2772,10 +2780,83 @@ function setChatSize(i) {
   chatSize = i;
   store.set('dwarfwatch-chat-size', String(i));
   chatPanel.style.setProperty('--ch-font', CHAT_SIZES[i][1] + 'px');
-  const b = $('.ch-size', chatPanel);
-  b.title = `Text size: ${CHAT_SIZES[i][0]} (click for ${CHAT_SIZES[(i + 1) % CHAT_SIZES.length][0].toLowerCase()})`;
-  b.setAttribute('aria-label', b.title);
   if (follow) scroller.scrollTop = scroller.scrollHeight;
+}
+// The size is set in Settings, in the main page: the Chat panels in frames of their own follow it.
+window.addEventListener('storage', (e) => {
+  const i = Number(e.newValue);
+  if (e.key === 'dwarfwatch-chat-size' && CHAT_SIZES[i] && i !== chatSize) setChatSize(i);
+});
+
+// The Session menu, under its button: the views besides Changes (Context, MCP, Rules: ✓ on the one shown,
+// a click on it goes back to the conversation), then Fork, Open in Claude and End. Built when it opens, from
+// the session as it is then.
+let sessionMenu = null;
+function closeSessionMenu(focusBtn) {
+  if (!sessionMenu) return;
+  sessionMenu.cleanup();
+  sessionMenu.remove();
+  sessionMenu = null;
+  const b = $('.ch-menu', chatPanel);
+  b.setAttribute('aria-expanded', 'false');
+  if (focusBtn) b.focus();
+}
+function toggleSessionMenu() {
+  if (sessionMenu) { closeSessionMenu(); return; }
+  const s = sessionsById.get(chat.id), c = chat.control;
+  const running = !!(c && c.driven && !c.ended);
+  const btn = $('.ch-menu', chatPanel), doc = chatDoc();
+  const m = make('div', 'dock-menu ch-smenu');
+  m.setAttribute('role', 'menu');
+  m.setAttribute('aria-label', 'Session');
+  // checked: null for an action, else whether that view is the one shown
+  const item = (label, title, checked, fn, extra) => {
+    const b = make('button', 'dock-item');
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('role', checked === null ? 'menuitem' : 'menuitemcheckbox');
+    if (checked !== null) b.setAttribute('aria-checked', String(checked));
+    b.append(make('span', 'dock-check', checked ? '✓' : ''), make('span', '', label));
+    if (extra) b.append(extra);
+    b.addEventListener('click', () => { closeSessionMenu(); fn(); });
+    return b;
+  };
+  const view = (label, kind, title, extra) => item(label, title, sideView() === kind, () => toggleSideView(kind), extra);
+  if (running) {
+    const failed = c.mcpFailed || 0;
+    m.append(make('div', 'dock-mhead', 'View'),
+      view('Context', 'context', "What fills this session's context window, as /context shows it"),
+      view('MCP servers', 'mcp', "This session's MCP servers: connected or not, turn them off or on, reconnect",
+        failed ? make('span', 'ch-mfail', `${failed} failed`) : null),
+      view('Rules', 'rules', "This session's permission rules: what Claude may do without asking, must ask about, or may not do"));
+  }
+  const acts = [];
+  if (chat.version !== null && chat.version >= 0) { // once there is a transcript to copy
+    acts.push(item('Fork', 'Start a copy of this session here, with all of it so far; this one stays as it is', null, () => forkSession({}, btn)));
+  }
+  if (s && s.openable) acts.push(item('Open in Claude', 'Open this session in the Claude app', null, () => { if (chat.id) openInClaude(chat.id); }));
+  if (running) acts.push(item('End session', 'Dwarfwatch stops its Claude process. You can continue it later.', null, () => sessionAction('end', { id: chat.id })));
+  if (running && acts.length) m.append(make('hr'));
+  m.append(...acts);
+  doc.body.append(m);
+  const r = btn.getBoundingClientRect(), vw = doc.defaultView.innerWidth;
+  m.style.top = Math.round(r.bottom + 4) + 'px';
+  m.style.right = Math.max(4, Math.round(vw - r.right)) + 'px';
+  const items = () => [...m.querySelectorAll('.dock-item')];
+  m.addEventListener('keydown', (e) => {
+    const list = items(), at = list.indexOf(doc.activeElement);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeSessionMenu(true); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+    } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); list[e.key === 'Home' ? 0 : list.length - 1].focus(); }
+  });
+  const away = (e) => { if (!m.contains(e.target) && !btn.contains(e.target)) closeSessionMenu(); };
+  doc.addEventListener('pointerdown', away, true);
+  m.cleanup = () => doc.removeEventListener('pointerdown', away, true);
+  sessionMenu = m;
+  btn.setAttribute('aria-expanded', 'true');
+  items()[0]?.focus();
 }
 
 // meta: { name, cwd } for a session Dwarfwatch has just started or continued, which the mine does not know
@@ -2922,6 +3003,7 @@ function paintChatTabs() {
 function openChat(id, fromCard, meta) {
   if (mineOnly) { openWhereItRuns(id); return; } // the overlay has no chat
   if (!sessionsById.has(id) && !meta) return;
+  closeSessionMenu(); // it was the last session's
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
     closeLedger();
@@ -2968,6 +3050,7 @@ function rememberChat() {
 function closeChat() {
   if (chatOnly) { window.parent.postMessage({ dwChat: 'close' }, location.origin); return; } // the panel goes
   rememberChat();
+  closeSessionMenu();
   chatPanel.hidden = true;
   chat.id = null; chat.version = null; chat.meta = null; chat.focusAsk = null;
   clearInterval(chat.timer);
@@ -2988,19 +3071,30 @@ function paintChatHead() {
     : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
   st.dataset.k = state;
   set(st, { busy: 'Working', done: c && c.driven ? 'Waiting for you' : 'Finished', ready: 'Needs your input', ended: 'Ended' }[state]);
-  $('.ch-open', chatPanel).hidden = !(s && s.openable);
-  $('.ch-end', chatPanel).hidden = !(c && c.driven && !c.ended);
-  $('.ch-fork', chatPanel).hidden = !(chat.version !== null && chat.version >= 0); // once there is a transcript to copy
   const running = !!(c && c.driven && !c.ended);
   $('.ch-changes', chatPanel).hidden = !running;
-  const mcp = $('.ch-mcp', chatPanel);
-  mcp.hidden = !running;
-  $('.ch-ctx', chatPanel).hidden = !running;
-  $('.ch-rules', chatPanel).hidden = !running;
+  // the Session menu, when it has something in it (see toggleSessionMenu)
+  const menu = $('.ch-menu', chatPanel);
+  menu.hidden = !(running || (s && s.openable) || (chat.version !== null && chat.version >= 0));
+  if (menu.hidden) closeSessionMenu();
+  // the context sent with the latest model call: the same number as on the tunnel sign
+  const ctxTokens = running && s && s.tokens ? s.tokens.context || 0 : 0;
+  const ctx = $('.ch-ctxchip', chatPanel);
+  ctx.hidden = !ctxTokens;
+  set(ctx, `${fmtTokens(ctxTokens)} context`);
+  ctx.title = `${ctxTokens.toLocaleString()} tokens of context with the latest model call. Click for what fills it.`;
   const failed = running ? c.mcpFailed || 0 : 0;
-  set(mcp, failed ? 'MCP !' : 'MCP');
-  mcp.dataset.failed = String(failed > 0);
+  const mcp = $('.ch-mcpchip', chatPanel);
+  mcp.hidden = !failed;
+  set(mcp, `⚠ ${failed} MCP failed`);
   if (!running && sideView()) showSideView(null);
+}
+// The views that take the conversation's place: a second click on the same one goes back to the conversation.
+function toggleSideView(kind) {
+  if (sideView() === kind) { showSideView(null); return; }
+  if (kind === 'changes') openChanges();
+  else if (kind === 'mcp') openMcp();
+  else openInfo(kind);
 }
 
 // One fetch at a time per session; a fetch still running for a session you have left does not hold up the
@@ -3862,9 +3956,9 @@ function showSideView(kind) {
   $('.ch-scroll', chatPanel).hidden = !!kind;
   $('.ch-bottom', chatPanel).hidden = !!kind;
   $('.ch-changes', chatPanel).setAttribute('aria-pressed', String(kind === 'changes'));
-  $('.ch-mcp', chatPanel).setAttribute('aria-pressed', String(kind === 'mcp'));
-  $('.ch-ctx', chatPanel).setAttribute('aria-pressed', String(kind === 'context'));
-  $('.ch-rules', chatPanel).setAttribute('aria-pressed', String(kind === 'rules'));
+  $('.ch-ctxchip', chatPanel).setAttribute('aria-pressed', String(kind === 'context'));
+  $('.ch-mcpchip', chatPanel).setAttribute('aria-pressed', String(kind === 'mcp'));
+  $('.ch-menu', chatPanel).dataset.open = String(kind === 'context' || kind === 'mcp' || kind === 'rules'); // a view from its menu is shown
 }
 // The side view's head: ← Conversation, the title, what goes with it, ↻.
 function sideHead(title, extra, again) {
@@ -4280,13 +4374,8 @@ function openNewSession() {
   set($('h2', chatPanel), 'New session');
   $('h2', chatPanel).title = '';
   set($('.ch-state', chatPanel), '');
-  $('.ch-open', chatPanel).hidden = true;
-  $('.ch-end', chatPanel).hidden = true;
-  $('.ch-fork', chatPanel).hidden = true;
-  $('.ch-changes', chatPanel).hidden = true;
-  $('.ch-mcp', chatPanel).hidden = true;
-  $('.ch-ctx', chatPanel).hidden = true;
-  $('.ch-rules', chatPanel).hidden = true;
+  for (const sel of ['.ch-changes', '.ch-menu', '.ch-ctxchip', '.ch-mcpchip']) $(sel, chatPanel).hidden = true;
+  closeSessionMenu();
   chatPanel.setAttribute('aria-label', 'New session');
   const view = $('.ch-new', chatPanel);
   view.replaceChildren();
@@ -5277,7 +5366,7 @@ function closeSettings() {
 function openSettings() {
   const body = $('.st-body', settingsPanel);
   body.replaceChildren(alertsSection(), clockSection(), usageSection(), hotkeySection(), daySection(),
-    ...dockMode || mineOnly ? [] : [chatSection()], ...appHost && !mineOnly ? [filesSection()] : [], aboutSection()); // (in the dock, the chat is a panel)
+    ...mineOnly ? [] : [chatSection()], ...appHost && !mineOnly ? [filesSection()] : [], aboutSection()); // (in the dock, the chat is a panel)
   settingsDialog.hidden = false;
   $('.tv-close', settingsPanel).focus();
 }
@@ -5468,8 +5557,10 @@ function chatSection() {
   size.addEventListener('change', () => setChatSize(Number(size.value)));
   const row = make('div', 'st-row');
   row.append(make('span', 'st-what', 'Text size'), size);
-  // undocked, an open chat would go over the mine, where these settings are: it closes instead
-  sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }), row);
+  // undocked, an open chat would go over the mine, where these settings are: it closes instead. (In the
+  // dock, the chat is a panel: only its text size is set here.)
+  if (!dockMode) sec.append(stCheck('Dock the chat at the side (◨), instead of over the mine', chatDock, (on) => { if (!on && !chatPanel.hidden) closeChat(); setChatDock(on); }));
+  sec.append(row);
   return sec;
 }
 
