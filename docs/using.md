@@ -69,7 +69,7 @@ The app (Windows) has two windows, and either or both can be open:
   below. The small-window button in its bar shows the overlay.
 
 In both, the bar is a shortcut too: **2 need you** opens the session that has waited longest for you (again
-for the next, like the jump hotkey), each name after it opens that session, and in the window the usage
+for the next, like the jump hotkey and **N**), each name after it opens that session, and in the window the usage
 meters under it open the **Usage** panel. The full page (the mine big, with the lanes and cards) opens from
 [⚙ Settings](#settings) → **About**.
 
@@ -80,7 +80,7 @@ The window's views are panels you arrange like an editor's tool windows: **Mine*
 **Chat**, **Ledger**, **Crew** (the dwarves, also opened from the tavern in the mine), **Usage** (see [Plan usage](#plan-usage-an-estimate)), **Folder**, **Diff**, **Editor** (see [below](#the-folder-panel)) and **Terminal** (see [below](#the-terminal-panel)). Drag a panel's tab onto an edge of another to split them, or onto another tab bar
 to stack them as tabs; drag the line between two to resize them; close one with the ✕ on its tab (every
 tab has one, dim until you point at it), and right-click a tab to maximize it. A panel you open goes where
-it belongs, but never over the one you are using: rather into another group, or beside it. **Layout** in the bar lists the views (tick one to open or close it; **Chat**
+it belongs, but never over the one you are using: rather into another group, or beside it. **Layout** in the bar lists the views (↑ ↓ move through it; tick one to open or close it; **Chat**
 opens the conversation you closed last, or **＋ New session** when there is none) and three
 ready-made layouts: **Mine alone**, **Sessions alone** and **Sessions beside the mine**. A panel alone in its
 group shows no tab bar, so it shows only its own header: hold the pointer at its top edge a moment and its tab
@@ -216,7 +216,7 @@ lines it added and removed; a click on it opens the change as a diff. A click on
 opens what it returned: a command's output, what a search found, the error it failed with (in red). Colour
 codes are taken out, and very long output keeps its start and its end. Images a call returned (a Grafana
 panel, for example) show under its line, and so do charts and diagrams Claude drew in the Claude app
-(`show_widget`), live, in a sandboxed frame; a `sendPrompt` button in one puts its text in the message box.
+(`show_widget`), live, in a sandboxed frame; a `sendPrompt` button in one puts its text in the message box, after anything you had typed.
 Screenshots from driving a browser or the desktop stay folded with the calls around them. Sessions you start or continue from
 **＋ New session** can be typed into (see [below](#typing-into-sessions)); others are read-only, and
 desktop-app sessions have **Open in Claude** under the conversation (and in the **Session ▾** menu) to reply
@@ -371,7 +371,7 @@ CLI, so you can type into them from the chat panel:
 - when a request to the API fails and Claude Code tries again (no connection, the API overloaded or rate
   limiting, a server error), a line above the box says so in amber: what
   went wrong, which try comes next and in how many seconds. It goes as soon as the API answers; if Claude
-  Code gives up, the turn ends with its error in red;
+  Code gives up, the turn ends with its error in red (its **✕** dismisses it);
 - after a turn, Claude often suggests what you might say next: it shows greyed in the empty box, and
   **Tab** puts it in the box to change or send (it is never sent by itself). Not every turn gets one (never
   the first, and fewer when you keep ignoring them). It needs Claude Code 2.1.314 or later;

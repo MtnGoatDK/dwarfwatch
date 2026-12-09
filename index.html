@@ -914,6 +914,9 @@
   }
   .ch-status[hidden] { display: none; }
   .ch-status-text { flex: 1; min-width: 0; }
+  .ch-errx { flex: none; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: inherit; font: 12px/18px system-ui, sans-serif; cursor: pointer; opacity: .7; }
+  .ch-errx:hover, .ch-errx:focus-visible { opacity: 1; background: #3a2420; outline: none; }
+  .ch-errx[hidden] { display: none; }
   .ch-status[data-k="busy"] .ch-status-text::before {
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
     background: #6ea8fe; animation: ch-pulse 1.2s ease-in-out infinite;
@@ -1683,7 +1686,7 @@ const ICONS = {
 };
 const setIcon = (b, name) => { b.innerHTML = ICONS[name]; };
 
-const JUMP_TIP = 'Open the session that has waited longest for you; again for the next';
+const JUMP_TIP = 'Open the session that has waited longest for you; again for the next (or press N)';
 function makeOverlayBar(doc, buttons) {
   const bar = doc.createElement('div');
   bar.className = 'ov-bar';
@@ -2648,6 +2651,7 @@ const chatPanel = (() => {
       '<div class="ch-activity"><details class="ch-tasks" hidden><summary></summary><ol></ol></details>' +
       '<details class="ch-bg" hidden><summary></summary><div class="ch-bg-list"></div></details></div>' +
       '<div class="ch-status" hidden><span class="ch-status-text"></span>' +
+        '<button type="button" class="ch-errx" hidden title="Dismiss this error" aria-label="Dismiss this error">✕</button>' +
         '<button type="button" class="tv-btn ch-tobg" hidden>Move to background</button>' +
         '<button type="button" class="tv-btn ch-resume" hidden title="Ask Claude to carry on with the turn that was cut off">Resume turn</button></div>' +
       '<div class="ch-btw" hidden></div>' +
@@ -2717,6 +2721,11 @@ const chatPanel = (() => {
     if (out.error) chatError(out.error);
   });
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  $('.ch-errx', el).addEventListener('click', () => {
+    chat.errGone = chat.localError || (chat.control && chat.control.error) || '';
+    chat.localError = '';
+    renderControl(chat.control);
+  });
   $('.ch-askshow', el).addEventListener('click', () => {
     showSideView(null);
     const first = $('.ch-ask .ch-qopt, .ch-ask .tv-btn.primary', el);
@@ -3791,7 +3800,10 @@ function chatError(text) {
 function renderControl(c) {
   const driven = !!(c && c.driven);
   const status = $('.ch-status', chatPanel), statusText = $('.ch-status-text', status);
-  const err = chat.localError || (c && c.error) || '';
+  // an error you dismissed (✕) stays away until another one comes
+  const errNow = chat.localError || (c && c.error) || '';
+  const err = errNow && errNow !== chat.errGone ? errNow : '';
+  $('.ch-errx', chatPanel).hidden = !err;
   const working = driven && c.busy && !(c.pending && c.pending.length);
   const cutOff = driven && c.interrupted && !working;
   const retry = working && c.retry; // the API failed and the CLI tries again
@@ -5130,7 +5142,10 @@ function listenToWidgets(win) {
     if (typeof d.prompt === 'string' && d.prompt.trim()) {
       const form = $('.ch-compose', chatPanel), box = $('.ch-compose textarea', chatPanel);
       if (!form || form.hidden || !box) return; // a session you can't type into
-      box.value = d.prompt.slice(0, 4000);
+      // after what you have typed, not over it
+      const said = box.value.replace(/\s+$/, ''), add = d.prompt.slice(0, 4000);
+      box.value = said ? said + '\n\n' + add : add;
+      box.setSelectionRange(box.value.length, box.value.length);
       box.dispatchEvent(new win.Event('input', { bubbles: true }));
       box.focus();
     }
@@ -7740,8 +7755,18 @@ function toggleDockMenu() {
     save.replaceWith(box);
     box.focus();
   }, true);
+  // the keyboard, as in the Session menu: ↑ ↓ Home End go through the items (not while naming a layout)
+  m.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    const list = [...m.querySelectorAll('.dock-item')], at = list.indexOf(document.activeElement);
+    if (!list.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+    } else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); list[e.key === 'Home' ? 0 : list.length - 1].focus(); }
+  });
   m.append(save,
-    make('p', 'dock-mhint', "A panel on its own shows its tab when you point at its top edge. Drag a tab to move it: onto an edge to split, onto another tab bar to stack them. Right-click a tab to maximize it."));
+    make('p', 'dock-mhint', "A panel on its own shows its tab when you rest the pointer at its top edge. Drag a tab to move it: onto an edge to split, onto another tab bar to stack them. Right-click a tab to maximize it."));
   document.body.append(m);
   const r = $('.ov-layout', overlayBar).getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 4) + 'px';
