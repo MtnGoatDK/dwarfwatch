@@ -210,6 +210,15 @@ test('markdown: inline, and nothing runs', () => {
     'span.ch-ref[title=src/a.js]("file") " and " span.ch-ref[title=javascript:alert(1]("bad") ")")',
   ]);
   assert.deepEqual(md('<img src=x onerror=alert(1)>'), ['p("<img src=x onerror=alert(1)>")'], 'HTML stays text');
+  // bare addresses are links too, without the punctuation after them
+  const a = (u) => `a[href=${u} target=_blank rel=noopener noreferrer title=${u}]("${u}")`;
+  assert.deepEqual(md("I've made a page: https://claude.ai/artifact/KZxZXT9 and it links back."),
+    [`p("I've made a page: " ${a('https://claude.ai/artifact/KZxZXT9')} " and it links back.")`]);
+  assert.deepEqual(md('See https://x.com/a. Or (https://x.com/b), or https://en.wikipedia.org/wiki/Foo_(bar)!'),
+    [`p("See " ${a('https://x.com/a')} ". Or (" ${a('https://x.com/b')} "), or " ${a('https://en.wikipedia.org/wiki/Foo_(bar)')} "!")`]);
+  assert.deepEqual(md('<https://x.com/c> and **at https://x.com/d**'), [`p(${a('https://x.com/c')} " and " b("at " ${a('https://x.com/d')}))`]);
+  assert.deepEqual(md('`https://x.com/code` and mail@https://no and ftp://x.com'), ['p(code("https://x.com/code") " and mail@https://no and ftp://x.com")'],
+    'in code, after other text, or another scheme: not a link');
 });
 
 // --- diffs (the line diff is MRAkdown's) ---------------------------------------------------------

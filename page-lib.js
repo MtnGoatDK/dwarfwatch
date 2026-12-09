@@ -238,7 +238,20 @@
   const MD_TABLE = /^\s*\|.*\|\s*$/;
   const MD_QUOTE = /^\s*>\s?(.*)$/;
   const MD_LIST = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
-  const MD_INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/g;
+  // (a bare http(s) address, or one in <angle brackets>, is a link too)
+  const MD_INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|<?(?<![\w/@])(https?:\/\/[^\s<>"`]+)>?|\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/g;
+  // What ends a sentence after an address isn't part of it: "see https://x.com/a." links https://x.com/a. A
+  // closing bracket stays only when the address opened one (https://en.wikipedia.org/wiki/Foo_(bar)).
+  function bareUrl(raw) {
+    let url = raw.replace(/>$/, '');
+    for (;;) {
+      const end = url.slice(-1);
+      if (/[.,;:!?'*_]/.test(end)) url = url.slice(0, -1);
+      else if (end === ')' && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) url = url.slice(0, -1);
+      else if (end === ']' && (url.match(/\[/g) || []).length < (url.match(/\]/g) || []).length) url = url.slice(0, -1);
+      else return url;
+    }
+  }
   const mdBlockStart = (l) => MD_FENCE.test(l) || MD_HEAD.test(l) || MD_RULE.test(l) || MD_TABLE.test(l) || MD_QUOTE.test(l) || MD_LIST.test(l);
 
   function elIn(doc, tag, cls, text) {
@@ -372,8 +385,15 @@
         } else node = elIn(doc, 'span', 'ch-ref');
         node.title = url;
         inline(node, m[2]);
-      } else if (m[4] !== undefined) { node = elIn(doc, 'b'); inline(node, m[4]); }
-      else { node = elIn(doc, 'i'); inline(node, m[5]); }
+      } else if (m[4] !== undefined) {
+        const url = bareUrl(m[4]), angled = m[0].startsWith('<') && m[0].endsWith('>') && url === m[4];
+        if (m[0].startsWith('<') && !angled) el.append(doc.createTextNode('<')); // a < that wasn't a bracket pair
+        node = elIn(doc, 'a', '', url);
+        node.href = url; node.target = '_blank'; node.rel = 'noopener noreferrer'; node.title = url;
+        // what was trimmed off its end goes back as text
+        last = m.index + (angled ? m[0].length : (m[0].startsWith('<') ? 1 : 0) + url.length);
+      } else if (m[5] !== undefined) { node = elIn(doc, 'b'); inline(node, m[5]); }
+      else { node = elIn(doc, 'i'); inline(node, m[6]); }
       el.append(node);
     }
     if (last < text.length) el.append(doc.createTextNode(text.slice(last)));
