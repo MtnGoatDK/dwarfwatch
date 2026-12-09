@@ -83,6 +83,8 @@ to switch between them. **Save this
 layout…** keeps the current one under a name (Enter saves; the same name replaces it); it is then listed
 under **Saved**, to bring back with a click, or delete with the ✕ that shows when you point at it. A saved
 layout opens or closes the Ledger and the Crew as they were; an open chat keeps its panel, in the layout's spot for it.
+No layout, saved or ready-made, ends a terminal or closes a Chat panel of its own: those that are open stay,
+put back under the mine and beside the chat when the layout has no place for them.
 The current layout is remembered too. Both are kept in the window's own browser storage, so the Dwarfwatch
 window and a `?overlay=1` tab in your browser each have their own. When the window is resized, the widest
 panel (usually the mine) takes the difference, so the list and the chat keep their widths. The chat's
@@ -172,7 +174,7 @@ so colours, prompts and full-screen programs work as in Windows Terminal. **Ctrl
 selected (with nothing selected it goes to the shell, to stop what runs); **Ctrl+V** pastes. Closing the
 panel ends its shell. When the shell ends by itself, the panel says so, and **Enter** starts a new one. A
 saved layout, or the next start, opens its terminals again with new shells in their folders (reloading the
-page ends the ones that ran). It needs the overlay app: in a `?overlay=1` browser tab the panel says so.
+page ends the ones that ran); a terminal already running keeps its shell when you pick a layout. It needs the overlay app: in a `?overlay=1` browser tab the panel says so.
 
 A PowerShell (or cmd) block in Claude's reply has a **▶ Terminal** button: it runs the block in that session's
 terminal right away, as if typed in and Enter pressed (each line of a longer block in turn). That's the
@@ -217,6 +219,14 @@ transcript, so they show for every session, the Claude app's too.
 Claude's thinking, where the transcript has it (most thinking is written without its text), shows as a
 quiet **Thinking** line that opens into it.
 
+What you type in a session's message box, and the images you attach, stay with that session: switching to
+another tab, opening New session or closing the chat keeps them, and they are back when you open it again.
+**Esc** steps back one thing at a time: from Changes, MCP servers, Context or Rules to the conversation, out
+of a box you have typed in (what you typed stays), and only then closes the chat. A New session form with a
+first message or images in it stays open. A chat opens with the conversation focused, and the message box
+once it is known that you can type there; after you answer a question, the next one (or the box) gets the
+focus. In the Dwarfwatch window, an opening chat comes to the front of the panels it is stacked with.
+
 **Click the title** to rename a session (any session; Enter saves, Escape doesn't). Your name wins over the
 Claude app's and Dwarfwatch's own; an empty one gives theirs back. A finished session has **Archive** next
 to Continue here: it leaves the list of sessions to continue, and **Archived** in that list shows them (with
@@ -248,7 +258,8 @@ to the Chat panel (or drag its tab out of the strip onto the panels: it lands wh
 or stacked with it, like a panel's tab), so you can keep two or more side by side, stacked or wherever you drag them; the Chat
 panel goes on with its next tab. Each such panel shows one conversation, with everything the chat has
 (replies, permission prompts, Continue here), named after its session; its **✕** (or Esc) closes it. They
-are kept with the layout, but a ready-made layout from **Layout** closes them.
+are kept with the layout, and picking another layout keeps them open. Opening a session that has a Chat panel
+of its own (from the mine, the list or the jump hotkey) shows that panel.
 
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It follows the CLI's task tools as well as the
@@ -324,6 +335,7 @@ longer exists can only be read). Dwarfwatch runs those sessions itself through t
 
 - your messages go in from the box at the bottom (paste, drop or attach images too); **Stop** interrupts
   a turn, **End session** in the Session menu stops the session (continue it later from the same panel or from New session);
+  while Claude works or messages wait their turn, the first click asks, and a second one ends it;
 - a message you send while Claude works waits its turn: it shows faded above the box, marked **Waiting**,
   till Claude gets to it. **Send now** sends it at once: Claude stops what it is doing (or moves it to the
   background) and takes the message. **Edit** takes it back into the box to change and send again, **✕**
@@ -432,7 +444,8 @@ elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibra
 them):
 
 - **Alerts:** a chime when a session finishes or needs you, and in a browser tab a desktop notification
-  while the tab is in the background. Each window (the overlay, a browser tab) keeps its own.
+  while the tab is in the background. Each browser tab keeps its own; the app's overlay and window share
+  one, and only one of them chimes.
 - **Usage meters:** the reading described [above](#plan-usage-an-estimate).
 - **Jump hotkey** (the overlay app): **Change** and press the new keys; it works at once and is kept. A
   combination another app (or Windows) already has never reaches Dwarfwatch, so if nothing happens when
@@ -478,3 +491,6 @@ Dwarfwatch says what is wrong where you would run into it:
   keeps only whether the CLI is there, its version and whether it is logged in.
 - **The port is taken:** another program uses port 4777, and the overlay says so; set `DWARFWATCH_PORT`
   to a free port.
+- **The server stops while Dwarfwatch runs:** the full page says so above the sessions; the overlay, the
+  Dwarfwatch window and the pop-out turn their bar's dot red and say **No server**, as what they show is from
+  before. Close Dwarfwatch and start it again (the app starts the server), or run `node server.js`.

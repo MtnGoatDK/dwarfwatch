@@ -361,6 +361,89 @@ test('app window: the dock, and what the overlay sends it', opts, async () => {
   noErrors();
 });
 
+test('app window: a layout keeps the terminals and Chat panels of their own, with the same shell', opts, async () => {
+  await openInApp('/?overlay=1&window=1', 'dock && dock.panels.length', 'the window');
+  const r = await page(`
+    const pid = openTerminal('C:/work/demo');
+    openChatPanel('${ID(11)}', { name: 'Eleventh', cwd: '' });
+    await new Promise((d) => setTimeout(d, 200));
+    const term = terms.get(pid).term;
+    sent.length = 0;
+    applyPreset('mine');
+    const afterPreset = { ids: dock.panels.map((p) => p.id).sort(), same: terms.get(pid)?.term === term, floats: chatFloats.size,
+      closed: sent.filter((m) => m.type === 'term-close').length };
+    dock.getPanel(pid).api.close(); // closed by you: its shell ends
+    return { pid, afterPreset, closedByHand: sent.some((m) => m.type === 'term-close' && m.id === pid), left: terms.has(pid) };`);
+  assert.deepEqual(r.afterPreset, { ids: ['chat:' + ID(11), 'mine', r.pid].sort(), same: true, floats: 1, closed: 0 });
+  assert.equal(r.closedByHand, true);
+  assert.equal(r.left, false);
+  noErrors();
+});
+
+test('overlay: a draft stays with its session, Esc steps back, and the chat comes to the front', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    openChat('${ID(12)}', false, { name: 'Twelfth', cwd: '' });
+    await new Promise((d) => setTimeout(d, 150));
+    const box = document.querySelector('.ch-compose textarea'), panel = document.querySelector('.tavern.chat');
+    box.value = 'for twelve';
+    openChat('${ID(13)}', false, { name: 'Thirteenth', cwd: '' });
+    const other = box.value;
+    openChat('${ID(12)}', false, { name: 'Twelfth', cwd: '' });
+    const back = box.value;
+    const esc = (t) => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    box.focus();
+    esc(box); // a box with text in it: only lets go of the focus
+    const afterTyped = { open: !panel.hidden, focused: document.activeElement === box };
+    showSideView('rules');
+    esc(document.querySelector('.ch-scroll'));
+    const afterView = { open: !panel.hidden, view: sideView() };
+    // stacked behind the mine, a chat that opens comes to the front
+    dock.getPanel('chat').api.moveTo({ group: dock.getPanel('mine').group, position: 'center' });
+    dock.getPanel('mine').api.setActive();
+    openChat('${ID(13)}', false, { name: 'Thirteenth', cwd: '' });
+    const front = dock.getPanel('chat').api.isVisible;
+    esc(document.querySelector('.ch-scroll'));
+    return { other, back, afterTyped, afterView, front, closed: panel.hidden, kept: chatDrafts.get('${ID(12)}')?.text || '' };`);
+  assert.equal(r.other, '', 'another session starts with its own (empty) box');
+  assert.equal(r.back, 'for twelve', 'and the draft comes back with its session');
+  assert.deepEqual(r.afterTyped, { open: true, focused: false });
+  assert.deepEqual(r.afterView, { open: true, view: null }, 'Esc in a side view goes back to the conversation');
+  assert.equal(r.front, true);
+  assert.equal(r.closed, true, 'then Esc closes the chat');
+  assert.equal(r.kept, 'for twelve', 'drafts of sessions not shown are kept');
+  noErrors();
+});
+
+test('overlay: the bar says when the server is gone, and End session asks first mid-turn', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    showOffline(true);
+    const bar = document.querySelector('.ov-bar');
+    const off = { flag: bar.dataset.offline, count: bar.querySelector('.ov-count').textContent };
+    showOffline(false);
+    openChat('${ID(14)}', false, { name: 'Fourteenth', cwd: '' });
+    await new Promise((d) => setTimeout(d, 150));
+    const onOpen = document.activeElement.className;
+    sessionsById.set('${ID(14)}', { id: '${ID(14)}', name: 'Fourteenth', driven: true });
+    chat.control = { driven: true, busy: true, canSend: true };
+    renderControl(chat.control);
+    const typing = document.activeElement === document.querySelector('.ch-compose textarea');
+    paintChatHead();
+    document.querySelector('.ch-menu').click();
+    const end = [...document.querySelectorAll('.ch-smenu .dock-item')].find((b) => b.textContent.includes('End session'));
+    end.click();
+    const asked = { text: end.textContent, open: !!document.querySelector('.ch-smenu') };
+    closeSessionMenu();
+    return { off, back: bar.dataset.offline, asked, onOpen, typing };`);
+  assert.equal(r.onOpen, 'ch-scroll', 'a chat opens with the focus in the conversation, not on ✕');
+  assert.equal(r.typing, true, 'and where you can type, the box gets it');
+  assert.deepEqual(r.off, { flag: 'true', count: 'No server' });
+  assert.equal(r.back, 'false');
+  assert.deepEqual(r.asked, { text: 'End it? Claude stops mid-turn', open: true }, 'the first click asks, the menu stays');
+  noErrors();
+});
+
 test('full page: loads without errors, with settings as a dialog', opts, async () => {
   await open('/', 'document.querySelector("#settings-btn")', 'the page');
   const r = await page(`

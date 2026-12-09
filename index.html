@@ -129,6 +129,9 @@
   .ov-bar[data-tone="busy"] .ov-dot { background: #6ea8fe; }
   .ov-count { flex: none; font-weight: 600; }
   .ov-bar[data-tone="ready"] .ov-count { color: #3ddc97; }
+  /* the server gone (see showOffline): after the tones, so it wins over them */
+  .ov-bar[data-offline="true"] .ov-dot { background: #ff6b57; box-shadow: none; }
+  .ov-bar[data-offline="true"] .ov-count, .ov-bar[data-offline="true"] .ov-names { color: #ff9b8a; }
   .ov-names { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b3a594; }
   .ov-bar { app-region: drag; -webkit-app-region: drag; } /* moves the window in the overlay app */
   .ov-btn {
@@ -1071,6 +1074,7 @@
   .ch-changes[aria-pressed="true"] { background: #3a2e24; color: #ffe9b8; }
   .dock-menu .ch-mfail { margin-left: auto; padding-left: 12px; color: #ff9b8a; }
   .dock-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid #3a2e24; }
+  .dock-item[data-sure] { color: #ff9b8a; }
   .ch-mcprow { padding: 7px 2px; border-top: 1px solid #2c231d; }
   .ch-mcpmain { display: flex; gap: 8px; align-items: center; min-width: 0; }
   .ch-mcpdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #6b5f52; }
@@ -1949,6 +1953,22 @@ function renderUsage(u) {
   }
 }
 
+// The server gone: the full page says so above the sessions; the overlay, the window and the pop-out, which
+// show no page, say it in their bar (red), as their dwarves would otherwise just stand still.
+let offline = false;
+function showOffline(on) {
+  $('#offline').hidden = !on;
+  if (on === offline) return;
+  offline = on;
+  if (!overlayBar) return;
+  overlayBar.dataset.offline = String(on);
+  if (on) {
+    set($('.ov-count', overlayBar), 'No server');
+    set($('.ov-names', overlayBar), 'Lost contact with the Dwarfwatch server: what shows is from before');
+    overlayBar.title = appHost ? 'Close Dwarfwatch and start it again: the app starts the server.' : 'Start it again: node server.js';
+  } else overlayBar.title = ''; // the next poll paints the bar again
+}
+
 function renderOverlay(groups) {
   if (!overlayBar) return;
   const n = { ready: groups.ready.length, busy: groups.busy.length, done: groups.done.length };
@@ -2599,6 +2619,7 @@ const chatPanel = (() => {
     if (out.error) chatError(out.error);
   });
   $('.ch-continue', el).addEventListener('click', () => continueSession(chat.id));
+  $('.ch-ask', el).addEventListener('click', (e) => { if (e.target.closest('button')) chat.answering = true; }); // see renderControl
   $('.ch-changes', el).addEventListener('click', () => toggleSideView('changes'));
   $('.ch-ctxchip', el).addEventListener('click', () => toggleSideView('context'));
   $('.ch-mcpchip', el).addEventListener('click', () => toggleSideView('mcp'));
@@ -2688,7 +2709,19 @@ const chatPanel = (() => {
   });
   $('.ch-jump', el).addEventListener('click', () => { scroller.scrollTop = scroller.scrollHeight; });
   scroller.addEventListener('scroll', () => { if (nearBottom(scroller)) $('.ch-jump', el).hidden = true; });
-  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeChat(); } });
+  // Esc steps back one thing at a time: a view in the conversation's place goes back to the conversation; a
+  // box you have typed in lets go of the focus (what you typed stays); a New session form you have started
+  // on stays open, as closing would lose it. Only then does the chat close.
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    const t = e.target, scroller = $('.ch-scroll', el);
+    if (sideView()) { showSideView(null); scroller.focus({ preventScroll: true }); return; }
+    const typed = t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'); // (tags: the pop-out is another window)
+    if (typed && t.value.trim()) { t.blur(); if (!scroller.hidden) scroller.focus({ preventScroll: true }); return; }
+    if (!$('.ch-new', el).hidden && ($('.ch-newform textarea', el)?.value.trim() || (newAtt && newAtt.count()))) return;
+    closeChat();
+  });
   mineEl.append(el);
   return el;
 })();
@@ -2809,8 +2842,9 @@ function toggleSessionMenu() {
   const m = make('div', 'dock-menu ch-smenu');
   m.setAttribute('role', 'menu');
   m.setAttribute('aria-label', 'Session');
-  // checked: null for an action, else whether that view is the one shown
-  const item = (label, title, checked, fn, extra) => {
+  // checked: null for an action, else whether that view is the one shown. sure: a question that the first
+  // click puts in the item's place; only a second click does it.
+  const item = (label, title, checked, fn, extra, sure) => {
     const b = make('button', 'dock-item');
     b.type = 'button';
     b.title = title;
@@ -2818,7 +2852,11 @@ function toggleSessionMenu() {
     if (checked !== null) b.setAttribute('aria-checked', String(checked));
     b.append(make('span', 'dock-check', checked ? '✓' : ''), make('span', '', label));
     if (extra) b.append(extra);
-    b.addEventListener('click', () => { closeSessionMenu(); fn(); });
+    b.addEventListener('click', () => {
+      if (sure && !b.dataset.sure) { b.dataset.sure = '1'; b.children[1].textContent = sure; return; }
+      closeSessionMenu();
+      fn();
+    });
     return b;
   };
   const view = (label, kind, title, extra) => item(label, title, sideView() === kind, () => toggleSideView(kind), extra);
@@ -2835,7 +2873,12 @@ function toggleSessionMenu() {
     acts.push(item('Fork', 'Start a copy of this session here, with all of it so far; this one stays as it is', null, () => forkSession({}, btn)));
   }
   if (s && s.openable) acts.push(item('Open in Claude', 'Open this session in the Claude app', null, () => { if (chat.id) openInClaude(chat.id); }));
-  if (running) acts.push(item('End session', 'Dwarfwatch stops its Claude process. You can continue it later.', null, () => sessionAction('end', { id: chat.id })));
+  if (running) {
+    // mid-turn, or with messages waiting their turn, ending loses something: asked first
+    const queued = (c.queued || []).length;
+    const sure = c.busy ? 'End it? Claude stops mid-turn' : queued ? `End it? ${queued} queued message${queued === 1 ? '' : 's'} won't be sent` : null;
+    acts.push(item('End session', 'Dwarfwatch stops its Claude process. You can continue it later.', null, () => sessionAction('end', { id: chat.id }), null, sure));
+  }
   if (running && acts.length) m.append(make('hr'));
   m.append(...acts);
   doc.body.append(m);
@@ -3003,6 +3046,8 @@ function paintChatTabs() {
 function openChat(id, fromCard, meta) {
   if (mineOnly) { openWhereItRuns(id); return; } // the overlay has no chat
   if (!sessionsById.has(id) && !meta) return;
+  const own = dock && dock.getPanel('chat:' + id);
+  if (own) { own.api.setActive(); return; } // it has a Chat panel of its own: that one, not a second copy here
   closeSessionMenu(); // it was the last session's
   if (!chatDock) { // over the mine, it would cover these
     if (!crewPanel.hidden) closeCrew();
@@ -3010,6 +3055,8 @@ function openChat(id, fromCard, meta) {
     closeSettings();
   }
   if (chat.id !== id) {
+    saveDraft();
+    restoreDraft(id);
     chat.prevId = chat.id;
     Object.assign(chat, { id, version: null, gen: null, units: new Map(), open: new Set(), patches: new Map(), lastN: -1, drawn: false, control: null, asked: '', localError: '' });
     $('.ch-list', chatPanel).replaceChildren();
@@ -3026,11 +3073,17 @@ function openChat(id, fromCard, meta) {
   showNewView(false);
   chatPanel.hidden = false;
   placeChat();
+  showChatPanel();
   folderSoon();
   paintChatHead();
   renderControl(chat.control);
   if (fromCard && !chatDock && !pip && !overlayMode) mineEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  $('.tv-close', chatPanel).focus({ preventScroll: true });
+  // the focus in the conversation for now (not on ✕, where Enter would close it); once it is known whether you
+  // can type here, the message box gets it (see renderControl)
+  const toConversation = () => { if (chat.id === id && !chatPanel.contains(chatDoc().activeElement)) $('.ch-scroll', chatPanel).focus({ preventScroll: true }); };
+  toConversation();
+  requestAnimationFrame(toConversation); // a Chat panel the dock has only just made is in the page by then
+  chat.focusOpen = id;
   loadChat();
   clearInterval(chat.timer);
   // every quarter second while a session Dwarfwatch runs is working (its reply shows as it is written), every
@@ -3041,6 +3094,11 @@ function openChat(id, fromCard, meta) {
     if (chat.tick % every === 0) loadChat();
   }, 250);
 }
+// In the dock, the Chat panel to the front of its group: it may be stacked behind the mine or another panel.
+function showChatPanel() {
+  const p = dock && chatDock && dock.getPanel('chat');
+  if (p && !p.api.isVisible) p.api.setActive();
+}
 let lastChat = null; // the conversation last closed, { id, meta }: the ▦ menu's Chat opens it again
 function rememberChat() {
   if (!chat.id) return;
@@ -3050,6 +3108,7 @@ function rememberChat() {
 function closeChat() {
   if (chatOnly) { window.parent.postMessage({ dwChat: 'close' }, location.origin); return; } // the panel goes
   rememberChat();
+  saveDraft();
   closeSessionMenu();
   chatPanel.hidden = true;
   chat.id = null; chat.version = null; chat.meta = null; chat.focusAsk = null;
@@ -3238,7 +3297,28 @@ function attachments(tray, say) {
       return done.map(({ type, data }) => ({ type, data }));
     },
     clear() { for (const it of [...items]) drop(it); },
+    // A draft's images, taken out of the tray to put back later (see chat drafts), and put back.
+    stash() { const out = items; for (const it of out) it.el.remove(); items = []; return out; },
+    restore(list) { for (const it of list) { tray.append(it.el); items.push(it); } },
   };
+}
+
+// What you had typed (and the images you had attached) in a session's message box, kept while you read
+// another session or the New session form, so it is neither lost nor sent to the wrong session.
+const chatDrafts = new Map(); // session id -> { text, imgs }
+function saveDraft() {
+  if (!chat.id) return;
+  const box = $('.ch-compose textarea', chatPanel), text = box.value, imgs = chatAtt.stash();
+  if (text.trim() || imgs.length) chatDrafts.set(chat.id, { text, imgs }); else chatDrafts.delete(chat.id);
+  box.value = '';
+  fitBox(box);
+}
+function restoreDraft(id) {
+  const d = chatDrafts.get(id), box = $('.ch-compose textarea', chatPanel);
+  chatDrafts.delete(id);
+  box.value = d ? d.text : '';
+  if (d) chatAtt.restore(d.imgs);
+  fitBox(box);
 }
 
 // Ctrl+V into a message box: images go to its tray; text still pastes as text.
@@ -3630,15 +3710,30 @@ function renderControl(c) {
   const key = pending.map((p) => p.id).join();
   if (key !== chat.asked) {
     chat.asked = key;
-    $('.ch-ask', chatPanel).replaceChildren(...pending.map(askEl));
+    const ask = $('.ch-ask', chatPanel), was = chatDoc().activeElement;
+    // you just answered one (its buttons went, and the focus with them): the next one gets it, else the box
+    const refocus = chat.answering && (!was || was === chatDoc().body || ask.contains(was));
+    chat.answering = false;
+    ask.replaceChildren(...pending.map(askEl));
     if (pending.length) { const scroller = $('.ch-scroll', chatPanel); scroller.scrollTop = scroller.scrollHeight; }
+    if (refocus) {
+      const next = $('.ch-ask .ch-qopt, .ch-ask .tv-btn.primary', chatPanel);
+      if (next) next.focus({ preventScroll: true }); else if (!$('.ch-compose', chatPanel).hidden) box.focus({ preventScroll: true });
+    }
   }
   // opened by the jump: the first thing to answer with gets the focus, so Enter or Space answers rather
   // than pressing whatever had it before. Only on the first look, so a later card never takes it from you.
   if (chat.focusAsk === chat.id && c) {
     chat.focusAsk = null;
+    chat.focusOpen = null;
     const first = $('.ch-ask .ch-qopt, .ch-ask .tv-btn.primary', chatPanel);
     if (first) first.focus({ preventScroll: true });
+  }
+  // opened just now: where you can type, the box gets the focus, unless you have moved it since
+  if (chat.focusOpen === chat.id && c) {
+    chat.focusOpen = null;
+    const at = chatDoc().activeElement;
+    if (!$('.ch-compose', chatPanel).hidden && (at === $('.ch-scroll', chatPanel) || at === chatDoc().body)) box.focus({ preventScroll: true });
   }
 }
 
@@ -4367,10 +4462,12 @@ function openNewSession() {
   if (!chatDock) { closeCrew(); closeLedger(); closeSettings(); }
   clearInterval(chat.timer);
   rememberChat();
+  saveDraft();
   Object.assign(chat, { id: null, version: null, meta: null, control: null, asked: '' });
   renderBtw();
   chatPanel.hidden = false;
   placeChat();
+  showChatPanel();
   set($('h2', chatPanel), 'New session');
   $('h2', chatPanel).title = '';
   set($('.ch-state', chatPanel), '');
@@ -5398,7 +5495,7 @@ function alertsSection() {
   const sec = stSection('Alerts');
   sec.append(stCheck('Chime when a session finishes or needs you', alertsOn, (on) => setAlerts(on)),
     make('p', 'sc-help', appHost
-      ? 'For this window. The chime plays here; the taskbar badge and the jump hotkey show who is waiting.'
+      ? 'For the app: the overlay and the window share it, and one of them chimes. The taskbar badge and the jump hotkey show who is waiting.'
       : 'For this browser tab: a chime, and a desktop notification while the tab is in the background (the browser asks once). ' +
         'Browsers only play sound after you have clicked the page once.'));
   return sec;
@@ -5987,6 +6084,8 @@ function announce(state) {
     lastStatus.set(s.id, { status: s.status, compacting: !!(s.activity && s.activity.kind === 'compacting') });
     // only a turn ending is news; a /compact finishing is not
     if (!alertsOn || !was || was.status !== 'busy' || was.compacting || s.status === 'busy') continue;
+    // the app's two windows share one setting: only the one the server picked as its reporter chimes, not both
+    if (appHost && !state.reporter) continue;
     chime();
     if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       new Notification(stateOf(s) === 'done' ? 'Finished' : 'Needs your input', { body: s.name, tag: s.id });
@@ -6023,11 +6122,11 @@ async function tick(gen) {
   let state = null;
   try {
     const res = await fetch('/api/state?view=' + VIEW_ID + '&app=' + (appHost ? 1 : 0), { cache: 'no-store' });
-    $('#offline').hidden = true;
+    showOffline(false);
     $('#server-error').hidden = res.ok;
     if (res.ok) state = withGrace(await res.json());
   } catch (err) {
-    $('#offline').hidden = false;
+    showOffline(true);
     $('#server-error').hidden = true;
   }
   if (state) {
@@ -6651,6 +6750,8 @@ function runInTerminal(session, cwd, command) {
   t.term.focus();
 }
 function makeTerminal(pid, pane, params) {
+  const had = terms.get(pid);
+  if (had) { pane.append(had.box); requestAnimationFrame(() => fitTerminal(pid)); return; } // put back by a layout: the same shell
   const box = make('div', 'term-box');
   pane.append(box);
   if (!appHost || !window.Terminal || !window.FitAddon) {
@@ -6922,7 +7023,32 @@ window.addEventListener('message', (e) => {
 });
 
 const dockView = (id) => ({ mine: mineEl, list: miniList, chat: chatPanel, ledger: ledgerPanel, crew: crewPanel, folder: folderView, file: fileView, editor: editorView, usage: usageView })[id];
-function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; } }
+function quietly(fn) { dockQuiet++; try { fn(); } finally { dockQuiet--; if (!dockQuiet) sweepPanels(); } }
+// Terminals and Chat panels of their own are kept while the code rearranges the dock (a layout taken off and
+// put back keeps its shells and conversations); those left out once it is done end here.
+function sweepPanels() {
+  if (!dock) return;
+  for (const pid of [...terms.keys()]) if (!dock.getPanel(pid)) dropTerminal(pid);
+  for (const pid of [...chatFloats.keys()]) if (!dock.getPanel(pid)) dropChatFloat(pid);
+}
+// A layout never ends a shell or closes a conversation: the terminals and Chat panels of their own open
+// before it are put back if it leaves them out (terminals under the mine, chats beside the chat).
+function keptPanels() {
+  return dock.panels.filter((p) => p.id.startsWith('term:') || p.id.startsWith('chat:'))
+    .map((p) => ({ id: p.id, component: p.id.startsWith('term:') ? 'term' : 'chatx', title: p.title, params: p.params }));
+}
+function putBackKept(kept) {
+  let lastTerm = null;
+  for (const k of kept) {
+    if (dock.getPanel(k.id)) { if (k.component === 'term') lastTerm = dock.getPanel(k.id); continue; }
+    const term = k.component === 'term';
+    const ref = term ? lastTerm || dock.getPanel('mine') || dock.panels[0]
+      : dock.getPanel('chat') || dock.panels.find((p) => p.id.startsWith('chat:')) || dock.getPanel('mine');
+    const p = dock.addPanel({ id: k.id, component: k.component, title: k.title, params: k.params,
+      ...ref ? { position: { referencePanel: ref, direction: term ? (lastTerm ? 'within' : 'below') : 'right' } } : {} });
+    if (term) lastTerm = p;
+  }
+}
 
 function initDock() {
   const dv = window['dockview-core'];
@@ -6941,7 +7067,7 @@ function initDock() {
       }
       if (name === 'chatx') { // a chat panel: its frame floats over this pane
         new ResizeObserver(() => placeChatFloats()).observe(pane);
-        return { element: pane, init(p) { const params = (p && p.params) || {}; if (params.session) makeChatFloat(id, params); } };
+        return { element: pane, init(p) { const params = (p && p.params) || {}; if (params.session && !chatFloats.has(id)) makeChatFloat(id, params); } };
       }
       return { element: pane, init() { const v = dockView(name); if (v) pane.append(v); } };
     },
@@ -6970,8 +7096,8 @@ function initDock() {
       if (p.id === 'editor') { store.set('dwarfwatch-editor-open', ''); closeEditorSafely(); }
     }
     dockPanes.delete(p.id);
-    if (p.id.startsWith('chat:')) dropChatFloat(p.id);
-    if (p.id.startsWith('term:')) dropTerminal(p.id); // its shell ends
+    if (!dockQuiet && p.id.startsWith('chat:')) dropChatFloat(p.id); // (while rearranging, see sweepPanels)
+    if (!dockQuiet && p.id.startsWith('term:')) dropTerminal(p.id); // its shell ends
     syncDock();
   });
   dock.onDidAddPanel(() => syncDock());
@@ -6999,12 +7125,14 @@ function initDock() {
 // A layout from toJSON (the last one, or one you saved), else the preset. The ledger follows the layout;
 // the chat stays as it is (open, it gets its panel where the layout has it; closed, that spot is kept for it).
 function applyLayout(layout, fallback = 'mine') {
+  const kept = keptPanels();
   quietly(() => {
     let ok = false;
     if (layout) {
       try { dock.fromJSON(layout); ok = dock.panels.length > 0; } catch (err) { console.warn('could not apply the layout:', err); }
     }
     if (!ok) fillDock(fallback);
+    putBackKept(kept);
     // titles as they are named now, not as the layout was saved (the diff view's keeps its file's name)
     for (const p of dock.panels) if (p.id !== 'file' && DOCK_TITLES[p.id] && p.title !== DOCK_TITLES[p.id]) p.api.setTitle(DOCK_TITLES[p.id]);
     const c = dock.getPanel('chat');
@@ -7172,8 +7300,10 @@ function fillDock(preset) {
   if (preset !== 'mine') addDockPanel('list');
 }
 function applyPreset(preset) {
+  const kept = keptPanels();
   quietly(() => {
     fillDock(preset);
+    putBackKept(kept);
     if (!ledgerPanel.hidden) addDockPanel('ledger');
     if (!crewPanel.hidden) addDockPanel('crew');
     if (!chatPanel.hidden && chatDock) addDockPanel('chat');
