@@ -473,6 +473,30 @@ test('app window: a Browser panel for a session: opened by the app, placed, step
   noErrors();
 });
 
+test('overlay: while Claude works, a line at the end of the conversation says so, with what it does and how long', opts, async () => {
+  await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
+  const r = await page(`
+    const id = '${ID(30)}';
+    const s = { id, name: 'Thirtieth', cwd: '', status: 'busy', since: Date.now() - 75000, activity: { kind: 'tool', tool: 'Bash', detail: 'npm test' } };
+    sessionsById.set(id, s);
+    openChat(id, false, { name: 'Thirtieth', cwd: '' });
+    await new Promise((d) => setTimeout(d, 200));
+    paintChatHead();
+    const el = document.querySelector('.ch-working');
+    const busy = { shown: !el.hidden, say: el.querySelector('.ch-wsay').textContent, step: el.querySelector('.ch-wstep').textContent, time: el.querySelector('.ch-wtime').textContent };
+    s.activity = { kind: 'thinking' };
+    paintChatHead();
+    const thinking = { say: el.querySelector('.ch-wsay').textContent, step: el.querySelector('.ch-wstep').textContent };
+    s.status = 'idle';
+    paintChatHead();
+    return { busy, thinking, idle: el.hidden };`);
+  assert.deepEqual(r.busy, { shown: true, say: 'Claude is working', step: 'Bash: npm test', time: r.busy.time });
+  assert.match(r.busy.time, /^1m/);
+  assert.deepEqual(r.thinking, { say: 'Claude is thinking', step: '' });
+  assert.equal(r.idle, true, 'gone once it is done');
+  noErrors();
+});
+
 test('overlay: a draft stays with its session, Esc steps back, and the chat comes to the front', opts, async () => {
   await open('/?overlay=1', 'dock && dock.panels.length', 'the dock');
   const r = await page(`

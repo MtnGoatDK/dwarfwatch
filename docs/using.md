@@ -453,7 +453,8 @@ copy here to type into.
 
 A session's state reads the same everywhere (its card, the list, the chat's header): **Needs you** (it asked
 you something), **Working**, **Finished** (its turn is done, nothing asked), **Ended** (a session Dwarfwatch ran
-that you or it stopped) and **Closed** (not running anywhere; **Continue here** picks it up).
+that you or it stopped) and **Closed** (not running anywhere; **Continue here** picks it up). While a session works, the chat's **Working** has a breathing dot, and a line at the end of the conversation
+says what Claude is doing (thinking, writing, or the tool it runs and on what) and for how long.
 
 The sessions Dwarfwatch runs end when it stops (closing or updating the overlay app, a crash), but they
 come back on its next start, with the model, effort, permission mode and thinking budget they had. One that was in the

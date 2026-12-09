@@ -712,6 +712,27 @@
   .ch-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-state { flex: none; color: #b3a594; white-space: nowrap; }
   .ch-state[data-k="busy"] { color: #8fc0ff; }
+  .ch-state[data-k="busy"]::before { /* a dot that breathes while it works */
+    content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #8fc0ff;
+    vertical-align: 1px; animation: ch-breathe 1.6s ease-in-out infinite;
+  }
+  @keyframes ch-breathe { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+  /* the working line, at the end of the conversation */
+  .ch-working {
+    display: flex; align-items: center; gap: 8px; max-width: calc(var(--col) - 32px); margin: -14px auto 14px; padding: 8px 12px; /* in the messages column */
+    border: 1px solid #24364a; border-radius: 10px; background: #151d27; color: #a5d6ff; font-size: 13px;
+  }
+  .ch-working[hidden] { display: none; }
+  .ch-wdots { flex: none; display: inline-flex; gap: 4px; }
+  .ch-wdots i { width: 6px; height: 6px; border-radius: 50%; background: #8fc0ff; animation: ch-wdot 1.2s ease-in-out infinite; }
+  .ch-wdots i:nth-child(2) { animation-delay: .15s; }
+  .ch-wdots i:nth-child(3) { animation-delay: .3s; }
+  @keyframes ch-wdot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+  .ch-wsay { flex: none; font-weight: 600; }
+  .ch-wstep { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8fb3d6; }
+  .ch-wstep:empty { flex: 1; }
+  .ch-wtime { flex: none; color: #6f8aa6; font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .ch-wdots i, .ch-state[data-k="busy"]::before { animation: none; opacity: 1; } }
   .ch-state[data-k="ready"] { color: #3ddc97; }
   /* the state, then the context and failed MCP servers as small links to their views */
   .ch-sub { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; } /* narrow: the links go under the state */
@@ -2658,7 +2679,9 @@ const chatPanel = (() => {
     '<div class="ch-sideview" hidden></div>' +
     // Claude's questions go at the end of the conversation, in its scroller, so they always have room
     // the reply Claude is writing goes under the conversation, styled like it, until the transcript has it
-    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div><div class="ch-ask"></div></div>' +
+    '<div class="ch-scroll" tabindex="0"><div class="ch-list" role="log"></div><div class="ch-list ch-livebox" hidden></div>' +
+      '<div class="ch-working" hidden role="status"><span class="ch-wdots" aria-hidden="true"><i></i><i></i><i></i></span>' +
+      '<span class="ch-wsay"></span><span class="ch-wstep"></span><span class="ch-wtime"></span></div><div class="ch-ask"></div></div>' +
     '<div class="ch-bottom">' +
       '<div class="ch-asknote" hidden><span>Claude is asking you something.</span> ' +
         '<button type="button" class="tv-btn primary ch-askshow">Show it</button></div>' +
@@ -3266,6 +3289,7 @@ function paintChatHead() {
     : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
   st.dataset.k = state;
   set(st, { busy: 'Working', done: 'Finished', ready: 'Needs you', ended: 'Ended', closed: 'Closed' }[state]); // the same words as the cards and the list
+  paintWorking(state === 'busy' ? s : null, state === 'busy');
   const running = !!(c && c.driven && !c.ended);
   $('.ch-changes', chatPanel).hidden = !running;
   // the Session menu, when it has something in it (see toggleSessionMenu)
@@ -3285,6 +3309,31 @@ function paintChatHead() {
   set(mcp, `⚠ ${failed} MCP failed`);
   if (!running && sideView()) showSideView(null);
 }
+// While Claude works: a line at the end of the conversation, where you are reading, with what it is doing now
+// (thinking, writing, or the tool it runs) and for how long. The header says Working too, but small.
+function paintWorking(s, busy) {
+  const el = $('.ch-working', chatPanel);
+  const was = !el.hidden;
+  el.hidden = !busy;
+  if (!busy) return;
+  const sc = $('.ch-scroll', chatPanel), follow = !was && sc && nearBottom(sc);
+  const [step, detail] = stepOf(s && s.activity);
+  set($('.ch-wsay', el), step === 'Working' ? 'Claude is working' : step === 'Thinking' ? 'Claude is thinking'
+    : step === 'Writing' ? 'Claude is writing' : step === 'Compacting the conversation' ? 'Claude is compacting the conversation' : 'Claude is working');
+  const tool = !['Working', 'Thinking', 'Writing', 'Compacting the conversation'].includes(step);
+  set($('.ch-wstep', el), tool ? step + (detail ? ': ' + detail : '') : '');
+  $('.ch-wstep', el).title = tool ? step + (detail ? ': ' + detail : '') : '';
+  el.dataset.since = String((s && s.since) || '');
+  paintWorkingTime();
+  if (follow) sc.scrollTop = sc.scrollHeight; // it just showed: in sight, if you were following the newest
+}
+function paintWorkingTime() {
+  const el = chatPanel && $('.ch-working', chatPanel);
+  if (!el || el.hidden) return;
+  const since = Number(el.dataset.since);
+  set($('.ch-wtime', el), since ? fmtAge(Date.now() - since) : '');
+}
+setInterval(paintWorkingTime, 1000);
 // Read-only, running elsewhere: under the conversation, where to reply and a copy here to type into. Painted
 // with the head too, as Fork waits for the transcript (chat.version), which comes after the control.
 function paintFootActions() {
