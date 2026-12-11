@@ -629,8 +629,9 @@ test('http: the Claude CLI is checked before a session starts, and its problems 
   fs.mkdirSync(cwd, { recursive: true });
   try {
     // found and logged in: its version, and nothing about the account
+    fs.rmSync(path.join(path.dirname(process.env.DWARFWATCH_ROSTER), 'default-model.json'), { force: true });
     const ok = await cli(true);
-    assert.deepEqual(ok, { found: true, version: '2.1.0', loggedIn: true, problem: '' });
+    assert.deepEqual(ok, { found: true, version: '2.1.0', loggedIn: true, problem: '', defaultModel: null });
 
     // logged out: said before anything starts, and the start is refused with the same words
     process.env.FAKE_CLAUDE_LOGGED_OUT = '1';
@@ -652,6 +653,8 @@ test('http: the Claude CLI is checked before a session starts, and its problems 
       await new Promise((r) => setTimeout(r, 50));
     }
     assert.match(c.error, /isn't logged in.*claude auth login/);
+    // started without a model: the one it reported is the default the form names from now on
+    assert.deepEqual((await cli(false)).defaultModel, { model: 'claude-opus-5-5', from: 'seen' });
   } finally {
     delete process.env.FAKE_CLAUDE_LOGGED_OUT;
     dw.endAllDrivers();
@@ -2417,6 +2420,7 @@ test('server: the projects to start a session in: one per repository, by name, w
   const kiosk = list.filter((p) => p.root === repo);
   assert.equal(kiosk.length, 1);
   assert.equal(kiosk[0].name, 'Kiosk');
+  assert.equal(kiosk[0].sessions, 1, 'its closed session is counted');
   assert.ok(!list.some((p) => p.name === 'kiosk-old'));
   const names = list.map((p) => p.name);
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));

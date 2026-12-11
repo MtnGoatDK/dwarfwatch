@@ -854,6 +854,25 @@ const DRIVE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // --effort; no
 // thinking), a number is the most tokens Claude may think with (the CLI takes 1024 at the least).
 const DRIVE_THINKING = ['default', 'off', '4000', '16000', '32000'];
 const thinkingTokens = (t) => (t === 'default' ? null : t === 'off' ? 0 : Number(t));
+
+// The model a session gets when none is picked: Claude Code takes ANTHROPIC_MODEL, else model in your
+// settings (~/.claude/settings.json), else its own default for your account. That last one can't be read
+// up front, so it is the model the last session started without one reported (kept next to the roster).
+// A project's own .claude/settings.json can set another; that is not looked at here.
+// { model, from: 'env' | 'settings' | 'seen' } or null.
+const DEFAULT_MODEL_FILE = () => path.join(path.dirname(ROSTER_FILE), 'default-model.json');
+function defaultModel() {
+  if (process.env.ANTHROPIC_MODEL) return { model: process.env.ANTHROPIC_MODEL, from: 'env' };
+  const set = readJson(path.join(CLAUDE_DIR, 'settings.json'));
+  if (set && typeof set.model === 'string' && set.model) return { model: set.model, from: 'settings' };
+  const seen = readJson(DEFAULT_MODEL_FILE());
+  return seen && typeof seen.model === 'string' && seen.model ? { model: seen.model, from: 'seen' } : null;
+}
+function sawDefaultModel(model) {
+  const seen = readJson(DEFAULT_MODEL_FILE());
+  if (seen && seen.model === model) return;
+  try { writeJson(DEFAULT_MODEL_FILE(), { model, at: Date.now() }); } catch (err) { console.warn('could not save the default model:', err.message); }
+}
 // --permission-mode, without bypassPermissions (it skips every check, so not from a web page); none: your
 // default. The CLI reports manual as "default".
 const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
@@ -1229,7 +1248,7 @@ function driverLine(d, line) {
     }
     else if (call && call.done) call.done(r.response || {});
   } else if (m.type === 'system' && (m.subtype === 'init' || m.subtype === 'status')) {
-    if (m.subtype === 'init' && typeof m.model === 'string') d.model = m.model;
+    if (m.subtype === 'init' && typeof m.model === 'string') { d.model = m.model; if (!d.asked) sawDefaultModel(m.model); }
     if (m.subtype === 'init' && Array.isArray(m.mcp_servers)) d.mcpFailed = m.mcp_servers.filter((x) => x && x.status === 'failed').length;
     // where it really runs: a session started in its own worktree reports the worktree's folder, which its
     // transcript is filed under and a resume must start in
@@ -2098,14 +2117,17 @@ const projectName = (cwd) => projectOf(cwd).name;
 
 // Every project Dwarfwatch has seen a session in (running, closed or archived) whose folder is still
 // there, by name: for picking one when you start a new session. root is the repository's folder as
-// it is spelled on disk.
+// it is spelled on disk. sessions: how many sessions it has had (closed and archived ones; running ones
+// count once they close), for putting the ones you use most first.
 async function knownProjects() {
-  await recentSessions(Infinity);
-  await recentSessions(Infinity, { archived: true });
+  const sessions = new Map(); // key -> count
+  for (const s of [...await recentSessions(Infinity), ...await recentSessions(Infinity, { archived: true })]) {
+    sessions.set(s.projectKey, (sessions.get(s.projectKey) || 0) + 1);
+  }
   const byKey = new Map();
   for (const cwd of projectCache.keys()) {
     const p = projectOf(cwd);
-    if (p.key && !byKey.has(p.key) && isDir(p.root)) byKey.set(p.key, { key: p.key, root: p.root, name: p.name, color: p.color });
+    if (p.key && !byKey.has(p.key) && isDir(p.root)) byKey.set(p.key, { key: p.key, root: p.root, name: p.name, color: p.color, sessions: sessions.get(p.key) || 0 });
   }
   return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
@@ -3370,7 +3392,7 @@ const createServer = () => http.createServer((req, res) => {
     const fresh = new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1';
     checkCli(fresh).then((cli) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ ...cli, problem: !cli.found ? CLI_MISSING : cli.loggedIn === false ? CLI_LOGGED_OUT : '' }));
+      res.end(JSON.stringify({ ...cli, problem: !cli.found ? CLI_MISSING : cli.loggedIn === false ? CLI_LOGGED_OUT : '', defaultModel: defaultModel() }));
     }, () => res.writeHead(500).end());
     return;
   }

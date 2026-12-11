@@ -1227,6 +1227,7 @@
   }
   .ch-field textarea { resize: vertical; }
   .ch-field :focus { outline: none; border-color: #c8962c; }
+  .ch-field select[data-color] { box-shadow: inset 3px 0 0 var(--pc); }
   .ch-newform .tv-btn.primary { padding: 6px 18px; }
   .ch-newbtns { display: flex; gap: 8px; align-items: center; }
   .ch-newopts { border: 1px solid #2c231d; border-radius: 8px; color: #b3a594; }
@@ -4723,8 +4724,10 @@ function openNewSession(cwd) {
   const matchProject = () => {
     const o = [...project.options].find((x) => x.value && sameFolder(x.value, folder.value.trim()));
     project.value = o ? o.value : '';
+    paintProjectColor(project, o ? o.dataset.c : '');
   };
   project.addEventListener('change', () => {
+    paintProjectColor(project, project.selectedOptions[0] ? project.selectedOptions[0].dataset.c : '');
     if (!project.value) return;
     folder.value = project.value;
     text.focus();
@@ -4737,12 +4740,24 @@ function openNewSession(cwd) {
     const none = make('option', '', 'Pick a project, or type a folder below');
     none.value = '';
     project.append(none);
-    for (const p of projects) {
-      const o = make('option', '', p.name);
+    // the ones you start most sessions in first, then all of them by name; a coloured one shows its colour
+    const option = (p) => {
+      const o = make('option', '', (PROJECT_COLORS[p.color] ? '● ' : '') + p.name);
       o.value = p.root;
-      o.title = p.root;
-      project.append(o);
-    }
+      o.title = p.root + (p.sessions ? ` (${p.sessions} ${p.sessions === 1 ? 'session' : 'sessions'})` : '');
+      if (PROJECT_COLORS[p.color]) { o.dataset.c = p.color; o.style.color = PROJECT_COLORS[p.color]; }
+      return o;
+    };
+    const most = projects.filter((p) => p.sessions > 1)
+      .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).slice(0, 5);
+    if (most.length && projects.length > most.length) {
+      const top = make('optgroup'), all = make('optgroup');
+      top.label = 'Most used';
+      all.label = 'All projects';
+      top.append(...most.map(option));
+      all.append(...projects.map(option));
+      project.append(top, all);
+    } else project.append(...projects.map(option));
     projectField.hidden = false;
     matchProject();
   })();
@@ -4784,6 +4799,17 @@ function openNewSession(cwd) {
   newAtt = attachments(tray, (msg) => set(error, msg));
   takePastes(text, newAtt);
   add.addEventListener('click', () => pickImages(newAtt));
+  // what "Default model" is, and where it comes from (the server's defaultModel)
+  const modelHelp = make('p', 'ch-hint');
+  const paintDefaultModel = (def) => {
+    const name = def ? modelLabel(def.model) : '';
+    model.options[0].textContent = name ? `Default (${name})` : 'Default model';
+    set(modelHelp, !def ? 'Default model: set "model" in ~/.claude/settings.json to choose it; else Claude Code picks one for your account'
+      : def.from === 'env' ? `Default model ${name}: from the ANTHROPIC_MODEL environment variable`
+      : def.from === 'settings' ? `Default model ${name}: from "model" in ~/.claude/settings.json`
+      : `Default model ${name}: Claude Code's pick for your account, as the last session reported it; set "model" in ~/.claude/settings.json to choose another`);
+    paintOpts();
+  };
   // the Claude CLI, checked first: missing or logged out, it says how to fix it and Start waits
   const cliNote = make('p', 'ch-clinote');
   cliNote.hidden = true;
@@ -4791,6 +4817,7 @@ function openNewSession(cwd) {
     let cli = null;
     try { cli = await (await fetch('/api/cli' + (fresh ? '?fresh=1' : ''), { cache: 'no-store' })).json(); } catch { /* the start says why */ }
     if (!form.isConnected) return;
+    paintDefaultModel(cli && cli.defaultModel);
     const problem = cli ? cli.problem : '';
     cliNote.replaceChildren();
     cliNote.hidden = !problem;
@@ -4815,7 +4842,7 @@ function openNewSession(cwd) {
   };
   for (const x of [model, effort, mode, wtBox]) x.addEventListener('change', paintOpts);
   paintOpts();
-  opts.append(optsSum, row, modeHelp, worktree);
+  opts.append(optsSum, row, modelHelp, modeHelp, worktree);
   const back = make('button', 'tv-btn', '← Back');
   back.type = 'button';
   back.title = lastChat ? 'Back to the conversation you came from (Esc)' : 'Close this form (Esc)';
