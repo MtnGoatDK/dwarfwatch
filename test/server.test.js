@@ -2062,6 +2062,13 @@ test('http: side questions, MCP sign-in, permission rules, thinking budget and c
   const get = async (what, id) => { const r = await request(port, { url: '/api/chat/' + what + '?id=' + id, host }); return { status: r.status, body: JSON.parse(r.body || '{}') }; };
   const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
   const asked = (subtype) => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.request && m.request.subtype === subtype);
+  // settings are sent to the CLI without waiting for it, so wait until it has logged the new request
+  const askedAfter = async (subtype, send) => {
+    const before = asked(subtype).length;
+    await send();
+    for (let i = 0; i < 100 && asked(subtype).length === before; i++) await new Promise((r) => setTimeout(r, 20));
+    return asked(subtype).pop();
+  };
   const cwd = path.join(tmp, 'drive-rest');
   fs.mkdirSync(cwd, { recursive: true });
   process.env.FAKE_CLAUDE_AUTH_MS = '100';
@@ -2118,14 +2125,16 @@ test('http: side questions, MCP sign-in, permission rules, thinking budget and c
 
     // the thinking budget: a setting like effort, sent as set_max_thinking_tokens
     assert.equal((await control(id)).thinking, '');
-    assert.equal((await post('settings', { id, thinking: '16000' })).status, 200);
-    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 16000 });
+    let status;
+    assert.deepEqual((await askedAfter('set_max_thinking_tokens', async () => { status = (await post('settings', { id, thinking: '16000' })).status; })).request,
+      { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 16000 });
+    assert.equal(status, 200);
     await new Promise((res) => setTimeout(res, 100));
     assert.equal((await control(id)).thinking, '16000');
-    await post('settings', { id, thinking: 'off' });
-    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 0 });
-    await post('settings', { id, thinking: 'default' });
-    assert.deepEqual(asked('set_max_thinking_tokens').pop().request, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: null });
+    assert.deepEqual((await askedAfter('set_max_thinking_tokens', () => post('settings', { id, thinking: 'off' }))).request,
+      { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 0 });
+    assert.deepEqual((await askedAfter('set_max_thinking_tokens', () => post('settings', { id, thinking: 'default' }))).request,
+      { subtype: 'set_max_thinking_tokens', max_thinking_tokens: null });
     await new Promise((res) => setTimeout(res, 100));
     assert.equal((await control(id)).thinking, '');
     assert.equal((await post('settings', { id, thinking: '7' })).status, 409);
