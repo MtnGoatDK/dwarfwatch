@@ -593,7 +593,8 @@ async function readChatNow(file) {
 // finished (read-only; found by its id among Claude Code's transcripts, so only a session id is taken).
 // undefined when there is no such session; null while one just started has none yet.
 function chatFileOf(sessionId) {
-  const d = drivers.get(sessionId);
+  const d = drivers.get(sessionId), e = asleep(sessionId);
+  if (e) return transcriptPath(sessionId, e.cwd) || null; // asleep (see sleepIdle): as a session that runs
   if (!liveSessions.has(sessionId) && !d) return (UUID.test(sessionId) && transcriptPath(sessionId, '')) || undefined;
   const known = transcriptPaths.get(sessionId);
   return (d ? transcriptPath(sessionId, d.cwd) : (known && known.file) || transcriptPath(sessionId, '')) || null;
@@ -604,7 +605,9 @@ async function chatOf(sessionId, haveVersion) {
   if (file === undefined) return null;
   const c = file && await readChat(file);
   const control = controlOf(sessionId);
-  const live = liveOf(drivers.get(sessionId), c), and = live ? { live } : {};
+  const d = drivers.get(sessionId);
+  if (d) d.watchedAt = Date.now(); // a chat shows it: it stays awake (see sleepIdle)
+  const live = liveOf(d, c), and = live ? { live } : {};
   if (!c) return { version: -1, gen: 0, control, ...and, messages: [] };
   return haveVersion === c.version ? { version: c.version, gen: c.gen, control, ...and, same: true }
     : { version: c.version, gen: c.gen, control, ...and, messages: c.messages, tasks: c.tasks };
@@ -878,7 +881,11 @@ function sawDefaultModel(model) {
 const DRIVE_MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'dontAsk'];
 const modeName = (m) => (m === 'default' ? 'manual' : String(m || ''));
 const PLAN_NEXT_MODES = ['acceptEdits', 'manual', 'auto']; // what an approved plan carries on in
-const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once
+const DRIVE_MAX = 8;               // sessions Dwarfwatch runs at once (awake: one asleep has no CLI)
+const DRIVE_SLEEP_MS = 60 * 60 * 1000; // an idle session no chat shows sleeps after this long (see sleepIdle)
+const DRIVE_WATCH_MS = 60 * 1000;      // a chat that asked about a session this recently shows it
+// Claude scheduling a later turn in the session itself: the CLI must keep running for it (see canSleep)
+const SCHEDULING_TOOLS = new Set(['CronCreate', 'ScheduleWakeup']);
 const DRIVE_TEXT_MAX = 100000;     // characters in one message
 const DRIVE_ANSWER_MAX = 5000;     // characters in one answer to one of Claude's questions
 // Images you paste or drop into a message: the types and size the Claude API takes, and a total that keeps
@@ -987,6 +994,11 @@ async function cliProblem() {
 // What the chat panel needs to know: can you type into it, is it working, what is it asking.
 function controlOf(sessionId) {
   const d = drivers.get(sessionId);
+  const e = !d || d.ended || d.sleeping ? asleep(sessionId) : null;
+  // asleep (see sleepIdle): no CLI, but you can write to it as to one that is done, and that wakes it
+  if (e) return { driven: true, canSend: true, asleep: true, busy: false, cwd: e.cwd, pending: [], error: '', ended: false, interrupted: false,
+    model: e.model || '', effort: e.effort || '', thinking: e.thinking || '', mode: e.mode || '', suggestion: '', retry: null,
+    tasks: [], foreground: [], mcpFailed: 0, queued: [], restore: null };
   // closed: running nowhere, so it can be continued here
   if (!d) return liveSessions.has(sessionId) ? { driven: false, canSend: false } : { driven: false, canSend: false, closed: true };
   return {
@@ -1114,6 +1126,10 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
     sent: new Map(), // the messages you sent, by the uuid they went with, till the CLI is done with them (see queueMessage)
     queued: new Map(), // those of them waiting their turn
     userEnded: false,
+    activeAt: Date.now(), // the last message to or from the CLI
+    watchedAt: 0, // the last time a chat asked about it
+    sleeping: false, // its CLI is ending to sleep (see sleepDriver)
+    scheduled: false, // Claude scheduled a turn of its own (CronCreate, ScheduleWakeup): never sleeps
     toolsFile }; // its terminal-tools config (see terminalToolsConfig), removed when the CLI exits
   drivers.set(id, d);
   keepDriven(d);
@@ -1147,6 +1163,7 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
     for (const t of d.tasks.values()) if (t.status === 'running' || t.status === 'pending' || t.status === 'paused') { t.status = 'ended'; t.endedAt = Date.now(); }
     if (code && !d.error) d.error = (d.stderr.trim().split('\n').pop() || `The Claude CLI stopped (exit code ${code}).`).slice(0, 300);
     if (code && SHELL_NOT_FOUND.test(d.stderr)) { d.error = CLI_MISSING; cliCheck = null; }
+    if (d.sleeping) { if (drivers.get(id) === d) drivers.delete(id); return; } // drivers.json has it, asleep
     setTimeout(() => { if (drivers.get(id) === d) drivers.delete(id); }, DRIVE_GONE_MS).unref();
     // It stopped by itself (a crash, a logout): not resumed next time. Not at once, though: when Dwarfwatch
     // itself is being killed, the CLIs can die a moment before the server does, and those should come back.
@@ -1208,6 +1225,7 @@ function driverLine(d, line) {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (!m || typeof m !== 'object') return;
+  d.activeAt = Date.now();
   if (m.type === 'control_request' && m.request && m.request.subtype === 'can_use_tool') {
     const r = m.request;
     const questions = r.tool_name === 'AskUserQuestion' ? questionsOf(r.input) : null;
@@ -1271,6 +1289,8 @@ function driverLine(d, line) {
     }
   } else if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
     d.retry = null; // a reply came, so the API answers again (also without --include-partial-messages)
+    if (m.message.content.some((b) => b && b.type === 'tool_use' && SCHEDULING_TOOLS.has(b.name)
+      && !(b.name === 'ScheduleWakeup' && b.input && b.input.stop === true))) d.scheduled = true;
     if (m.parent_tool_use_id) return;
     // a turn the CLI started by itself (a background task finished and Claude is told): working, till its result
     if (!d.busy && !d.ended) d.busy = true;
@@ -1791,6 +1811,7 @@ function writeMessage(d, text, images) {
   d.suggestion = '';
   if (d.restore && d.restore.state !== 'restoring') d.restore = null; // sent without restoring: kept as they are
   d.retry = null;
+  d.activeAt = Date.now();
   keepDriven(d);
 }
 
@@ -1819,7 +1840,9 @@ function driveSend(body) {
   if (!images) return BAD_IMAGES;
   if ((!text && !images.length) || text.length > DRIVE_TEXT_MAX) return 'Type a message.';
   const d = drivers.get(body.id);
+  if (d && d.sleeping && !d.ended) return 'This session is going to sleep. Send it again in a moment.';
   if (d && !d.ended) { sendToDriver(d, text, images); return ''; }
+  if (asleep(body.id)) return wake(body.id, { text, images });
   if (liveSessions.has(body.id)) return 'This session is open in the Claude app or a terminal. Reply there.';
   return 'This session is not running. Continue it from New session.';
 }
@@ -1905,7 +1928,8 @@ function rankFiles(files, query, max = 30) {
 
 function driveSettings(body) {
   const d = drivers.get(body.id);
-  if (!d || d.ended) return 'This session is not running here.';
+  const e = asleep(body.id);
+  if ((!d || d.ended || d.sleeping) && !e) return 'This session is not running here.';
   const model = pickFrom(DRIVE_MODELS, body.model), effort = pickFrom(DRIVE_EFFORTS, body.effort), mode = pickFrom(DRIVE_MODES, body.mode);
   const thinking = pickFrom(DRIVE_THINKING, body.thinking);
   if (model === null) return 'Unknown model.';
@@ -1913,6 +1937,12 @@ function driveSettings(body) {
   if (mode === null) return 'Unknown permission mode.';
   if (thinking === null) return 'Unknown thinking budget.';
   if (!model && !effort && !mode && !thinking) return 'Nothing to change.';
+  if (e) { // asleep: kept for when it wakes, which passes them as flags
+    driven.set(e.id, { ...e, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}),
+      ...(thinking ? { thinking: thinking === 'default' ? '' : thinking } : {}) });
+    saveDriven();
+    return '';
+  }
   const call = (request, done) => controlCall(d, request, done);
   if (model) call({ subtype: 'set_model', model }, (r) => { if (typeof r.model === 'string') d.model = r.model; d.asked = model; keepDriven(d); });
   if (mode) call({ subtype: 'set_permission_mode', mode }, (r) => { d.mode = modeName(r.mode || mode); keepDriven(d); });
@@ -1925,7 +1955,6 @@ function driveSettings(body) {
 }
 
 function driveStart(body) {
-  if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) return { error: `Dwarfwatch runs at most ${DRIVE_MAX} sessions at once. End one first.` };
   const model = pickFrom(DRIVE_MODELS, body.model), effort = pickFrom(DRIVE_EFFORTS, body.effort), mode = pickFrom(DRIVE_MODES, body.mode);
   if (model === null) return { error: 'Unknown model.' };
   if (effort === null) return { error: 'Unknown effort level.' };
@@ -1948,17 +1977,25 @@ function driveStart(body) {
       const file = transcriptPath(id, (drivers.get(id) || {}).cwd || '');
       const cwd = file && cwdOf(file);
       if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
+      const full = makeRoom();
+      if (full) return { error: full };
       const copy = require('crypto').randomUUID();
       const was = nameOf(id) || transcriptTitle(file) || 'session';
       setSessionName(copy, shortName((at ? 'Rewound: ' : 'Fork of ') + was), 'fork');
       startDriver({ id: copy, cwd, model, effort, mode, resume: true, from: id, at, text, images, restore });
       return { id: copy, cwd, name: nameOf(copy) };
     }
+    if (asleep(id)) {
+      const error = wake(id, { text, images, model, effort, mode });
+      return error ? { error } : { id, cwd: drivers.get(id).cwd, name: nameOf(id) };
+    }
     if (liveSessions.has(id) || (drivers.get(id) && !drivers.get(id).ended)) return { error: 'That session is already running.' };
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) return { error: "That session's folder no longer exists." };
     if (!nameOf(id)) { const title = transcriptTitle(file); if (title) setSessionName(id, title, 'app'); }
+    const full = makeRoom();
+    if (full) return { error: full };
     startDriver({ id, cwd, model, effort, mode, resume: true, text, images });
     return { id, cwd, name: nameOf(id) };
   }
@@ -1967,6 +2004,8 @@ function driveStart(body) {
   if (!text && !images.length) return { error: 'Type the first message.' };
   const worktree = body.worktree === true;
   if (worktree && !inGitRepo(cwd)) return { error: 'A worktree needs a folder in a git repository. Pick one, or start without a worktree.' };
+  const full = makeRoom();
+  if (full) return { error: full };
   const id = require('crypto').randomUUID();
   startDriver({ id, cwd: path.resolve(cwd), model, effort, mode, resume: false, text, images, worktree });
   return { id, cwd: path.resolve(cwd), name: nameOf(id), ...(worktree ? { worktree: worktreeName(id) } : {}) };
@@ -2058,6 +2097,7 @@ function driveStop(body) {
 
 function driveEnd(body) {
   const d = drivers.get(body.id);
+  if ((!d || d.ended || d.sleeping) && asleep(body.id)) { forgetDriven(body.id); return ''; } // it stays closed
   if (!d || d.ended) return 'This session is not running here.';
   d.userEnded = true;
   forgetDriven(d.id); // ended on purpose: not resumed after a restart
@@ -2311,6 +2351,65 @@ function endAllDrivers() {
   for (const d of drivers.values()) if (!d.ended) killTree(d.proc.pid);
 }
 
+// --- idle sessions sleep ------------------------------------------------------------
+// Each session Dwarfwatch runs is a CLI process of a few hundred MB, which the CLI never ends by itself. Like
+// Claude Code's agent view, one that has been idle for DRIVE_SLEEP_MS with no chat showing it sleeps: its
+// CLI ends, drivers.json keeps it (asleep: true) with its model, effort, mode and thinking budget, and your
+// next message wakes it with --resume. Never one that works, waits for you, or has something the CLI's end
+// would lose (background tasks, a turn Claude scheduled, files to restore). At DRIVE_MAX awake, starting
+// one more puts the idle one used longest ago to sleep first (makeRoom).
+const awakeCount = () => [...drivers.values()].filter((d) => !d.ended && !d.sleeping).length;
+const watched = (d, now) => now - d.watchedAt < DRIVE_WATCH_MS;
+
+function canSleep(d) {
+  return !d.ended && !d.sleeping && !d.busy && !d.pending.size && !d.queued.size && !d.calls.size && !d.interrupted && !d.restore
+    && !d.scheduled && ![...d.tasks.values()].some((t) => t.status === 'running' || t.status === 'pending' || t.status === 'paused');
+}
+
+// What drivers.json keeps of a session that sleeps, or null when it is not asleep.
+function asleep(id) {
+  const e = driven.get(id), d = drivers.get(id);
+  return e && e.asleep && (!d || d.ended) ? e : null; // not while its CLI is still on its way out
+}
+
+function sleepDriver(d) {
+  d.sleeping = true;
+  d.userEnded = true; // on purpose: not forgotten as a crash would be
+  keepDriven(d, true);
+  d.proc.stdin.end(); // the CLI exits when its input ends
+  setTimeout(() => { if (!d.ended) killTree(d.proc.pid); }, 5000).unref();
+}
+
+function sleepIdle(now = Date.now()) {
+  for (const d of [...drivers.values()]) if (canSleep(d) && !watched(d, now) && now - d.activeAt >= DRIVE_SLEEP_MS) sleepDriver(d);
+}
+
+// Room for one more session: '' when there is (after putting one to sleep if need be), else why not.
+function makeRoom() {
+  if (awakeCount() < DRIVE_MAX) return '';
+  const now = Date.now();
+  const idle = [...drivers.values()].filter((d) => canSleep(d) && !watched(d, now)).sort((a, b) => a.activeAt - b.activeAt)[0];
+  if (!idle) return `Dwarfwatch runs at most ${DRIVE_MAX} sessions at once, and all of them are working, waiting for you or open in a chat. End one first.`;
+  sleepDriver(idle);
+  return '';
+}
+
+// Wakes a session that sleeps, with your message; model, effort and mode override what it had. '' or an error.
+function wake(id, { text = '', images = [], model = '', effort = '', mode = '' } = {}) {
+  const e = asleep(id);
+  if (!e) return 'This session is not asleep.';
+  state('', 0); // which sessions are open elsewhere now
+  if (liveSessions.has(id)) return 'This session is open in the Claude app or a terminal. Reply there.';
+  const file = transcriptPath(id, '');
+  const cwd = file && cwdOf(file);
+  if (!cwd || !isDir(cwd)) { forgetDriven(id); return "This session's folder no longer exists."; }
+  const full = makeRoom();
+  if (full) return full;
+  startDriver({ id, cwd, model: model || pickFrom(DRIVE_MODELS, e.model) || '', effort: effort || pickFrom(DRIVE_EFFORTS, e.effort) || '',
+    mode: mode || pickFrom(DRIVE_MODES, e.mode) || '', thinking: pickFrom(DRIVE_THINKING, e.thinking) || '', resume: true, text, images });
+  return '';
+}
+
 // --- sessions kept across restarts ---------------------------------------------
 // The sessions Dwarfwatch runs end with it: the overlay app kills the server and everything it started
 // (a job object), so nothing can be saved on the way out. Instead drivers.json, next to the roster, is
@@ -2325,9 +2424,10 @@ function saveDriven() {
   try { writeJson(drivenFile(), [...driven.values()]); } catch (err) { console.warn('could not save the running sessions:', err.message); }
 }
 
-function keepDriven(d) {
-  if (d.ended) return;
-  driven.set(d.id, { id: d.id, cwd: d.cwd, model: d.asked, effort: d.effort, mode: d.mode, thinking: d.thinking, busy: d.busy || d.interrupted, startedAt: d.startedAt });
+function keepDriven(d, sleeps = false) {
+  if (d.ended || (d.sleeping && !sleeps)) return;
+  driven.set(d.id, { id: d.id, cwd: d.cwd, model: d.asked, effort: d.effort, mode: d.mode, thinking: d.thinking, busy: d.busy || d.interrupted, startedAt: d.startedAt,
+    ...(sleeps ? { asleep: true } : {}) });
   saveDriven();
 }
 
@@ -2354,15 +2454,18 @@ function resumeSaved(list, tries, wait) {
   for (const e of list) {
     const id = e && typeof e.id === 'string' ? e.id : '';
     if (!UUID.test(id) || (drivers.get(id) && !drivers.get(id).ended)) continue;
-    driven.delete(id); // back below if it is resumed or waited for
-    if (liveSessions.has(id)) {
-      if (tries > 1) { later.push(e); driven.set(id, e); }
-      continue;
-    }
-    if ([...drivers.values()].filter((d) => !d.ended).length >= DRIVE_MAX) break;
+    driven.delete(id); // back below if it is resumed, waited for or asleep
     const file = transcriptPath(id, '');
     const cwd = file && cwdOf(file);
     if (!cwd || !isDir(cwd)) continue; // its transcript or its folder is gone
+    const saved = { id, cwd: typeof e.cwd === 'string' ? e.cwd : cwd, model: e.model, effort: e.effort, mode: e.mode, thinking: e.thinking,
+      busy: e.busy === true, startedAt: e.startedAt };
+    // one that was idle sleeps till your next message (see sleepIdle); so does one past the limit
+    if (!saved.busy || awakeCount() >= DRIVE_MAX) { driven.set(id, { ...saved, asleep: true }); continue; }
+    if (liveSessions.has(id)) {
+      if (tries > 1) { later.push(e); driven.set(id, saved); }
+      continue;
+    }
     const d = startDriver({ id, cwd, model: pickFrom(DRIVE_MODELS, e.model) || '', effort: pickFrom(DRIVE_EFFORTS, e.effort) || '',
       mode: pickFrom(DRIVE_MODES, e.mode) || '', thinking: pickFrom(DRIVE_THINKING, e.thinking) || '', resume: true });
     if (e.busy) { d.interrupted = true; keepDriven(d); }
@@ -3687,6 +3790,7 @@ function start() {
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveRoster(true); process.exit(0); });
   refreshUsage();
   setInterval(refreshUsage, 30 * 1000);
+  setInterval(sleepIdle, 60 * 1000);
   createServer().on('error', (err) => {
     if (err.code !== 'EADDRINUSE') throw err;
     // Exit code 2 tells the overlay app the port is taken, so it can say so instead of waiting forever.
@@ -3705,7 +3809,7 @@ module.exports = {
   rulesOf, contextOf, clearToolsConfigs, toolsDir,
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile,
+  diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile, sleepIdle, DRIVE_MAX,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };

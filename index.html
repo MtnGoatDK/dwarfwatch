@@ -1282,7 +1282,7 @@
   .ch-archive { margin-left: 4px; padding: 2px 10px; }
   .ch-recent h4 { margin: 10px 0 2px; padding: 0 8px; color: #ffe9b8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ch-age { color: #8a7d6e; font-size: 12px; white-space: nowrap; }
-  .ch-state[data-k="ended"], .ch-state[data-k="closed"] { color: #8a7d6e; }
+  .ch-state[data-k="ended"], .ch-state[data-k="closed"], .ch-state[data-k="asleep"] { color: #8a7d6e; }
   .ch-foot { flex: none; padding: 5px 12px; border-top: 1px solid #2c231d; color: #8a7d6e; background: #1b1511; font-size: 11px; text-align: center; }
   .ch-foot[hidden] { display: none; }
   .ch-continue { margin-left: 6px; padding: 2px 10px; }
@@ -3288,10 +3288,11 @@ function paintChatHead() {
   chatPanel.setAttribute('aria-label', 'Conversation: ' + name);
   $('h2', chatPanel).title = (s ? s.cwd : chat.meta ? chat.meta.cwd : '') + '\nClick to rename';
   const st = $('.ch-state', chatPanel);
-  const state = c && c.driven && c.ended ? 'ended' : c && c.closed && !s ? 'closed' : c && c.driven && c.pending && c.pending.length ? 'ready'
+  const state = c && c.driven && c.ended ? 'ended' : c && c.driven && c.asleep ? 'asleep' : c && c.closed && !s ? 'closed' : c && c.driven && c.pending && c.pending.length ? 'ready'
     : c && c.driven ? (c.busy ? 'busy' : 'done') : s ? stateOf(s) : 'done';
   st.dataset.k = state;
-  set(st, { busy: 'Working', done: 'Finished', ready: 'Needs you', ended: 'Ended', closed: 'Closed' }[state]); // the same words as the cards and the list
+  set(st, { busy: 'Working', done: 'Finished', ready: 'Needs you', ended: 'Ended', closed: 'Closed', asleep: 'Asleep' }[state]); // the same words as the cards and the list
+  st.title = state === 'asleep' ? 'Idle for an hour, so Dwarfwatch ended its CLI to free memory. Your next message wakes it.' : '';
   paintWorking(state === 'busy' ? s : null, state === 'busy');
   const running = !!(c && c.driven && !c.ended);
   $('.ch-changes', chatPanel).hidden = !running;
@@ -3894,9 +3895,10 @@ function renderControl(c) {
   $('.ch-compose', chatPanel).hidden = !(driven && c.canSend);
   // Claude's guess at your reply, greyed in the empty box until you type; Tab takes it
   const box = $('.ch-compose textarea', chatPanel), suggestion = (driven && c.canSend && c.suggestion) || '';
-  if (suggestion !== (box.dataset.suggestion || '')) {
+  const idle = driven && c.asleep ? 'Asleep. Your message wakes it…' : 'Reply to Claude…';
+  if (suggestion !== (box.dataset.suggestion || '') || (!suggestion && box.placeholder !== idle)) {
     if (suggestion) box.dataset.suggestion = suggestion; else delete box.dataset.suggestion;
-    box.placeholder = suggestion || 'Reply to Claude…';
+    box.placeholder = suggestion || idle;
     box.title = suggestion ? 'Tab takes the suggestion · Enter sends, Shift+Enter starts a new line' : 'Enter sends, Shift+Enter starts a new line';
     if (!box.value) fitBox(box);
   }

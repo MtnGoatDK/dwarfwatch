@@ -1448,8 +1448,9 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     await post('end', { id });
     assert.equal(saved(id), undefined);
 
-    // after a restart: the saved sessions come back, unless their folder is gone; one open elsewhere is waited
-    // for (a CLI of the server before may still be on its way out), and dropped if it stays open
+    // after a restart: one cut off mid-turn comes back, unless its folder is gone; one open elsewhere is waited
+    // for (a CLI of the server before may still be on its way out), and dropped if it stays open. Idle ones
+    // sleep till your next message.
     const crypto = require('crypto');
     const [cut, gone, elsewhere, closing] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     const transcript = (sid, dir) => {
@@ -1466,21 +1467,32 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
     fs.writeFileSync(dw.drivenFile(), JSON.stringify([
       { id: cut, cwd, model: 'sonnet', effort: 'low', mode: 'acceptEdits', thinking: '4000', busy: true },
       { id: gone, cwd, model: '', effort: '', mode: '', busy: false },
-      { id: elsewhere, cwd, model: '', effort: '', mode: '', busy: false },
+      { id: elsewhere, cwd, model: '', effort: '', mode: '', busy: true },
       { id: closing, cwd, model: 'haiku', effort: '', mode: '', busy: false },
       { id: 'not-a-session', cwd },
     ]));
     await dw.resumeDriven({ tries: 4, wait: 300 });
-    assert.ok(saved(elsewhere) && saved(closing), 'kept while they are open elsewhere');
-    fs.rmSync(closingFile); // its CLI has gone now
+    assert.ok(saved(elsewhere), 'kept while it is open elsewhere');
+    assert.deepEqual({ asleep: saved(closing).asleep, model: saved(closing).model }, { asleep: true, model: 'haiku' }, 'idle: asleep, with its settings');
     const startedWith = () => logged().filter((m) => m.args && m.args.includes(cut)).pop();
     for (let i = 0; i < 100 && !startedWith(); i++) await new Promise((r) => setTimeout(r, 50));
     const { args } = startedWith();
     for (const flag of ['--resume', cut, '--model', 'sonnet', '--effort', 'low', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(flag), 'passes ' + flag);
-    for (let i = 0; i < 100 && !logged().some((m) => m.args && m.args.includes(closing)); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(logged().some((m) => m.args && m.args.includes(closing) && m.args.includes('--resume')), 'resumed once it was no longer open elsewhere');
     for (let i = 0; i < 100 && saved(elsewhere); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.ok(!logged().some((m) => m.args && (m.args.includes(gone) || m.args.includes(elsewhere))), 'skipped');
+    assert.ok(!logged().some((m) => m.args && (m.args.includes(gone) || m.args.includes(elsewhere) || m.args.includes(closing))), 'not started');
+
+    // asleep: the chat can write to it; while it is open elsewhere that is refused, then it wakes as it was
+    c = await control(closing);
+    assert.deepEqual({ driven: c.driven, canSend: c.canSend, asleep: c.asleep, busy: c.busy, model: c.model }, { driven: true, canSend: true, asleep: true, busy: false, model: 'haiku' });
+    assert.match(JSON.parse((await post('send', { id: closing, text: 'hello again' })).body).error, /open in the Claude app/);
+    fs.rmSync(closingFile); // its CLI has gone now
+    assert.equal((await post('send', { id: closing, text: 'make a file' })).status, 200);
+    c = await until(closing, (x) => x.pending && x.pending.length === 1, 'the woken turn');
+    assert.equal(c.asleep, undefined);
+    assert.ok(logged().some((m) => m.args && m.args.includes(closing) && m.args.includes('--resume') && m.args.includes('haiku')), 'woken with --resume and its model');
+    assert.equal(saved(closing).asleep, undefined, 'awake');
+    await post('answer', { id: closing, request: c.pending[0].id, decision: 'allow' });
+    await until(closing, (x) => !x.busy, 'the turn to end');
     // the thinking budget has no flag: it is set again once the CLI runs
     for (let i = 0; i < 100 && !logged().some((m) => m.request && m.request.subtype === 'set_max_thinking_tokens' && m.request.max_thinking_tokens === 4000); i++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(logged().some((m) => m.request && m.request.subtype === 'set_max_thinking_tokens' && m.request.max_thinking_tokens === 4000), 'thinking budget set again');
@@ -1504,6 +1516,82 @@ test('http: sessions Dwarfwatch runs are saved, and resumed after a restart', as
   } finally {
     fs.rmSync(liveFile, { force: true });
     fs.rmSync(closingFile, { force: true });
+    dw.endAllDrivers();
+    server.close();
+  }
+});
+
+test('http: an idle session sleeps, wakes with your next message, and makes room at the limit', async () => {
+  const server = dw.createServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const host = 'localhost:' + port;
+  const post = (action, data) => request(port, { method: 'POST', url: '/api/session/' + action, host,
+    headers: { 'X-Dwarfwatch': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const control = async (id) => JSON.parse((await request(port, { url: '/api/chat?id=' + id, host })).body).control;
+  const wait = async (ok, what) => {
+    for (let i = 0; i < 200; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const until = async (id, ok, what) => { let c; await wait(async () => ok(c = await control(id)), what); return c; };
+  const saved = (id) => JSON.parse(fs.readFileSync(dw.drivenFile(), 'utf8')).find((e) => e.id === id);
+  const runs = (id) => fs.readFileSync(FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((m) => m.args && m.args.includes(id));
+  const later = (ms) => Date.now() + ms;
+  const HOUR = 60 * 60 * 1000;
+  const cwd = path.join(tmp, 'drive-sleep');
+  fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const { id } = JSON.parse((await post('start', { cwd, text: 'make a file', model: 'haiku' })).body);
+    let c = await until(id, (x) => x.pending && x.pending.length === 1, 'the permission prompt');
+    dw.sleepIdle(later(3 * HOUR));
+    assert.equal((await control(id)).pending.length, 1, 'waiting for you: never sleeps');
+    await post('answer', { id, request: c.pending[0].id, decision: 'allow' });
+    await until(id, (x) => !x.busy, 'the turn to end');
+    dw.sleepIdle(later(HOUR / 2));
+    assert.equal((await control(id)).asleep, undefined, 'idle for less than an hour: awake');
+    // (the real CLI has written its transcript by now, which waking it needs)
+    const folder = path.join(CLAUDE, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, id + '.jsonl'), jsonl([user('make a file', { cwd })]));
+
+    // idle for an hour, no chat asking about it for a minute: asleep, settings kept, and they can change
+    dw.sleepIdle(later(2 * HOUR));
+    c = await until(id, (x) => x.asleep, 'it to sleep');
+    assert.deepEqual({ canSend: c.canSend, busy: c.busy, model: c.model }, { canSend: true, busy: false, model: 'haiku' });
+    assert.equal(saved(id).asleep, true);
+    assert.equal((await post('settings', { id, mode: 'plan' })).status, 200);
+    assert.equal(saved(id).mode, 'plan');
+    // your message wakes it, resumed with them
+    assert.equal((await post('send', { id, text: 'make a file' })).status, 200);
+    c = await until(id, (x) => x.pending && x.pending.length === 1, 'the woken turn');
+    assert.equal(runs(id).length, 2);
+    for (const flag of ['--resume', '--model', 'haiku', '--permission-mode', 'plan']) assert.ok(runs(id)[1].args.includes(flag), 'passes ' + flag);
+    await post('answer', { id, request: c.pending[0].id, decision: 'allow' });
+    await until(id, (x) => !x.busy, 'the turn to end');
+    // ended while asleep: forgotten, so it is closed
+    dw.sleepIdle(later(2 * HOUR));
+    await until(id, (x) => x.asleep, 'it to sleep again');
+    assert.equal((await post('end', { id })).status, 200);
+    assert.equal(saved(id), undefined);
+    assert.equal((await control(id)).closed, true);
+
+    // at the limit, a new session puts the idle one used longest ago to sleep (/effort ends its turn at once,
+    // and no chat asks about these)
+    const ids = [];
+    for (let i = 0; i < dw.DRIVE_MAX; i++) {
+      const out = JSON.parse((await post('start', { cwd, text: '/effort low' })).body);
+      assert.ok(out.id, JSON.stringify(out));
+      ids.push(out.id);
+      await wait(() => saved(out.id) && saved(out.id).busy === false, 'its turn to end');
+    }
+    const extra = JSON.parse((await post('start', { cwd, text: '/effort low' })).body);
+    assert.ok(extra.id, JSON.stringify(extra));
+    await wait(() => saved(ids[0]).asleep === true, 'the oldest to sleep');
+    assert.ok(ids.slice(1).every((x) => !saved(x).asleep), 'only that one');
+    // all open in a chat: none can sleep, so no room
+    for (const x of [...ids.slice(1), extra.id]) await control(x);
+    assert.match(JSON.parse((await post('start', { cwd, text: '/effort low' })).body).error, /at most \d+ sessions at once/);
+  } finally {
     dw.endAllDrivers();
     server.close();
   }
