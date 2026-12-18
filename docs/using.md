@@ -482,10 +482,17 @@ list prices, the table the pickaxes come from: it shows how heavy the work was, 
 bills. Replies from a model that isn't in the table count their tokens but no cost, and claude.ai in a
 browser or other devices aren't in the local logs. Unlike the meters, it needs no calibration.
 
-## Plan usage (an estimate)
+## Plan usage
 
-The usage meters are worked out from the token use in your local transcripts, scaled to match numbers
-you read off the Claude app. In **⚙ Settings**, under **Usage meters**, type in what the app shows for your
+Every reply in a session Dwarfwatch runs comes with Claude's own figures for your 5-hour and weekly limits,
+and Dwarfwatch takes them as its reading. For 15 minutes after one, the meters show the real percentage
+(without the **~**), plus what your local transcripts add since. Sessions started in the Claude app itself
+don't send their figures to Dwarfwatch.
+
+In between, the meters are an estimate worked out from the token use in your local transcripts, scaled to
+match the last reading. The estimate prices each model at list price, which is not necessarily how your
+plan counts it, so it can be far off when you use other models than at the last reading. You can also type a
+reading in yourself: in **⚙ Settings**, under **Usage meters**, type in what the app shows for your
 limits right now: the 5-hour limit's percentage and how long until it resets, and the weekly limit's
 percentage and when it resets; **Save reading**. Until there is a reading the meters are hidden. Usage
 from other devices or claude.ai in a browser is not included, so the estimate drifts over time: after 3
@@ -503,7 +510,8 @@ model (a running one opens with a click), and how old the reading is, with **Tak
 
 The reading is kept in `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` (`~/.local/share/Dwarfwatch/`
 elsewhere), in the format of [`usage-calibration.example.json`](../usage-calibration.example.json); the
-`capacity` the server adds is worked out again for each new reading. The file used to go next to
+`capacity` the server adds is worked out again for each new reading of 10% or more (a smaller one says
+too little about a window's size). A reading taken from a session has `"source": "live"`. The file used to go next to
 `server.js`; one found there is copied to the data folder on start.
 
 ## Settings
