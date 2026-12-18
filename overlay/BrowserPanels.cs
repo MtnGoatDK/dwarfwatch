@@ -16,7 +16,8 @@ namespace Dwarfwatch.Overlay;
 // Dwarfwatch page's; http and https only; never Dwarfwatch's own server; no downloads, no permissions (camera,
 // location, notifications...), no window.chrome.webview; a new window opens in the same panel; script dialogs are
 // answered and told to Claude. Claude opens a site only once you allowed it (once, or for the session); what you
-// open yourself is allowed while you are on it.
+// open yourself is allowed while you are on it. A file of yours reaches a page only when Claude puts it in a file
+// field (browser_upload) and you said yes to that file, for that site, that time ("web-ask" with a file).
 sealed partial class OverlayForm
 {
     sealed class BrowserView
@@ -30,8 +31,9 @@ sealed partial class OverlayForm
         public string ApprovedNext = "";  // a navigation Claude was just allowed: let it through once
         public DateTime ClaudeUntil;      // navigations before this are Claude's doing (its actions, and a moment after)
         public bool Loading;
-        public TaskCompletionSource<bool>? Asking; // a site prompt waiting for your answer
+        public TaskCompletionSource<bool>? Asking; // a prompt waiting for your answer: a site, or a file for one
         public string AskingSite = "";
+        public string AskingFile = "";    // the file, when the prompt is about attaching one
         public int AskSeq;
         public readonly List<string> Notes = new(); // dialogs, blocked downloads: told with the next answer
         public Rectangle Place;
@@ -84,6 +86,8 @@ sealed partial class OverlayForm
             case "web-answer":
                 if (b?.Asking is null || Num("req") != b.AskSeq) return;
                 var answer = Str("answer");
+                // a file: yes to this one only, and nothing about the site changes
+                if (b.AskingFile.Length > 0) { b.Asking.TrySetResult(answer == "attach"); break; }
                 var site = Str("site");
                 if (answer == "session" && site.Length > 0) b.Allowed.Add(site);
                 if (answer == "once" && site.Length > 0) b.OnceSite = site;
@@ -231,10 +235,28 @@ sealed partial class OverlayForm
         var ask = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         b.Asking = ask;
         b.AskingSite = site;
+        b.AskingFile = "";
         var req = ++b.AskSeq;
         PostBrowser(new { type = "web-ask", id = b.Id, req, site, url = Clip(uri.AbsoluteUri, 300) });
         var done = await Task.WhenAny(ask.Task, Task.Delay(TimeSpan.FromMinutes(5)));
         if (b.Asking == ask) { b.Asking = null; b.AskingSite = ""; }
+        PostBrowser(new { type = "web-ask", id = b.Id, req, done = true });
+        return done == ask.Task && ask.Task.Result;
+    }
+
+    // Asks you in the panel whether Claude may put this file in a file field of the page that is open; true once
+    // you said yes. Asked every time: there is no "always", and the answer changes nothing about the site.
+    async Task<bool> AskForFile(BrowserView b, FileInfo file, string site)
+    {
+        b.Asking?.TrySetResult(false); // one question at a time: a newer one replaces it
+        var ask = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Asking = ask;
+        b.AskingSite = site;
+        b.AskingFile = file.FullName;
+        var req = ++b.AskSeq;
+        PostBrowser(new { type = "web-ask", id = b.Id, req, site, file = file.Name, folder = file.DirectoryName ?? "", size = file.Length });
+        var done = await Task.WhenAny(ask.Task, Task.Delay(TimeSpan.FromMinutes(5)));
+        if (b.Asking == ask) { b.Asking = null; b.AskingSite = ""; b.AskingFile = ""; }
         PostBrowser(new { type = "web-ask", id = b.Id, req, done = true });
         return done == ask.Task && ask.Task.Result;
     }

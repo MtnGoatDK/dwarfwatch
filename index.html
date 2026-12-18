@@ -355,13 +355,17 @@
     overflow: hidden; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); --col: 640px;
   }
   .st-dialog > .tavern.settings .st-body { overflow: auto; }
-  /* a PowerShell block in Claude's reply: ▶ Terminal runs it in the session's terminal */
-  .ch-reply pre[data-lang] { position: relative; }
-  .ch-run {
-    position: absolute; top: 4px; right: 4px; padding: 1px 7px; border: 1px solid #4a3a2c; border-radius: 5px; background: #241b14;
+  /* a code block in Claude's reply: Copy (shown while the pointer is on the block), and for a PowerShell
+     block ▶ Terminal, which runs it in the session's terminal */
+  .ch-reply pre { position: relative; }
+  .ch-codebtns { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px; user-select: none; }
+  .ch-run, .ch-copy {
+    padding: 1px 7px; border: 1px solid #4a3a2c; border-radius: 5px; background: #241b14;
     color: #d8c9b4; font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; opacity: .8;
   }
-  .ch-run:hover, .ch-run:focus-visible { opacity: 1; border-color: #c8962c; color: #ffe9b8; outline: none; }
+  .ch-copy { opacity: 0; transition: opacity .12s; }
+  .ch-reply pre:hover .ch-copy, .ch-copy[data-done] { opacity: .8; }
+  .ch-run:hover, .ch-run:focus-visible, .ch-copy:hover, .ch-copy:focus-visible { opacity: 1; border-color: #c8962c; color: #ffe9b8; outline: none; }
   /* the Terminal panel: a shell, drawn by xterm.js */
   .term-box { position: relative; flex: 1; min-height: 0; padding: 4px 0 0 8px; background: #120e0b; }
   .term-send {
@@ -5161,18 +5165,54 @@ function make(tag, cls, text) {
 // page, and a Chat panel's page in it (it asks the main page, which has the terminals).
 const RUN_LANGS = new Set(['powershell', 'pwsh', 'ps1', 'ps', 'cmd', 'bat']);
 const canRun = () => (dockMode && !!appHost) || (!!chatOnly && new URLSearchParams(location.search).get('term') === '1');
-function addRunButtons(el) {
-  if (!canRun()) return;
-  for (const pre of el.querySelectorAll('pre[data-lang]')) {
-    if (!RUN_LANGS.has(pre.dataset.lang) || pre.querySelector('.ch-run')) continue;
-    const command = pre.textContent.replace(/\s+$/, '');
-    if (!command.trim()) continue;
-    const b = make('button', 'ch-run', '▶ Terminal');
-    b.type = 'button';
-    b.title = "Run this in the session's terminal (a new one in its folder if it has none)";
-    b.addEventListener('click', () => runSuggested(command));
-    pre.append(b);
+// Every code block also gets Copy, which puts its text on the clipboard.
+function addCodeButtons(el) {
+  const run = canRun();
+  for (const pre of el.querySelectorAll('pre')) {
+    const code = pre.querySelector(':scope > code');
+    if (!code || pre.querySelector('.ch-codebtns')) continue;
+    const text = code.textContent.replace(/\s+$/, '');
+    if (!text.trim()) continue;
+    const btns = make('div', 'ch-codebtns');
+    const copy = make('button', 'ch-copy', 'Copy');
+    copy.type = 'button';
+    copy.title = 'Copy this to the clipboard';
+    copy.addEventListener('click', () => copyText(text, copy));
+    btns.append(copy);
+    if (run && RUN_LANGS.has(pre.dataset.lang)) {
+      const b = make('button', 'ch-run', '▶ Terminal');
+      b.type = 'button';
+      b.title = "Run this in the session's terminal (a new one in its folder if it has none)";
+      b.addEventListener('click', () => runSuggested(text));
+      btns.append(b);
+    }
+    pre.append(btns);
   }
+}
+// The clipboard of the window the button is in (the page, or the pop-out window: only the focused one may
+// write); where that is refused, the old way, through a selected text box.
+function copyText(text, btn) {
+  const win = btn.ownerDocument.defaultView;
+  const done = (ok) => {
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    btn.dataset.done = '';
+    clearTimeout(btn.doneTimer);
+    btn.doneTimer = setTimeout(() => { btn.textContent = 'Copy'; delete btn.dataset.done; }, 1500);
+  };
+  const fallback = () => {
+    const doc = btn.ownerDocument, ta = doc.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    doc.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = doc.execCommand('copy'); } catch { /* refused */ }
+    ta.remove();
+    btn.focus();
+    done(ok);
+  };
+  if (win.navigator.clipboard && win.navigator.clipboard.writeText) win.navigator.clipboard.writeText(text).then(() => done(true), fallback);
+  else fallback();
 }
 function runSuggested(command) {
   const id = chat.id;
@@ -5272,6 +5312,7 @@ function messageEl(m, label) {
     sum.append(make('span', 'ch-fold'), make('b', '', 'Thinking'), make('span', 'ch-detail', m.text.split('\n')[0].replace(/[*_`#>]+/g, '').slice(0, 160)));
     const body = make('div', 'ch-reply');
     renderMarkdown(body, m.text);
+    addCodeButtons(body);
     d.append(sum, body);
     if (m.at) { d.title = fmtWhen(m.at); d.dataset.atTitle = m.at; }
     return d;
@@ -5280,7 +5321,7 @@ function messageEl(m, label) {
     const el = make('div', 'ch-reply');
     if (label) el.append(make('div', 'ch-label', 'Claude'));
     renderMarkdown(el, m.text);
-    addRunButtons(el);
+    addCodeButtons(el);
     if (m.at) { el.title = fmtWhen(m.at); el.dataset.atTitle = m.at; }
     return el;
   }
@@ -7393,6 +7434,20 @@ if (appHost && dockMode) {
         return b;
       };
       const say = make('span', 'web-asktext');
+      if (typeof m.file === 'string' && m.file) {
+        // a file of yours, for a file field of the page: asked every time, and only this file
+        const n = Number(m.size) || 0;
+        const size = n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 102.4) / 10} KB` : `${Math.round(n / 104857.6) / 10} MB`;
+        say.append('Claude wants to attach ', make('b', '', m.file), ` (${size}, from ${String(m.folder || '')}) to a form on `, make('b', '', String(m.site || '')));
+        say.title = 'It fills the file field; sending the form is a separate step you can watch';
+        w.ask.replaceChildren(say,
+          answer('Attach', 'attach', 'Put this file in the file field, this once'),
+          answer('No', 'no', "Don't attach it"));
+        w.ask.hidden = false;
+        openBrowserPanel(w.session);
+        jumpNote(`${browserTitle(w.session).replace(/^Browser: /, '')}: Claude wants to attach ${m.file} on ${m.site}`);
+        return;
+      }
       say.append('Claude wants to open ', make('b', '', String(m.site || '')));
       say.title = String(m.url || '');
       w.ask.replaceChildren(say,
