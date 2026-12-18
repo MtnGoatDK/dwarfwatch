@@ -370,7 +370,8 @@ test('usage detail: window starts, a forecast at the recent rate, the week by da
   await dw.refreshUsage();
   const C = dw.pricing('claude-opus-5-5').output; // one reply's cost
   assert.ok(C > 0);
-  const cal = { plan: 'Max', measuredAt: iso(now - day),
+  // read before both windows began, so nothing is anchored on it: all estimated from the transcripts
+  const cal = { plan: 'Max', measuredAt: iso(now - 7 * day),
     fiveHour: { percent: 1, resetsAt: iso(now + 3 * hour), capacity: 4 * C },
     weekly: { percent: 1, resetsAt: iso(now + day), capacity: 30 * C } };
   const u = dw.usageDetail(now, cal);
@@ -389,6 +390,44 @@ test('usage detail: window starts, a forecast at the recent rate, the week by da
   assert.deepEqual(u.sessions.map((s) => [s.id, s.name, s.percent, s.model]), [[S, 'forecast me', 50, 'claude-opus-5-5']]);
   assert.deepEqual(dw.usageDetail(now, { fiveHour: { percent: 1, resetsAt: iso(now) }, weekly: {} }), { ready: false, calibrated: true });
   assert.deepEqual(dw.usageDetail(now, null), { ready: false, calibrated: false });
+});
+
+test('usage: a reading taken in the window is the base, and the transcripts add what came after it', async () => {
+  const now = Date.UTC(2031, 0, 15, 12), hour = 3600 * 1000, day = 24 * hour, iso = (t) => new Date(t).toISOString();
+  const C = dw.pricing('claude-opus-5-5').output;
+  // the same replies as the detail test: two in the last 2 hours, one 3 days ago
+  const cal = { plan: 'Max', source: 'live', measuredAt: iso(now - 90 * 60 * 1000),
+    fiveHour: { percent: 70, resetsAt: iso(now + 3 * hour), capacity: 4 * C },
+    weekly: { percent: 40, resetsAt: iso(now + day), capacity: 30 * C } };
+  const u = dw.usageDetail(now, cal);
+  // one reply since the reading: 70% + 25%, and 40% + 3.3%, however little the transcripts saw before it
+  assert.equal(u.fiveHour.percent, 95);
+  assert.equal(u.weekly.percent, 43.3);
+  assert.equal(u.live, false, 'a reading 90 minutes old is no longer live');
+  assert.equal(dw.usageDetail(now - 85 * 60 * 1000, cal).live, true, 'but it was 5 minutes after it came');
+  assert.equal(dw.usageDetail(now - 85 * 60 * 1000, { ...cal, source: undefined }).live, false, 'a typed reading is never live');
+});
+
+test('usage: a rate_limit_event from a session becomes the reading', () => {
+  const now = Date.now(), file = process.env.DWARFWATCH_CALIBRATION;
+  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  try {
+    const s = (t) => Math.floor(t / 1000);
+    const info = { status: 'allowed', unifiedWindows: {
+      five_hour: { utilization: 0.12, resetsAt: s(now + 4 * 3600e3), status: 'allowed' },
+      seven_day: { utilization: 0.19, resetsAt: s(now + 2 * 3600e3), status: 'allowed' } } };
+    const r = dw.liveReading(info, now);
+    assert.equal(r.source, 'live');
+    assert.deepEqual([r.fiveHour.percent, r.weekly.percent], [12, 19]);
+    assert.equal(r.fiveHour.resetsAt, new Date(s(now + 4 * 3600e3) * 1000).toISOString());
+    assert.equal(dw.liveReading({ status: 'allowed' }, now), null, 'no windows, no reading');
+    assert.equal(dw.liveReading({ unifiedWindows: { five_hour: info.unifiedWindows.five_hour } }, now), null, 'both windows needed');
+    assert.equal(dw.takeLiveReading(info, now), true);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).source, 'live');
+    assert.equal(dw.takeLiveReading(info, now + 1000), false, 'the same numbers within a minute are not written again');
+  } finally {
+    if (before === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before);
+  }
 });
 
 test('ledger: tokens and cost per session and project, today and over the last 7 days', async () => {

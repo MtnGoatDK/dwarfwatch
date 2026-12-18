@@ -2025,8 +2025,12 @@ function renderUsage(u) {
   if (overlayUsage) overlayUsage.dataset.stale = String(stale);
   hint.hidden = !stale;
   if (stale) set(hint, `Last reading ${fmtAge(age).split(' ')[0]} ago: update it in ⚙ Settings to keep the meters right.`);
-  const note = `Estimated from this PC's Claude transcripts, from a reading of the Claude app ${fmtAge(age).split(' ')[0]} ago (${fmtDateTime(new Date(u.calibratedAt))}). ` +
-    'Usage from other devices or claude.ai in a browser is not included, so it drifts: type in a new reading in ⚙ Settings now and then.';
+  // live: the figures Claude sent with a reply in a session Dwarfwatch runs, a few minutes ago at most
+  const tilde = u.live ? '' : '~';
+  const note = u.live
+    ? `From Claude itself, sent with a reply in a session Dwarfwatch runs ${fmtAge(age).split(' ')[0]} ago, plus this PC's transcripts since.`
+    : `Estimated from this PC's Claude transcripts, from a reading ${fmtAge(age).split(' ')[0]} ago (${fmtDateTime(new Date(u.calibratedAt))}). ` +
+      'Usage from other devices or claude.ai in a browser is not included, so it drifts. A session run from Dwarfwatch takes a new reading with every reply; or type one in ⚙ Settings.';
   if (!box.children.length) {
     for (const [key, label] of USAGE_ROWS) {
       const row = document.createElement('div');
@@ -2043,14 +2047,14 @@ function renderUsage(u) {
     const row = $(`.u-row[data-k="${key}"]`, box);
     row.dataset.level = levelOf(pct);
     set($('.u-reset', row), resetText(w.resetsAt, key === 'weekly'));
-    set($('.u-pct', row), '~' + pct + '%');
+    set($('.u-pct', row), tilde + pct + '%');
     $('.u-bar span', row).style.width = width;
     if (overlayUsage) {
       const m = overlayUsage.querySelector(`[data-k="${key}"]`);
       m.dataset.level = levelOf(pct);
-      set(m.querySelector('.u-pct'), '~' + pct + '%');
+      set(m.querySelector('.u-pct'), tilde + pct + '%');
       m.querySelector('.u-bar span').style.width = width;
-      m.title = `${short === '5h' ? '5-hour limit' : 'Weekly limit'}: about ${pct}% used. ${resetText(w.resetsAt, key === 'weekly')}.\n${note}`;
+      m.title = `${short === '5h' ? '5-hour limit' : 'Weekly limit'}: ${u.live ? '' : 'about '}${pct}% used. ${resetText(w.resetsAt, key === 'weekly')}.\n${note}`;
     }
   }
 }
@@ -7164,7 +7168,9 @@ function renderUsagePanel() {
   const foot = make('div', 'up-foot'), age = Date.now() - Date.parse(u.calibratedAt);
   foot.dataset.stale = String(age > STALE_READING_MS);
   foot.append(make('span', 'up-age', `Reading ${fmtAge(age).split(' ')[0]} old${u.plan ? `, ${u.plan} plan` : ''}.`),
-    make('span', '', "An estimate from this computer's transcripts: other devices and claude.ai aren't included."),
+    make('span', '', u.live
+      ? 'From Claude itself, sent with the latest reply in a session Dwarfwatch runs; the transcripts add what came after.'
+      : "An estimate from this computer's transcripts: other devices and claude.ai aren't included. A session run from Dwarfwatch updates it with every reply."),
     settingsButton('Take a new reading'));
   el.append(foot);
   el.scrollTop = keep;
