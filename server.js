@@ -1299,6 +1299,8 @@ function driverLine(d, line) {
       d.live.uuid = m.uuid;
       d.live.doneAt = Date.now();
     }
+  } else if (m.type === 'rate_limit_event') {
+    takeLiveReading(m.rate_limit_info);
   } else if (m.type === 'result') {
     d.busy = false;
     d.pending.clear();
@@ -3095,13 +3097,14 @@ function sessionEntry(file, now) {
   };
 }
 
-// --- plan usage (estimate) ----------------------------------------------------
-// The Claude app's "Your usage limits" card (5-hour limit, weekly limit) is not available to local
-// programs. This estimates it: every reply in every local transcript of the past week, priced at list
-// price per model, summed over the current 5-hour and weekly windows, and scaled by a calibration taken
-// from the app's real numbers (usage-calibration.json: percent and reset time of each window, plus when
-// they were read). Usage from other devices or claude.ai in a browser is not in the local logs, so the
-// estimate drifts; recalibrating fixes it.
+// --- plan usage ------------------------------------------------------------------
+// The plan's 5-hour and weekly limits, as the Claude app's "Your usage limits" card shows them. The real
+// figures come with each reply in a session Dwarfwatch runs (a rate_limit_event: see takeLiveReading) or
+// are typed in; between readings they are estimated: every reply in every local transcript of the past
+// week, priced at list price per model, summed over the current 5-hour and weekly windows, and scaled by
+// the last reading (usage-calibration.json: percent and reset time of each window, plus when they were
+// read). Usage from other devices or claude.ai in a browser is not in the local logs, and list prices are
+// not how the plan counts each model, so the estimate drifts; the next reading puts it right.
 // The file lives with the roster, so a new release unzipped somewhere else keeps it. It used to sit next to
 // server.js: one found there is copied over on start (and left where it was).
 const fsp = fs.promises;
@@ -3116,7 +3119,7 @@ function bringOverCalibration() {
   } catch (err) { console.warn('could not copy the usage calibration:', err.message); }
 }
 const HOUR = 3600 * 1000, FIVE_HOURS = 5 * HOUR, WEEK = 7 * 24 * HOUR;
-const usageScan = { files: new Map(), busy: false, summary: null };
+const usageScan = { files: new Map(), busy: false, summary: null, complete: false };
 
 function replyCost(model, u) {
   const p = pricing(model, u.speed);
@@ -3286,7 +3289,7 @@ function usageSummary(now, complete) {
     // numbers typed over an old reading are used instead of the capacity saved from it. Files from
     // before capacityFrom keep their capacity, which is taken to be from the reading they hold.
     if (w.capacity && w.capacityFrom === undefined) { w.capacityFrom = cal.measuredAt; changed = true; }
-    if ((!w.capacity || w.capacityFrom !== cal.measuredAt) && w.percent > 0) {
+    if ((!w.capacity || w.capacityFrom !== cal.measuredAt) && w.percent > 0 && (!w.capacity || w.percent >= CAPACITY_MIN_PERCENT)) {
       // Saved for good, so only from a scan that read every transcript (a locked file would make it too
       // small and every later percentage too high), and never zero (no replies in that window yet).
       const capacity = costBetween(Date.parse(w.resetsAt) - span, measured) / (w.percent / 100);
@@ -3298,11 +3301,50 @@ function usageSummary(now, complete) {
   }
   if (changed) { try { writeJson(CALIBRATION_FILE, cal, 2); } catch { /* keep in memory */ } }
 
-  const { weekEnd, fiveStart, fiveEnd } = usageWindows(cal, now);
-  const weekly = { percent: Math.round(costBetween(weekEnd - WEEK, now) / cal.weekly.capacity * 100), resetsAt: new Date(weekEnd).toISOString() };
+  const { weekStart, weekEnd, fiveStart, fiveEnd } = usageWindows(cal, now);
+  const weekly = { percent: Math.round(usedSince(cal, 'weekly', weekStart, now)), resetsAt: new Date(weekEnd).toISOString() };
   const fiveHour = fiveStart === null ? { percent: 0, resetsAt: null }
-    : { percent: Math.round(costBetween(fiveStart, now) / cal.fiveHour.capacity * 100), resetsAt: new Date(fiveEnd).toISOString() };
-  return { estimated: true, plan: cal.plan || '', calibratedAt: cal.measuredAt, fiveHour, weekly };
+    : { percent: Math.round(usedSince(cal, 'fiveHour', fiveStart, now)), resetsAt: new Date(fiveEnd).toISOString() };
+  return { estimated: true, live: isLive(cal, now), plan: cal.plan || '', calibratedAt: cal.measuredAt, fiveHour, weekly };
+}
+
+// The percentage of a window used by now. When the reading was taken in this window, it is the reading's
+// percentage plus what the transcripts add since, so it stays right however far off the scale is; otherwise
+// it is all estimated from the transcripts.
+function usedSince(cal, key, start, now) {
+  const measured = Date.parse(cal.measuredAt), w = cal[key];
+  if (measured >= start && measured <= now) return w.percent + costBetween(measured, now) / w.capacity * 100;
+  return costBetween(start, now) / w.capacity * 100;
+}
+
+// --- real readings from the sessions Dwarfwatch runs ------------------------------
+// After each reply the CLI sends a rate_limit_event with the plan's windows as the Claude app shows them
+// (rate_limit_info.unifiedWindows: five_hour and seven_day, each with utilization 0..1 and resetsAt in
+// seconds). Each one becomes the reading (source "live"), so the meters are right whenever a session
+// Dwarfwatch runs has replied lately, and the scale is worked out again from it for the time in between.
+// Written at most once a minute unless a number changed.
+const LIVE_MS = 15 * 60 * 1000; // a live reading this recent is shown as the real figure
+const CAPACITY_MIN_PERCENT = 10; // a smaller reading says too little about a window's size to rescale it
+const isLive = (cal, now) => cal.source === 'live' && now - Date.parse(cal.measuredAt) < LIVE_MS;
+let liveWritten = { key: '', at: 0 };
+function liveReading(info, now = Date.now()) {
+  const w = info && info.unifiedWindows;
+  const win = (x) => x && Number.isFinite(x.utilization) && Number.isFinite(x.resetsAt)
+    ? { percent: x.utilization * 100, resetsAt: new Date(x.resetsAt * 1000).toISOString() } : null;
+  const fiveHour = win(w && w.five_hour), weekly = win(w && w.seven_day);
+  if (!fiveHour || !weekly) return null;
+  const r = cleanReading({ fiveHour, weekly }, now);
+  return r.error ? null : { ...r, source: 'live' };
+}
+function takeLiveReading(info, now = Date.now()) {
+  const r = liveReading(info, now);
+  if (!r) return false;
+  const key = JSON.stringify([r.fiveHour.percent, r.fiveHour.resetsAt, r.weekly.percent, r.weekly.resetsAt]);
+  if (key === liveWritten.key && now - liveWritten.at < 60 * 1000) return false;
+  try { writeJson(CALIBRATION_FILE, r, 2); } catch (err) { console.warn('could not save the live usage reading:', err.message); return false; }
+  liveWritten = { key, at: now };
+  usageScan.summary = usageSummary(now, usageScan.complete) || usageScan.summary; // from the replies already read
+  return true;
 }
 
 // The windows running at now: the weekly one (rolled forward from its reset time), and the 5-hour one
@@ -3335,12 +3377,12 @@ function usageDetail(now = Date.now(), cal = readJson(CALIBRATION_FILE)) {
     const atReset = used + Math.max(0, perMs) * (end - now);
     return atReset >= 100 && perMs > 0 ? { atReset: one(atReset), fullAt: iso(now + Math.max(0, 100 - used) / perMs) } : { atReset: one(atReset) };
   };
-  const weekUsed = costBetween(weekStart, now) / cal.weekly.capacity * 100;
+  const weekUsed = usedSince(cal, 'weekly', weekStart, now);
   const weekly = { percent: one(weekUsed), startedAt: iso(weekStart), resetsAt: iso(weekEnd),
     forecast: forecast(weekUsed, weekUsed / Math.max(1, now - weekStart), weekEnd) };
   let fiveHour = { percent: 0, startedAt: null, resetsAt: null, forecast: null };
   if (fiveStart !== null) {
-    const used = costBetween(fiveStart, now) / cal.fiveHour.capacity * 100;
+    const used = usedSince(cal, 'fiveHour', fiveStart, now);
     const from = Math.max(fiveStart, now - HOUR);
     const recent = costBetween(from, now) / cal.fiveHour.capacity * 100;
     fiveHour = { percent: one(used), startedAt: iso(fiveStart), resetsAt: iso(fiveEnd), forecast: forecast(used, recent / Math.max(1, now - from), fiveEnd) };
@@ -3372,7 +3414,7 @@ function usageDetail(now = Date.now(), cal = readJson(CALIBRATION_FILE)) {
     project: s.cwd ? projectOf(s.cwd).name : '', model: [...s.models].sort((a, b) => b[1] - a[1])[0][0],
     percent: one(s.cost / cal.fiveHour.capacity * 100), live: liveSessions.has(s.id),
   }));
-  return { ready: true, plan: cal.plan || '', calibratedAt: cal.measuredAt, now: iso(now), fiveHour, weekly, days, sessions };
+  return { ready: true, live: isLive(cal, now), plan: cal.plan || '', calibratedAt: cal.measuredAt, now: iso(now), fiveHour, weekly, days, sessions };
 }
 
 // A reading typed into the settings panel: the percentages and reset times the Claude app shows now. It
@@ -3404,6 +3446,7 @@ async function refreshUsage() {
     let complete = true;
     for (const f of files) { try { await scanUsageFile(f); } catch { complete = false; /* locked or gone: next time */ } }
     for (const [f, u] of usageScan.files) if (u.mtime < since) usageScan.files.delete(f);
+    usageScan.complete = complete;
     usageScan.summary = usageSummary(Date.now(), complete) || usageScan.summary;
   } catch (err) {
     console.warn('usage estimate failed:', err.message);
@@ -3809,7 +3852,7 @@ module.exports = {
   rulesOf, contextOf, clearToolsConfigs, toolsDir,
   pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
-  diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile, sleepIdle, DRIVE_MAX,
+  diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, liveReading, takeLiveReading, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile, sleepIdle, DRIVE_MAX,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,
   _setLiveSessions: (ids) => { liveSessions = new Set(ids); }, // for the tests
 };
