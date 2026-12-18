@@ -68,7 +68,7 @@ test('terminal tools: the handshake, the two tools, and a call that reaches the 
     mcp.tell('notifications/initialized');
     const list = await mcp.ask('tools/list', {});
     assert.deepEqual(list.result.tools.map((t) => t.name), ['terminal_read', 'terminal_run', 'browser_navigate', 'browser_read',
-      'browser_screenshot', 'browser_click', 'browser_type', 'browser_key', 'browser_scroll', 'browser_wait']);
+      'browser_screenshot', 'browser_click', 'browser_type', 'browser_upload', 'browser_key', 'browser_scroll', 'browser_wait']);
     assert.deepEqual(list.result.tools[1].inputSchema.required, ['command']);
 
     const run = await mcp.ask('tools/call', { name: 'terminal_run', arguments: { command: 'git status', timeout_seconds: 5 } });
@@ -136,12 +136,18 @@ test('browser tools: their arguments reach the app as it reads them, and a scree
     const shot = await mcp.ask('tools/call', { name: 'browser_screenshot', arguments: {} });
     assert.deepEqual(shot.result.content, [{ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }, { type: 'text', text: 'Now at: a page' }]);
 
+    // a file for a file field: the field and the path, and the session's folder for a relative one
+    await mcp.ask('tools/call', { name: 'browser_upload', arguments: { ref: 'e7', path: 'shots/one.png' } });
+    assert.deepEqual([asked[4].tool, asked[4].ref, asked[4].path], ['browser_upload', 'e7', 'shots/one.png']);
+    assert.equal(fs.realpathSync(asked[4].cwd), fs.realpathSync(os.tmpdir()));
+
     // what is missing is refused here, without asking the app
-    for (const [name, args] of [['browser_navigate', {}], ['browser_type', { ref: 'e1' }], ['browser_key', { key: '' }]]) {
+    for (const [name, args] of [['browser_navigate', {}], ['browser_type', { ref: 'e1' }], ['browser_key', { key: '' }],
+      ['browser_upload', { ref: 'e7' }], ['browser_upload', { path: 'one.png' }], ['browser_upload', { ref: 'e7', path: '  ' }]]) {
       const r = await mcp.ask('tools/call', { name, arguments: args });
       assert.equal(r.result.isError, true, name);
     }
-    assert.equal(asked.length, 4);
+    assert.equal(asked.length, 5);
   } finally {
     mcp.end();
     await new Promise((r) => app.close(r));

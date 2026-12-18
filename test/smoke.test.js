@@ -449,6 +449,12 @@ test('app window: a Browser panel for a session: opened by the app, placed, step
     sent.length = 0;
     [...ask.querySelectorAll('button')].find((b) => b.textContent === 'Always for this session').click();
     const answered = of('web-answer')[0];
+    // Claude wants to attach a file: asked about that one file, with no "always"
+    fromApp({ type: 'web-ask', id: pid, req: 8, site: 'localhost:3000', file: 'notes.png', folder: 'C:/work', size: 2048 });
+    const fileAsk = { shown: !ask.hidden, text: ask.textContent, buttons: [...ask.querySelectorAll('button')].map((b) => b.textContent) };
+    sent.length = 0;
+    [...ask.querySelectorAll('button')].find((b) => b.textContent === 'Attach').click();
+    const attached = of('web-answer')[0];
     // typing an address
     const box = document.querySelector('.web-addr');
     box.value = 'example.org';
@@ -456,7 +462,7 @@ test('app window: a Browser panel for a session: opened by the app, placed, step
     const went = of('web-go')[0];
     // closed by you: its browser closes
     p.api.close();
-    return { startup, opened, placed, aside, back, addr, backOn, asking, askGone: ask.hidden, answered, went, closed: of('web-close').map((m) => m.id) };`);
+    return { startup, opened, placed, aside, back, addr, backOn, asking, askGone: ask.hidden, answered, fileAsk, attached, went, closed: of('web-close').map((m) => m.id) };`);
   assert.deepEqual(r.startup, { reset: 1, tools: [true] });
   assert.deepEqual(r.opened, { title: 'Browser: Twentieth', open: [['web:' + ID(20), ID(20), '']], withMine: true });
   assert.equal(r.placed.show, true);
@@ -468,6 +474,8 @@ test('app window: a Browser panel for a session: opened by the app, placed, step
   assert.deepEqual(r.asking, { shown: true, text: 'Claude wants to open example.comAllow onceAlways for this sessionNo', buttons: ['Allow once', 'Always for this session', 'No'] });
   assert.equal(r.askGone, true);
   assert.deepEqual(r.answered, { type: 'web-answer', id: 'web:' + ID(20), req: 7, answer: 'session', site: 'example.com' });
+  assert.deepEqual(r.fileAsk, { shown: true, text: 'Claude wants to attach notes.png (2 KB, from C:/work) to a form on localhost:3000AttachNo', buttons: ['Attach', 'No'] });
+  assert.deepEqual(r.attached, { type: 'web-answer', id: 'web:' + ID(20), req: 8, answer: 'attach', site: 'localhost:3000' });
   assert.deepEqual(r.went, { type: 'web-go', id: 'web:' + ID(20), to: 'example.org' });
   assert.deepEqual(r.closed, ['web:' + ID(20)]);
   noErrors();
