@@ -430,13 +430,13 @@
     font: 12px/1.4 system-ui, sans-serif; cursor: pointer; opacity: 0;
   }
   .mini-pedit[hidden], .mini-pname[hidden], .mini-pact[hidden], .mini-pacts[hidden] { display: none; }
-  /* over the end of the line while you point at it (or tab to them), taking no room from the name otherwise */
-  .mini-phead { position: relative; }
+  /* just left of the counts while you point at the line (or tab to them), taking no room otherwise; never
+     over the counts, which are the only way to open a running project's finished and closed sessions */
   .mini-pacts {
-    position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; gap: 2px;
-    padding-left: 6px; background: #120e0b; box-shadow: -14px 0 10px -4px #120e0b; opacity: 0; pointer-events: none;
+    order: 1; flex: none; display: inline-flex; gap: 2px; margin-left: auto; max-width: 0; overflow: hidden;
+    opacity: 0; pointer-events: none;
   }
-  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { opacity: 1; pointer-events: auto; }
+  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { max-width: none; opacity: 1; pointer-events: auto; }
   .mini-pact { padding: 1px 6px; border: 0; border-radius: 4px; background: #241b14; color: #b3a594; font: 11.5px/1.4 system-ui, sans-serif; cursor: pointer; }
   .mini-pact:hover, .mini-pact:focus-visible { background: #3a2e24; color: #f3e9dc; outline: none; }
   .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
@@ -466,7 +466,7 @@
   .mini-pinfo { flex: none; font-size: 11px; color: #6ea8fe; }
   .mini-pinfo[data-tone="ready"] { color: #3ddc97; }
   .mini-pinfo:empty { display: none; }
-  .mini-chips { flex: none; display: flex; gap: 2px; margin-left: auto; }
+  .mini-chips { order: 2; flex: none; display: flex; gap: 2px; }
   .mini-chip {
     padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: #8a7d6e;
     font: 11px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
