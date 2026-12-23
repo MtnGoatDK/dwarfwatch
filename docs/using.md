@@ -221,7 +221,8 @@ panel (opening the panel if needed), as if you had typed it there; the link itse
 The tools are **browser_navigate** (open an address, or go back, forward or reload), **browser_read** (the page's
 text, and what can be clicked or typed in, each with a ref such as `e12`), **browser_screenshot** (a picture of
 what the panel shows), **browser_click** (an element by its ref, or a point of a screenshot), **browser_type**
-(text into a field, emptying it first or pressing Enter after if asked), **browser_key** (Enter, Tab, Escape,
+(text into a field, emptying it first or pressing Enter after if asked), **browser_upload** (a file of yours into
+a page's file field, once you said yes to it), **browser_key** (Enter, Tab, Escape,
 arrows, or ctrl+a and the like), **browser_scroll** and **browser_wait** (for some text to show, or a while).
 While Claude works in it, a line under the address bar says what it is doing. As with the terminal tools, your
 permission mode decides whether Claude asks before each one, and they work while the Dwarfwatch window is open.
@@ -233,6 +234,11 @@ What it can do is kept small:
   tool waits for your answer, up to five minutes. A site is its host and port, so `localhost:3000` and
   `localhost:5173` are asked about apart. What you open yourself, in its address bar or by clicking, is allowed
   while you are on it.
+- **Files**: a file of yours goes into a page only through **browser_upload**, and the panel asks every time,
+  naming the file, its size and folder, and the site: **Attach** or **No** (there is no "always"). Claude gives
+  the file's path, or one from the session's folder. Yes puts that one file in the page's file field and does not
+  send the form: that is a click you can watch. If the file changed or the page left the site while you were
+  asked, nothing is attached.
 - **Only http and https**, and never Dwarfwatch itself (its own address is refused, from pages too).
 - **Downloads are blocked**, and so are requests for the camera, microphone, location, notifications and the like.
 - **A new window** a page opens comes up in the same panel, through the same checks.

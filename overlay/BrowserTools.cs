@@ -7,7 +7,8 @@ namespace Dwarfwatch.Overlay;
 // same pipe as the terminal tools): each session has its own Browser panel (BrowserPanels.cs), opened the first time
 // it asks. They are answered here, with the WebView's own calls: Navigate, ExecuteScriptAsync (the page's text and
 // its buttons, links and fields, each with a ref), CapturePreviewAsync (a screenshot) and the DevTools protocol for
-// input (CallDevToolsProtocolMethodAsync: no debugging port is opened). You see each step in the panel.
+// input and for a file field's file (CallDevToolsProtocolMethodAsync: no debugging port is opened). You see each
+// step in the panel, and are asked there before a file of yours goes into a page (AskForFile).
 sealed partial class OverlayForm
 {
     const int ClaudeGraceMs = 3000; // navigations this long after an action are still its doing
@@ -30,6 +31,7 @@ sealed partial class OverlayForm
                     "browser_navigate" => "Claude is opening a page", "browser_read" => "Claude is reading the page",
                     "browser_screenshot" => "Claude is looking at the page", "browser_click" => "Claude is clicking",
                     "browser_type" => "Claude is typing", "browser_key" => "Claude is pressing a key",
+                    "browser_upload" => "Claude is attaching a file",
                     "browser_scroll" => "Claude is scrolling", _ => "Claude is waiting for the page",
                 };
                 PostBrowser(new { type = "web-busy", id = b.Id, text = busy });
@@ -133,6 +135,38 @@ sealed partial class OverlayForm
                 await Settle(b, 15);
                 return (true, $"Typed {text.Length} characters{(m_True(Str("submit")) ? " and pressed Enter" : "")}.\n{Where(b)}", null);
             }
+            case "browser_upload":
+            {
+                var r = Str("ref").Trim();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(r, @"^e\d{1,4}$")) return (false, NoRef(r), null);
+                if (FileToAttach(Str("path"), Str("cwd"), out var whyNot) is not { } file) return (false, whyNot, null);
+                if (await FileFieldOf(core, r) is not { } field) return (false, NoRef(r), null);
+                if (!field.IsFile) return (false, $"{r} isn't a file field (an <input type=\"file\">), so no file can be put in it. browser_read marks them \"file field\".", null);
+                if (field.Disabled) return (false, $"The file field {r} is disabled on the page.", null);
+                if (AddressOf(core.Source) is not { } at || BlockedReason(at) is not null) return (false, "There is no web page open to attach a file to.", null);
+                var site = SiteOf(at);
+                var stamp = (file.Length, file.LastWriteTimeUtc);
+                if (!await AskForFile(b, file, site))
+                    return (false, $"The user didn't allow {file.Name} to be attached on {site}, so it wasn't.\n{Where(b)}", null);
+                // your yes was for this file on this site: both are checked again, as the answer can take minutes
+                file.Refresh();
+                if (!file.Exists || (file.Length, file.LastWriteTimeUtc) != stamp) return (false, $"{file.FullName} changed while the user was asked, so it wasn't attached. Ask again.", null);
+                if (AddressOf(core.Source) is not { } now || SiteOf(now) != site) return (false, $"The page left {site} while the user was asked, so the file wasn't attached.\n{Where(b)}", null);
+                using var found = JsonDocument.Parse(await Cdp(core, "Runtime.evaluate", new
+                {
+                    expression = $"document.querySelector('[data-dw-ref=\"{r}\"]')", objectGroup = "dw-upload",
+                }));
+                var objectId = found.RootElement.TryGetProperty("result", out var res) && res.TryGetProperty("objectId", out var oid) ? oid.GetString() : null;
+                if (string.IsNullOrEmpty(objectId)) return (false, NoRef(r), null);
+                try { await Cdp(core, "DOM.setFileInputFiles", new { files = new[] { file.FullName }, objectId }); }
+                finally { await Cdp(core, "Runtime.releaseObjectGroup", new { objectGroup = "dw-upload" }); }
+                await Task.Delay(200);
+                var after = await FileFieldOf(core, r);
+                if (after is null || after.Value.Files != 1) return (false, $"The page didn't take the file into {r}.\n{Where(b)}", null);
+                var fits = field.Accept.Length == 0 || AcceptFits(field.Accept, file.Extension);
+                return (true, $"Put {file.Name} ({SizeOf(file.Length)}) in the file field {r}{(field.Name.Length > 0 ? $" \"{field.Name}\"" : "")}. The form has not been sent."
+                    + (fits ? "" : $"\nNote: the field asks for {Clip(field.Accept, 80)}, which {file.Extension} doesn't match.") + $"\n{Where(b)}", null);
+            }
             case "browser_key":
             {
                 b.ClaudeUntil = DateTime.UtcNow.AddSeconds(30);
@@ -197,8 +231,75 @@ sealed partial class OverlayForm
         var c = b.Core!;
         var said = $"Now at: {(string.IsNullOrWhiteSpace(c.DocumentTitle) ? "(no title)" : c.DocumentTitle)} — {c.Source}{(b.Loading ? " (still loading)" : "")}";
         if (b.Notes.Count > 0) { said += "\n" + string.Join("\n", b.Notes); b.Notes.Clear(); }
-        if (b.Asking is not null) said += $"\nThe user is being asked whether you may open {b.AskingSite}; no answer yet.";
+        if (b.Asking is not null)
+            said += b.AskingFile.Length > 0
+                ? $"\nThe user is being asked whether you may attach {Path.GetFileName(b.AskingFile)} on {b.AskingSite}; no answer yet."
+                : $"\nThe user is being asked whether you may open {b.AskingSite}; no answer yet.";
         return said;
+    }
+
+    // The file to attach: its full path (a relative one is taken from the session's folder), or why not.
+    static FileInfo? FileToAttach(string path, string cwd, out string why)
+    {
+        why = "";
+        path = (path ?? "").Trim().Trim('"');
+        if (path.Length == 0) { why = "Give the file's path."; return null; }
+        try
+        {
+            if (!Path.IsPathFullyQualified(path))
+            {
+                if (!Path.IsPathFullyQualified(cwd) || !Directory.Exists(cwd)) { why = "Give the file's full path."; return null; }
+                path = Path.Combine(cwd, path);
+            }
+            var full = Path.GetFullPath(path);
+            if (Directory.Exists(full)) { why = $"{full} is a folder: give a file."; return null; }
+            var file = new FileInfo(full);
+            if (!file.Exists) { why = $"There is no file {full}."; return null; }
+            // a link: what it points to is what would be sent, so that is what you are asked about
+            if (file.ResolveLinkTarget(returnFinalTarget: true) is FileInfo target) file = target;
+            if (!file.Exists) { why = $"There is no file {file.FullName}."; return null; }
+            return file;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            why = $"That file can't be used: {ex.Message}";
+            return null;
+        }
+    }
+
+    readonly record struct FileField(bool IsFile, bool Disabled, string Accept, string Name, int Files);
+
+    // The element with this ref, as a file field: whether it is one, what it asks for, and how many files it holds.
+    static async Task<FileField?> FileFieldOf(CoreWebView2 core, string r)
+    {
+        using var at = await Script(core, $$"""
+            (() => {
+              const el = document.querySelector('[data-dw-ref="' + {{JsonSerializer.Serialize(r)}} + '"]');
+              if (!el) return null;
+              const isFile = el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'file';
+              const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('name') || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+              return { isFile, disabled: !!el.disabled, accept: el.getAttribute('accept') || '', name, files: isFile && el.files ? el.files.length : 0 };
+            })()
+            """);
+        var e = at.RootElement;
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        return new FileField(e.GetProperty("isFile").GetBoolean(), e.GetProperty("disabled").GetBoolean(),
+            e.GetProperty("accept").GetString() ?? "", e.GetProperty("name").GetString() ?? "", e.GetProperty("files").GetInt32());
+    }
+
+    // Whether a file with this extension is one a field's accept list asks for (".png", "image/*": by extension only,
+    // so a list of types alone counts as fitting). The browser itself takes any file: this is only told to Claude.
+    static bool AcceptFits(string accept, string extension)
+    {
+        var asked = accept.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var byExtension = asked.Where(a => a.StartsWith('.')).ToList();
+        return byExtension.Count < asked.Length || byExtension.Contains(extension, StringComparer.OrdinalIgnoreCase);
+    }
+
+    static string SizeOf(long bytes)
+    {
+        static string One(double n) => n.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        return bytes < 1024 ? $"{bytes} bytes" : bytes < 1024 * 1024 ? $"{One(bytes / 1024.0)} KB" : $"{One(bytes / (1024.0 * 1024))} MB";
     }
 
     static string NoRef(string r) => r.Length > 0
@@ -293,16 +394,20 @@ sealed partial class OverlayForm
           let n = 0;
           for (const el of document.querySelectorAll(pick)) {
             if (n >= 400) { out.push('(more not listed)'); break; }
-            if (!shown(el) || el.closest('[aria-hidden="true"]')) continue;
+            const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') || '').toLowerCase();
+            // a file field is listed even when the page hides it behind a button of its own: browser_upload fills it by its ref
+            const fileField = tag === 'input' && type === 'file', hidden = !shown(el) || !!el.closest('[aria-hidden="true"]');
+            if (hidden && !fileField) continue;
             const ref = 'e' + (++n);
             el.setAttribute('data-dw-ref', ref);
-            const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') || '').toLowerCase();
             const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (type || 'text') + ' field' : tag);
             let name = el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || (tag !== 'select' && el.innerText)
               || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || ((el.querySelector('img[alt]') || {}).alt) || '';
             name = String(name).replace(/\s+/g, ' ').trim().slice(0, 80);
             let line = '[' + ref + '] ' + role + (name ? ' "' + name + '"' : '');
             if (type === 'password') line += ' (password)';
+            else if (fileField) line += (el.files && el.files.length ? ' = "' + [...el.files].map((f) => f.name).join(', ').slice(0, 60) + '"' : ' (no file chosen)')
+              + (el.getAttribute('accept') ? ' (asks for ' + el.getAttribute('accept').slice(0, 40) + ')' : '') + (hidden ? ' (not shown on the page)' : '');
             else if (tag === 'select') line += ' = "' + ((el.selectedOptions[0] || {}).text || '') + '"';
             else if ((tag === 'input' || tag === 'textarea') && el.value && type !== 'checkbox' && type !== 'radio') line += ' = "' + String(el.value).slice(0, 60) + '"';
             if (el.checked) line += ' (checked)';

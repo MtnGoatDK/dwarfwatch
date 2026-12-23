@@ -7444,6 +7444,20 @@ if (appHost && dockMode) {
         return b;
       };
       const say = make('span', 'web-asktext');
+      if (typeof m.file === 'string' && m.file) {
+        // a file of yours, for a file field of the page: asked every time, and only this file
+        const n = Number(m.size) || 0;
+        const size = n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 102.4) / 10} KB` : `${Math.round(n / 104857.6) / 10} MB`;
+        say.append('Claude wants to attach ', make('b', '', m.file), ` (${size}, from ${String(m.folder || '')}) to a form on `, make('b', '', String(m.site || '')));
+        say.title = 'It fills the file field; sending the form is a separate step you can watch';
+        w.ask.replaceChildren(say,
+          answer('Attach', 'attach', 'Put this file in the file field, this once'),
+          answer('No', 'no', "Don't attach it"));
+        w.ask.hidden = false;
+        openBrowserPanel(w.session);
+        jumpNote(`${browserTitle(w.session).replace(/^Browser: /, '')}: Claude wants to attach ${m.file} on ${m.site}`);
+        return;
+      }
       say.append('Claude wants to open ', make('b', '', String(m.site || '')));
       say.title = String(m.url || '');
       w.ask.replaceChildren(say,

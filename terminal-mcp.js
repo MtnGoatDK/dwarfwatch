@@ -83,6 +83,17 @@ const TOOLS = [
     }, required: ['text'] },
   },
   {
+    name: 'browser_upload',
+    description: "Put a file from this computer into a file field (a page's \"choose file\" input) in this session's Browser "
+      + 'panel, by the field\'s ref from browser_read. The user is asked in the panel every time, seeing the file and the '
+      + 'site, and the call waits for their answer. It only fills the field: sending the form is a separate step. Use it '
+      + 'when the user asks you to upload or attach a file on a web page.',
+    inputSchema: { type: 'object', properties: {
+      ref: { type: 'string', description: 'The file field, as a ref from browser_read' },
+      path: { type: 'string', description: "The file: its full path, or one relative to this session's folder" },
+    }, required: ['ref', 'path'] },
+  },
+  {
     name: 'browser_key',
     description: "Press a key in this session's Browser panel: Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, "
       + 'Home, End, PageUp, PageDown, Space or a single character, with ctrl+, alt+, shift+ before it if needed (ctrl+a).',
@@ -142,12 +153,13 @@ async function callTool(name, args = {}) {
   if (BROWSER_TOOLS.has(name)) {
     // as strings and numbers the app reads as they are (booleans as 'true')
     const pick = {};
-    for (const k of ['url', 'ref', 'text', 'key', 'direction']) if (typeof args[k] === 'string') pick[k] = args[k];
+    for (const k of ['url', 'ref', 'text', 'key', 'direction', 'path']) if (typeof args[k] === 'string') pick[k] = args[k];
     for (const k of ['x', 'y', 'amount', 'seconds', 'max_chars']) if (Number.isFinite(Number(args[k])) && args[k] !== '' && args[k] !== null && args[k] !== undefined) pick[k] = Number(args[k]);
     for (const k of ['clear', 'submit']) if (args[k] === true || args[k] === 'true') pick[k] = 'true';
     if (name === 'browser_navigate' && !pick.url) return { ok: false, text: 'No address given.' };
     if (name === 'browser_type' && pick.text === undefined) return { ok: false, text: 'No text given.' };
     if (name === 'browser_key' && !pick.key) return { ok: false, text: 'No key given.' };
+    if (name === 'browser_upload' && (!pick.ref || !pick.path || !pick.path.trim())) return { ok: false, text: "Give the file field's ref and the file's path." };
     return askApp({ tool: name, ...pick });
   }
   return { ok: false, text: 'Unknown tool: ' + name };
