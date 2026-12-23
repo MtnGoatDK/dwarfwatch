@@ -430,14 +430,18 @@
     font: 12px/1.4 system-ui, sans-serif; cursor: pointer; opacity: 0;
   }
   .mini-pedit[hidden], .mini-pname[hidden], .mini-pact[hidden], .mini-pacts[hidden] { display: none; }
-  /* just left of the counts while you point at the line (or tab to them), taking no room otherwise; never
-     over the counts, which are the only way to open a running project's finished and closed sessions */
+  /* just left of the counts while you point at the line (or tab to them), lying over the end of the name so
+     nothing moves (a zero-wide anchor whose buttons overflow leftwards); never over the counts, which are
+     the only way to open a running project's finished and closed sessions */
   .mini-pacts {
-    order: 1; flex: none; display: inline-flex; gap: 2px; margin-left: auto; max-width: 0; overflow: hidden;
-    opacity: 0; pointer-events: none;
+    order: 1; flex: none; display: inline-flex; justify-content: flex-end; gap: 2px; width: 0; margin-left: auto;
+    position: relative; z-index: 1; white-space: nowrap; opacity: 0; pointer-events: none;
   }
-  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { max-width: none; opacity: 1; pointer-events: auto; }
-  .mini-pact { padding: 1px 6px; border: 0; border-radius: 4px; background: #241b14; color: #b3a594; font: 11.5px/1.4 system-ui, sans-serif; cursor: pointer; }
+  .mini-phead:hover .mini-pacts, .mini-pacts:focus-within { opacity: 1; pointer-events: auto; }
+  .mini-pact {
+    flex: none; padding: 1px 6px; border: 0; border-radius: 4px; background: #241b14; color: #b3a594;
+    box-shadow: -2px 0 0 #120e0b; font: 11.5px/1.4 system-ui, sans-serif; cursor: pointer;
+  }
   .mini-pact:hover, .mini-pact:focus-visible { background: #3a2e24; color: #f3e9dc; outline: none; }
   .mini-phead:hover .mini-pedit, .mini-pedit:focus-visible { opacity: 1; }
   .mini-pedit:hover, .mini-pedit:focus-visible { background: #2c231d; color: #f3e9dc; outline: none; }
