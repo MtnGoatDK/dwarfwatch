@@ -42,7 +42,8 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 log({ args: process.argv.slice(2) });
 
 const argAfter = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : ''; };
-let model = argAfter('--model') ? 'claude-' + argAfter('--model') + '-5-5' : 'claude-opus-5-5';
+const LATEST = { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2' };
+let model = LATEST[argAfter('--model')] || argAfter('--model') || LATEST.opus;
 const mode = argAfter('--permission-mode');
 // --worktree <name>: like the real CLI, it runs in <folder>/.claude/worktrees/<name> and reports that folder
 // (without git: the server checks for a repository first)
@@ -287,7 +288,7 @@ process.stdin.on('data', (chunk) => {
         setTimeout(() => out({ type: 'prompt_suggestion', suggestion: 'now read  it\nback', uuid: 'u-' + next, session_id: 'fake' }), 20);
       }
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_model') {
-      model = 'claude-' + m.request.model + '-5-5';
+      model = LATEST[m.request.model] || m.request.model;
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { model } } });
     } else if (m.type === 'control_request' && m.request && m.request.subtype === 'set_permission_mode') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { mode: m.request.mode } } });
@@ -443,7 +444,7 @@ process.stdin.on('data', (chunk) => {
         { name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '<optional custom summarization instructions>', builtin: true },
         { name: 'code-review', description: 'Review the current diff', argumentHint: '[low|high]', aliases: ['review'], builtin: true },
         { name: 'not a name', description: 'x' },
-      ], models: [], account: {} } } });
+      ], models: Object.entries(LATEST).map(([value, resolvedModel]) => ({ value, resolvedModel, supportsThinkingOff: false })), account: {} } } });
     }
   }
 });

@@ -2397,7 +2397,7 @@
       g.idle = s.status !== 'busy';
       g.context = (s.tokens && s.tokens.context) || 0;   // tokens sent with the latest model call
       g.output = (s.tokens && s.tokens.output) || 0;     // tokens written over the whole session
-      g.window = state.contextWindow || 1000000;
+      g.window = s.contextWindow || state.contextWindow || 1000000;
       g.openable = !!s.openable;
       const tier = (s.pricing && s.pricing.tier) || 'wood';
       if (g.tier && g.tier !== tier) G.tilesDirty = true;

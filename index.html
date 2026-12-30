@@ -1145,6 +1145,7 @@
     color: #d8c9b4; font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; color-scheme: dark;
   }
   .ch-opt:hover, .ch-opt:focus-visible { border-color: #4a3a2c; background: #241b14; outline: none; }
+  .ch-opt[hidden] { display: none; }
   .ch-opt:disabled { opacity: .6; cursor: progress; }
   .ch-opt option { background: #1b1511; color: #f3e9dc; }
   .ch-fieldrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
@@ -1394,7 +1395,7 @@
     <li data-tier="copper"><b>Copper</b> Haiku 5.5 · under $1</li>
     <li data-tier="iron"><b>Iron</b> Sonnet, Haiku 4.5 · $1–4</li>
     <li data-tier="gold"><b>Gold</b> Opus · $4–8</li>
-    <li data-tier="diamond"><b>Diamond</b> Fable, Mythos, fast Opus 5.5 · $8+</li>
+    <li data-tier="diamond"><b>Diamond</b> Fable, Mythos, fast Opus · $8+</li>
     <li data-tier="wood"><b>Wood</b> unknown model</li>
   </ul>
 
@@ -1563,7 +1564,7 @@ function renderExtras(el, s, now, contextWindow) {
   $('.stats', el).title =
     `Context sent with the latest model call: ${t.context.toLocaleString()} tokens. ` +
     `Output generated in this session: ${t.output.toLocaleString()} tokens. ` +
-    `The ${fmtTokens(contextWindow)} scale is an assumption; the real window is not recorded.`;
+    `The ${fmtTokens(contextWindow)} scale is ${contextWindowPick() ? 'the one picked in Settings' : "the model's usual window"}; the session's own is not recorded.`;
 }
 
 function renderCard(el, s, now, contextWindow) {
@@ -1628,7 +1629,7 @@ function render(state) {
       $('.chat-btn', el).addEventListener('click', () => openChat(id, true));
       cards.set(s.id, el);
     }
-    renderCard(el, s, now, state.contextWindow || 1000000);
+    renderCard(el, s, now, s.contextWindow || state.contextWindow || 1000000);
     groups[stateOf(s)].push({ s, el });
   }
   for (const [id, el] of cards) {
@@ -3997,12 +3998,13 @@ function renderOpts(c) {
   for (const sel of bar.querySelectorAll('.ch-opt')) {
     if (sel.disabled) continue; // being changed: leave it alone
     const kind = sel.dataset.kind;
+    if (kind === 'thinking') sel.hidden = !c.thinkingPicks; // most models decide this by the effort (see thinkingPicks in server.js)
     const value = kind === 'model' ? (modelAlias(c.model) || c.model || '') : kind === 'effort' ? c.effort || ''
       : kind === 'thinking' ? c.thinking || 'default' : c.mode || '';
     const key = value + '|' + (kind === 'model' ? c.model : '');
     if (sel.dataset.v === key) continue;
     sel.dataset.v = key;
-    // the CLI's full name ("Opus 5.5") once it has said; just the alias as picked keeps the choice's own label
+    // the CLI's full name ("Opus 5.6") once it has said; just the alias as picked keeps the choice's own label
     if (kind === 'model') fillPicker(sel, MODEL_CHOICES, value, c.model && c.model !== value ? modelLabel(c.model) : '', 'Default model');
     else if (kind === 'effort') fillPicker(sel, EFFORT_CHOICES, value, '', 'Effort');
     else if (kind === 'thinking') fillPicker(sel, THINKING_CHOICES, value, '', 'Thinking');
@@ -6019,7 +6021,7 @@ function chatSection() {
   }
   const win = make('select');
   win.ariaLabel = 'Context window';
-  for (const [v, label] of [['', `Dwarfwatch's default (${fmtTokens(serverContextWindow)})`], ['200000', '200K'], ['1000000', '1M']]) {
+  for (const [v, label] of [['', "The model's usual one"], ['200000', '200K'], ['500000', '500K'], ['1000000', '1M']]) {
     const o = make('option', '', label); o.value = v; win.append(o);
   }
   win.value = String(contextWindowPick() || '');
@@ -6027,8 +6029,8 @@ function chatSection() {
   win.addEventListener('change', () => store.set('dwarfwatch-context-window', win.value));
   const winRow = make('div', 'st-row');
   winRow.append(make('span', 'st-what', 'Context window'), win);
-  sec.append(row, winRow, make('p', 'sc-help', "What the cards and tunnel signs measure a session's context against. The real window " +
-    "isn't recorded in the transcripts, so pick the one your sessions run with. It applies with the next update."));
+  sec.append(row, winRow, make('p', 'sc-help', "What the cards and tunnel signs measure a session's context against. The transcripts " +
+    "don't record it, so it goes by the model; pick one if your sessions run with another. It applies with the next update."));
   return sec;
 }
 
@@ -6494,9 +6496,8 @@ function restartPolling() {
   schedulePoll(0);
 }
 
-// The context window the cards and tunnel signs measure against: the server's (CONTEXT_WINDOW, else 1M) unless
-// Settings → Chat picks one. The real window of a session is not recorded, so this is a scale, not a fact.
-let serverContextWindow = 1000000;
+// The context window the cards and tunnel signs measure against: the server's for each session (by its model, or
+// CONTEXT_WINDOW) unless Settings → Chat picks one. A session's own is not recorded, so this is a scale, not a fact.
 const contextWindowPick = () => Number(store.get('dwarfwatch-context-window')) || 0;
 async function tick(gen) {
   let state = null;
@@ -6505,7 +6506,8 @@ async function tick(gen) {
     showOffline(false);
     $('#server-error').hidden = res.ok;
     if (res.ok) state = withGrace(await res.json());
-    if (state) { serverContextWindow = state.contextWindow || serverContextWindow; state.contextWindow = contextWindowPick() || serverContextWindow; }
+    const pickedWindow = contextWindowPick();
+    if (state && pickedWindow) for (const s of state.sessions || []) s.contextWindow = pickedWindow;
   } catch (err) {
     showOffline(true);
     $('#server-error').hidden = true;

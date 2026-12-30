@@ -316,7 +316,8 @@ of its own (from the mine, the list or the jump hotkey) shows that panel.
 When Claude keeps a task list, it shows above the message box: how many tasks are done and what Claude is
 doing now, opening into the whole checklist (remembered). It shares a line with the background tasks below
 while both are folded; an opened one takes the width. It follows the CLI's task tools as well as the
-desktop app's list, so it works for every kind of session.
+desktop app's list. Claude Code gives newer models those tools only when `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` is
+set: Dwarfwatch sets it for the sessions it runs, so in a terminal of your own, set it yourself.
 
 In a session Dwarfwatch runs, what Claude runs in the **background** (a shell command, a subagent, a Monitor)
 shows above the message box too: how many are running, opening into each with what kind it is, how long it
@@ -424,7 +425,7 @@ CLI, so you can type into them from the chat panel:
   Sonnet, Haiku, Fable), the **effort** (low to max) and the **permission mode** (Ask, Accept edits, Auto,
   Plan, Don't ask), also when starting; they can be changed while the session runs (an effort change is
   sent as the `/effort` command, so it shows in the chat). Bypassing permissions is not offered. While it
-  runs, a fourth sets the **thinking budget**: the most tokens Claude may think with before it answers (4k,
+  runs, on an older model that still takes one, a fourth sets the **thinking budget**: the most tokens Claude may think with before it answers (4k,
   16k or 32k), **No thinking**, or **Default thinking**, the session's own;
 - `/btw` and a question asks Claude a **side question**: answered from the conversation so far, also while
   Claude works, without becoming part of it. The answer shows in a box above the message box; more `/btw`
@@ -529,8 +530,8 @@ hours as you set them. **Take a new reading** in the Usage panel opens it at the
   combination another app (or Windows) already has never reaches Dwarfwatch, so if nothing happens when
   you press one, try another. **Turn off** leaves only **N** within the page.
 - **Chat**: the text size; in the Dwarfwatch window, whether Claude may use a browser (the Browser panel); on the full page and in the pop-out, docked at the side or over the mine; and the
-  **Context window** the cards and tunnel signs measure against (the real one is not recorded, so pick the one
-  your sessions run with; by default the `CONTEXT_WINDOW` below).
+  **Context window** the cards and tunnel signs measure against (a session's own is not recorded, so by default it
+  goes by the model: 200K for Opus 4.6, Sonnet 4.6 and Haiku 4.5, 1M for the others).
 - **Editor** (the Dwarfwatch window): how the [Editor panel](#the-folder-panel) saves: **Save automatically**, and
   what happens when a file you're editing changes on disk. They apply to an open Editor at once.
 - **Usage meters:** the reading described [above](#plan-usage-an-estimate).
@@ -548,7 +549,7 @@ These environment variables are read when the server or the overlay app starts:
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | where Claude Code keeps its sessions and transcripts |
 | `DWARFWATCH_ROSTER` | `%LOCALAPPDATA%\Dwarfwatch\roster.json` | the dwarf roster and ore file |
 | `DWARFWATCH_CALIBRATION` | `%LOCALAPPDATA%\Dwarfwatch\usage-calibration.json` | the plan usage calibration |
-| `CONTEXT_WINDOW` | `1000000` | the context window size the tunnel signs measure against, unless Settings → Chat picks one |
+| `CONTEXT_WINDOW` | by model | one context window size for every session's sign, unless Settings → Chat picks one |
 | `DWARFWATCH_PORT` | `4777` | the port the overlay app connects to |
 | `DWARFWATCH_SERVER` | found next to the app | the `server.js` the overlay app starts when none is running |
 | `DWARFWATCH_CLAUDE` | `claude` | the command that runs the Claude Code CLI for sessions started from the chat (quote a path with spaces) |

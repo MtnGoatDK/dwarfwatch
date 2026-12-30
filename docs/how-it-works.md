@@ -57,8 +57,9 @@ the server reads the file as it is now to show the change as a diff (the line di
 
 Right after it starts a session, Dwarfwatch sends the CLI an `initialize` control request, as the Agent SDK
 does, and keeps the commands in its answer (name, description, argument hint, aliases) for the chat's
-suggestions, served by `/api/chat/commands` when you first type a **/**. Nothing else from that answer is
-kept (it also names the logged-in account). A CLI that doesn't answer it just means no suggestions.
+suggestions, served by `/api/chat/commands` when you first type a **/**. Of the rest of
+that answer (it also names the logged-in account) only the list of models is kept, in memory, for the thinking
+budget below. A CLI that doesn't answer it just means no suggestions.
 
 Replies show as they are written thanks to the CLI's `--include-partial-messages`: it sends the API's stream
 events as `stream_event` lines (`content_block_start`, `content_block_delta` with a `text_delta`,
@@ -138,8 +139,10 @@ its plain-words reading), `workspaceDirectories` and `originalCwd`. A rule can h
 be seen; the page shows them as `\u{..}`.
 
 The **thinking budget** is `{ subtype: 'set_max_thinking_tokens', max_thinking_tokens }`: `0` turns thinking
-off, a number is the budget (the CLI takes at least 1024) and `null` puts back the session's own. Unlike
-effort, it has a request of its own and takes effect at once. It is saved with the session, and set again
+off, a number is the budget (the CLI takes at least 1024) and `null` puts back the session's own. Newer
+models ignore it: they think as much as the effort calls for, and the CLI answers "success" all the same. The
+`models` in the CLI's answer to `initialize` say which (`supportsThinkingOff`), and the picker shows only where it
+does something. Unlike effort, it has a request of its own and takes effect at once. It is saved with the session, and set again
 with the same request when Dwarfwatch starts the session again. A **side question** (`/btw` in the box) is
 `{ subtype: 'side_question', question, history: [{ question, response }] }`, which answers `{ response }`
 from the conversation without adding to it, also while a turn runs; the page keeps the side questions
@@ -189,7 +192,9 @@ came from. In print mode the CLI only keeps and restores those copies with
 answer is "File rewinding is not enabled." That variable and `rewind_files` are what the Agent SDK uses, not
 documented on their own. Sessions also get the CLI's Artifact tools (`Artifact`, `ArtifactComments`,
 `ArtifactData`: create, edit and read claude.ai artifacts), which print mode leaves off unless
-`CLAUDE_CODE_ARTIFACT` is set, so Dwarfwatch sets it to `1` (an explicit `0` in its environment is kept). The
+`CLAUDE_CODE_ARTIFACT` is set, so Dwarfwatch sets it to `1` (an explicit `0` in its environment is kept).
+Likewise the task tools (`TaskCreate` and the like), which the CLI leaves out for newer models unless
+`CLAUDE_CODE_ENABLE_TODO_TOOLS` is set: Dwarfwatch sets it to `1`, for the chat's task list. For artifacts, the
 docs say only that print mode has them off by default; the variable was found in the CLI (2.1.314). Names you give, and archived sessions, are kept in
 `session-names.json` and `archived-sessions.json` next to the roster.
 

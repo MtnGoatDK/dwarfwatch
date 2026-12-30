@@ -12,8 +12,10 @@ const os = require('os');
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const PORT = Number(process.env.PORT) || 4777;
-// The transcripts do not record the model's context window, so the meter scale is an assumption.
-const CONTEXT_WINDOW = Number(process.env.CONTEXT_WINDOW) || 1000000;
+// The transcripts do not record a session's context window, so the meters go by its model (see
+// contextWindowOf); CONTEXT_WINDOW, when set, is used for every session instead.
+const CONTEXT_WINDOW_SET = Number(process.env.CONTEXT_WINDOW) || 0;
+const CONTEXT_WINDOW = CONTEXT_WINDOW_SET || 1000000;
 const CHUNK_BYTES = 4 * 1024 * 1024;
 const FEED_KEEP = 8;                    // tool calls remembered per transcript
 const FEED_SEND = 6;                    // tool calls sent to the page
@@ -22,22 +24,45 @@ const ORPHAN_QUIET_MS = 30 * 60 * 1000; // subagent with no output this long is 
 const WRITING_DONE_MS = 2 * 60 * 1000;  // a subagent whose last entry is text, quiet this long, is done
 const CACHE_IDLE_MS = 30 * 60 * 1000;   // forget transcripts nobody has asked about for this long
 
-// Anthropic API list prices, USD per 1M tokens [input, output], from the claude-api reference (cached 2026-11-03).
+// Anthropic API list prices, USD per 1M tokens [input, output], from the claude-api reference (cached 2026-11-03)
+// and, for the 5.6 models and Haiku 5.5's long prompts, from Claude Code 2.1.358.
 // Only used to rank models into pickaxe tiers; what you are actually billed depends on your plan.
 const PRICES = {
   'fable-5-2': [8, 40], 'mythos-5-2': [8, 40], 'fable-5-1': [10, 50], 'mythos-5-1': [10, 50], 'fable-5': [10, 50],
-  'opus-5-5': [4, 20], 'opus-5': [5, 25], 'opus-4-8': [5, 25], 'opus-4-7': [5, 25], 'opus-4-6': [5, 25],
-  'sonnet-5-5': [2, 10], 'sonnet-5': [2, 10], 'sonnet-4-6': [3, 15],
+  'opus-5-6': [4, 20], 'opus-5-5': [4, 20], 'opus-5': [5, 25], 'opus-4-8': [5, 25], 'opus-4-7': [5, 25], 'opus-4-6': [5, 25],
+  'sonnet-5-6': [2, 10], 'sonnet-5-5': [2, 10], 'sonnet-5': [2, 10], 'sonnet-4-6': [3, 15],
   'haiku-5-5': [0.1, 0.5], 'haiku-4-5': [1, 5],
 };
-const FAST_PRICES = { 'opus-5-5': [8, 40], 'fable-5-2': [16, 80], 'mythos-5-2': [16, 80], 'opus-5': [10, 50], 'opus-4-8': [10, 50] };
-const MODEL_ALIASES = { opus: 'opus-5-5', sonnet: 'sonnet-5-5', haiku: 'haiku-5-5', fable: 'fable-5-2' };
+const FAST_PRICES = { 'opus-5-6': [8, 40], 'opus-5-5': [8, 40], 'fable-5-2': [16, 80], 'mythos-5-2': [16, 80], 'opus-5': [10, 50], 'opus-4-8': [10, 50] };
+// Models that charge more for a long prompt: over this many tokens (cached ones included), these prices.
+const LONG_PRICES = { 'haiku-5-5': { over: 100000, price: [0.5, 2.5] } };
+const MODEL_ALIASES = { opus: 'opus-5-6', sonnet: 'sonnet-5-6', haiku: 'haiku-5-5', fable: 'fable-5-2' };
+// The context window Claude Code gives a model by default, where that is not 1M (get_context_usage's maxTokens
+// in 2.1.358). A setting such as /autocompact can change it for a session; the transcript doesn't say.
+const CONTEXT_WINDOWS = {
+  'opus-4-6': 200000, 'sonnet-4-6': 200000, 'haiku-4-5': 200000,
+};
+
+// "claude-opus-5-6[1m]", "claude-haiku-4-5-20251001" -> "opus-5-6", "haiku-4-5"
+const bareModel = (model) => String(model || '').toLowerCase().replace(/^claude-/, '').replace(/\[.*\]$/, '').replace(/-\d{8}$/, '');
+
+// A model's key in these tables. One newer than them counts as the current model of its family (opus-6 like opus).
+function modelKey(model) {
+  const bare = bareModel(model);
+  const family = (bare.match(/^[a-z]+/) || [''])[0];
+  return MODEL_ALIASES[bare] || (PRICES[bare] ? bare : MODEL_ALIASES[family] || bare);
+}
+
+// The window a session's context is measured against. More context than the model's default window means the
+// session runs with a larger one: 1M then.
+function contextWindowOf(model, context = 0) {
+  if (CONTEXT_WINDOW_SET) return CONTEXT_WINDOW_SET;
+  const w = CONTEXT_WINDOWS[modelKey(model)] || CONTEXT_WINDOW;
+  return context > w ? Math.max(w, CONTEXT_WINDOW) : w;
+}
 
 function pricing(model, speed) {
-  const bare = String(model || '').toLowerCase().replace(/^claude-/, '').replace(/\[.*\]$/, '').replace(/-\d{8}$/, '');
-  // A model newer than this table is priced like the current model of its family (opus-6 like opus).
-  const family = (bare.match(/^[a-z]+/) || [''])[0];
-  const key = MODEL_ALIASES[bare] || (PRICES[bare] ? bare : MODEL_ALIASES[family] || bare);
+  const key = modelKey(model);
   const fast = speed === 'fast' ? FAST_PRICES[key] : null;
   const price = fast || PRICES[key];
   if (!price) return { tier: 'wood', input: null, output: null, fast: false };
@@ -892,9 +917,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DRIVE_MODELS = ['opus', 'sonnet', 'haiku', 'fable']; // aliases the CLI takes; none: your default model
 const DRIVE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // --effort; none: your default
 // The thinking budget (set_max_thinking_tokens): default puts back the session's own, off is 0 (no
-// thinking), a number is the most tokens Claude may think with (the CLI takes 1024 at the least).
+// thinking), a number is the most tokens Claude may think with (the CLI takes 1024 at the least). Newer models
+// decide for themselves how much to think, by the effort, and ignore all of it: see thinkingPicks.
 const DRIVE_THINKING = ['default', 'off', '4000', '16000', '32000'];
 const thinkingTokens = (t) => (t === 'default' ? null : t === 'off' ? 0 : Number(t));
+// Does the thinking budget do anything for the session's model? From the models in the CLI's answer to
+// initialize: supportsThinkingOff is false for those that ignore it (all current ones; the CLI still answers
+// "success"). A CLI too old to say gets the picker as before; until it has answered, no picker.
+function thinkingPicks(models, model) {
+  if (!Array.isArray(models)) return false;
+  const known = models.filter((m) => m && typeof m.supportsThinkingOff === 'boolean');
+  if (!known.length) return true;
+  const want = bareModel(model || 'default');
+  const hit = known.find((m) => bareModel(m.resolvedModel) === want || bareModel(m.value) === want);
+  return !!hit && hit.supportsThinkingOff;
+}
 
 // The model a session gets when none is picked: Claude Code takes ANTHROPIC_MODEL, else model in your
 // settings (~/.claude/settings.json), else its own default for your account. That last one can't be read
@@ -950,11 +987,14 @@ const drivers = new Map(); // session id -> driver
 // ArtifactData) are off by default in print/SDK mode unless CLAUDE_CODE_ARTIFACT is set (seen in 2.1.314; not
 // in the docs, which only say print mode is off by default). An explicit CLAUDE_CODE_ARTIFACT=0 is kept, and
 // the enableArtifact setting, CLAUDE_CODE_DISABLE_ARTIFACT and a deny rule still turn them off.
+// Task tools are on: the CLI leaves TaskCreate and the like out for newer models unless
+// CLAUDE_CODE_ENABLE_TODO_TOOLS is set, and the chat's task list comes from them. An explicit value is kept.
 function driverEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!process.env.CLAUDECODE || k === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC)/i.test(k)) env[k] = v;
   env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = 'true';
   if (env.CLAUDE_CODE_ARTIFACT === undefined) env.CLAUDE_CODE_ARTIFACT = '1';
+  if (env.CLAUDE_CODE_ENABLE_TODO_TOOLS === undefined) env.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
   return env;
 }
 
@@ -1056,6 +1096,7 @@ function controlOf(sessionId) {
     model: d.model || d.asked || '',
     effort: d.effort, // what was asked for, '' for your default
     thinking: d.thinking, // the thinking budget asked for (DRIVE_THINKING), '' for the session's own
+    thinkingPicks: thinkingPicks(d.models, d.model || d.asked), // whether it does anything for this model
     mode: d.mode,
     // the CLI's guess at your next message, while nothing is going on
     suggestion: d.busy || d.ended || d.pending.size ? '' : d.suggestion,
@@ -1208,7 +1249,7 @@ function startDriver({ id, cwd, model, effort, mode, thinking, resume, text, ima
     if (!d.userEnded) setTimeout(() => { const now = drivers.get(id); if (!now || now === d) forgetDriven(id); }, DRIVE_CRASH_MS).unref();
   });
   // what can be typed with a /, for the chat's suggestions; asked first, as the Agent SDK does
-  controlCall(d, { subtype: 'initialize' }, (r) => { d.commands = commandsOf(r.commands); }, true);
+  controlCall(d, { subtype: 'initialize' }, (r) => { d.commands = commandsOf(r.commands); d.models = Array.isArray(r.models) ? r.models : []; }, true);
   if (d.thinking) controlCall(d, { subtype: 'set_max_thinking_tokens', max_thinking_tokens: thinkingTokens(d.thinking) }, () => {});
   if (restore) filesCheck(d, restore);
   if (text || (images && images.length)) sendToDriver(d, text, images);
@@ -3125,6 +3166,7 @@ function sessionEntry(file, now) {
       model: t ? t.model : '',
       pricing: pricing(t && t.model, t && t.speed),
       tokens: tokensOf(t),
+      contextWindow: contextWindowOf(t && t.model, t && t.context),
       prompt: t ? t.prompt : '',
       toolCalls: t ? t.toolCalls : 0,
       // when the last turn happened (survives app restarts, unlike statusUpdatedAt) and whether it asked you something
@@ -3163,8 +3205,10 @@ const usageScan = { files: new Map(), busy: false, summary: null, complete: fals
 function replyCost(model, u) {
   const p = pricing(model, u.speed);
   if (p.input == null) return 0;
-  const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1;
-  return (input * p.input + (u.output_tokens || 0) * p.output) / 1e6;
+  const fresh = u.input_tokens || 0, written = u.cache_creation_input_tokens || 0, read = u.cache_read_input_tokens || 0;
+  const long = LONG_PRICES[modelKey(model)];
+  const [inPrice, outPrice] = long && fresh + written + read > long.over ? long.price : [p.input, p.output];
+  return ((fresh + written * 1.25 + read * 0.1) * inPrice + (u.output_tokens || 0) * outPrice) / 1e6;
 }
 
 async function scanUsageFile(file) {
@@ -3889,7 +3933,7 @@ if (require.main === module) start();
 
 module.exports = {
   rulesOf, contextOf, clearToolsConfigs, toolsDir,
-  pricing, freshStats, ingest, jobsOf, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
+  pricing, contextWindowOf, thinkingPicks, driverEnv, freshStats, ingest, jobsOf, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, liveReading, takeLiveReading, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile, sleepIdle, DRIVE_MAX,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,

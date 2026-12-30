@@ -132,12 +132,12 @@
 
   const MODEL_CHOICES = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']];
 
-  // "claude-opus-5-5" -> "Opus 5.5" (a date or a context-size suffix is dropped)
+  // "claude-opus-5-6" -> "Opus 5.6" (a date or a context-size suffix is dropped)
   function modelLabel(id) {
     const m = /^(?:claude-)?([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(String(id).replace(/\[.*\]$/, ''));
     return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id);
   }
-  // the picker's alias for a model id ("claude-opus-5-5" -> "opus"), '' for none
+  // the picker's alias for a model id ("claude-opus-5-6" -> "opus"), '' for none
   const modelAlias = (id) => (MODEL_CHOICES.find(([alias]) => String(id).toLowerCase().includes(alias)) || [''])[0];
 
   // The label of the button that allows a permission prompt and takes the CLI's suggestion with it.

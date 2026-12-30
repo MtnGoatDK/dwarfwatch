@@ -58,6 +58,8 @@ test('pricing ranks models into pickaxe tiers', () => {
   assert.equal(dw.pricing('claude-opus-6', 'fast').tier, 'diamond');
   assert.deepEqual(dw.pricing('some-new-model'), { tier: 'wood', input: null, output: null, fast: false });
   assert.equal(dw.pricing(undefined).tier, 'wood');
+  assert.deepEqual(dw.pricing('claude-opus-5-6'), { tier: 'gold', input: 4, output: 20, fast: false });
+  assert.deepEqual(dw.pricing('claude-sonnet-5-6'), { tier: 'iron', input: 2, output: 10, fast: false });
 });
 
 // --- reading transcripts --------------------------------------------------------------------------
@@ -359,6 +361,44 @@ test('reply cost: cache writes cost more, cache reads less', () => {
   assert.equal(dw.replyCost('unknown-model', { input_tokens: 1e6 }), 0);
 });
 
+test('reply cost: Haiku 5.5 charges more for a prompt over 100k tokens, cached ones included', () => {
+  const cost = (u) => dw.replyCost('claude-haiku-5-5', u);
+  assert.ok(Math.abs(cost({ input_tokens: 1e5, output_tokens: 1000 }) - (0.01 + 0.0005)) < 1e-9);
+  assert.ok(Math.abs(cost({ input_tokens: 1000, cache_read_input_tokens: 1e5, output_tokens: 1000 }) - (0.0005 + 0.005 + 0.0025)) < 1e-9);
+});
+
+test('context window: by the model, or 1M once a session holds more than that', () => {
+  assert.deepEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001', 'claude-sonnet-7', ''].map((m) => dw.contextWindowOf(m)),
+    [1000000, 1000000, 1000000, 200000, 200000, 1000000, 1000000]);
+  assert.equal(dw.contextWindowOf('claude-sonnet-4-6', 199000), 200000);
+  assert.equal(dw.contextWindowOf('claude-sonnet-4-6', 300000), 1000000);
+});
+
+test('thinking budget: offered only where the CLI says the model takes it', () => {
+  const models = [{ value: 'default', resolvedModel: 'claude-opus-5-6', supportsThinkingOff: false }, { value: 'opus', resolvedModel: 'claude-opus-5-6', supportsThinkingOff: false },
+    { value: 'claude-opus-4-6', resolvedModel: 'claude-opus-4-6', supportsThinkingOff: true }];
+  assert.equal(dw.thinkingPicks(models, 'claude-opus-5-6[1m]'), false);
+  assert.equal(dw.thinkingPicks(models, 'opus'), false);
+  assert.equal(dw.thinkingPicks(models, ''), false, 'no model picked: the default one');
+  assert.equal(dw.thinkingPicks(models, 'claude-opus-4-6'), true);
+  assert.equal(dw.thinkingPicks([{ value: 'opus' }], 'opus'), true, 'a CLI that does not say: as before');
+  assert.equal(dw.thinkingPicks(undefined, 'opus'), false, 'not answered yet');
+});
+
+test('sessions get the task tools, unless the environment says otherwise', () => {
+  const was = process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, nested = process.env.CLAUDECODE;
+  delete process.env.CLAUDECODE;
+  try {
+    delete process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS;
+    assert.equal(dw.driverEnv().CLAUDE_CODE_ENABLE_TODO_TOOLS, '1');
+    process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS = '0';
+    assert.equal(dw.driverEnv().CLAUDE_CODE_ENABLE_TODO_TOOLS, '0');
+  } finally {
+    if (was === undefined) delete process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS; else process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS = was;
+    if (nested !== undefined) process.env.CLAUDECODE = nested;
+  }
+});
+
 test('usage: scaled by the calibration, and recalibrated when new numbers are typed over it', async () => {
   const now = Date.now(), min = 60 * 1000, iso = (t) => new Date(t).toISOString();
   const reply = (id, t) => ({ type: 'assistant', timestamp: iso(t), message: { id, model: 'claude-opus-5-5', role: 'assistant', content: [], usage: { output_tokens: 1e6 } } });
@@ -496,13 +536,13 @@ test('ledger: tokens and cost per session and project, today and over the last 7
   const today = dw.ledger('today', now);
   const a = today.sessions.find((x) => x.id === A), b = today.sessions.find((x) => x.id === B);
   assert.deepEqual({ ...a, last: 0 }, {
-    id: A, name: 'Alpha work', cwd: cwdA, project: 'alpha', model: 'claude-opus-5-5', cost: 20.1, sub: 0.1,
+    id: A, name: 'Alpha work', cwd: cwdA, project: 'alpha', model: 'claude-opus-5-5', cost: 20.5, sub: 0.5,
     input: 1000010, output: 1000000, replies: 2, unpriced: 0, last: 0, live: false,
   });
   assert.equal(a.last, now - hour, 'its subagent ran last');
   assert.deepEqual([b.name, b.cost, b.unpriced, b.output], ['tidy the beta docs', 0, 1, 7], 'today: only the unpriced reply');
   const alpha = today.projects.find((p) => p.cwd === cwdA);
-  assert.deepEqual([alpha.name, alpha.cost, alpha.sessions], ['alpha', 20.1, 1]);
+  assert.deepEqual([alpha.name, alpha.cost, alpha.sessions], ['alpha', 20.5, 1]);
   assert.equal(today.days.length, 0);
 
   const week = dw.ledger('week', now);
@@ -510,9 +550,9 @@ test('ledger: tokens and cost per session and project, today and over the last 7
   assert.deepEqual([bw.cost, bw.replies, bw.model], [10, 2, 'claude-sonnet-5-5'], 'three days ago counts, ten days ago does not');
   assert.equal(week.days.length, 7);
   assert.equal(week.days[3].from, new Date(now - 3 * day).setHours(0, 0, 0, 0), 'days start at local midnight');
-  assert.ok(week.days[3].cost >= 10 && week.days[6].cost >= 20.1);
+  assert.ok(week.days[3].cost >= 10 && week.days[6].cost >= 20.5);
   assert.ok(week.sessions.indexOf(week.sessions.find((x) => x.id === A)) < week.sessions.indexOf(bw), 'most expensive first');
-  assert.ok(week.total.cost >= 30.1 && week.total.sessions >= 2);
+  assert.ok(week.total.cost >= 30.5 && week.total.sessions >= 2);
 });
 
 test('diffs: what an Edit or Write asks to change, read against the file as it is now', () => {
@@ -728,7 +768,7 @@ test('http: the Claude CLI is checked before a session starts, and its problems 
     }
     assert.match(c.error, /isn't logged in.*claude auth login/);
     // started without a model: the one it reported is the default the form names from now on
-    assert.deepEqual((await cli(false)).defaultModel, { model: 'claude-opus-5-5', from: 'seen' });
+    assert.deepEqual((await cli(false)).defaultModel, { model: 'claude-opus-5-6', from: 'seen' });
   } finally {
     delete process.env.FAKE_CLAUDE_LOGGED_OUT;
     dw.endAllDrivers();
@@ -1252,7 +1292,7 @@ test('http: a session started with model, effort and mode, then changed while it
 
     // while it runs: model and mode through the CLI's requests, effort as the /effort command
     assert.equal((await post('settings', { id, model: 'sonnet', mode: 'acceptEdits' })).status, 200);
-    c = await until(id, (x) => x.model === 'claude-sonnet-5-5' && x.mode === 'acceptEdits', 'the new model and mode');
+    c = await until(id, (x) => x.model === 'claude-sonnet-5-6' && x.mode === 'acceptEdits', 'the new model and mode');
     assert.equal((await post('settings', { id, effort: 'high' })).status, 200);
     c = await until(id, (x) => x.effort === 'high' && !x.busy, 'the effort change');
     assert.ok(fs.readFileSync(FAKE_LOG, 'utf8').includes('"content":"/effort high"'));
@@ -2199,6 +2239,7 @@ test('http: side questions, MCP sign-in, permission rules, thinking budget and c
 
     // the thinking budget: a setting like effort, sent as set_max_thinking_tokens
     assert.equal((await control(id)).thinking, '');
+    assert.equal((await control(id)).thinkingPicks, false, 'not offered: this model ignores it');
     let status;
     assert.deepEqual((await askedAfter('set_max_thinking_tokens', async () => { status = (await post('settings', { id, thinking: '16000' })).status; })).request,
       { subtype: 'set_max_thinking_tokens', max_thinking_tokens: 16000 });
