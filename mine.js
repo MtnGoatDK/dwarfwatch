@@ -30,6 +30,7 @@
   const GNOME_SPACE = 2 * TILE; // px between gnomes when the tunnel has room (a gnome is 8 wide)
   const CALLS_FULL = 1500;      // tool calls at which a tunnel reaches the edge of the scene
   const SIDE_SHAFT = 3;         // tiles from a gallery's entrance to the side shaft down to its subsessions
+  const JOB_SPACE = 9;          // px between background gnomes when the tunnel has room
 
   const T = { SKY: 0, GRASS: 1, DIRT: 2, ROCK: 3, TUNNEL: 4, LADDER: 5 };
   const TIERS = {
@@ -97,6 +98,10 @@
     C: ['.oo..oo.', '.xx.....'],
   };
   const GNOME_BEARDS = ['#eee8dc', '#ddd6cb', '#c9c2b6', '#e8d9b0'];
+  // Background gnomes: one per job a session left running in the background (a shell command, a Monitor,
+  // a workflow). They stand at the back wall of its tunnel, dimmed and lit only by their own candle,
+  // tapping away with a little hammer, so a session whose dwarf has gone to the tavern still shows work.
+  const JOB_TUNICS = { Bash: '#7a5a3a', PowerShell: '#7a5a3a', Monitor: '#3f6f7a', Workflow: '#6b4a9a' };
   // Sprite geometry: size, foot anchor x, shoulder (pickaxe pivot), handle length, pick head half-width, lamp radius.
   const SPECS = {
     dwarf: { name: 'dwarf', body: BODY, legs: LEGS, w: 10, h: 15, ax: 4, sx: 8.5, sy: 9.5, handle: 9, head: 3, lamp: 22, eye: [6, 4] },
@@ -1634,6 +1639,7 @@
       c.fillStyle = (i % 3 === 0) ? edge : main;
       c.fillRect(cx - 3 + row + col, cy - 1 - row, 1, 1);
     }
+    drawJobs(c, g, lights);
     // cracks in the face
     if (g.dmg > 0 && g.len < g.max) {
       const fx = (g.ox + g.dir * (g.len + 1)) * TILE;
@@ -1642,6 +1648,33 @@
         CRACKS.slice(0, g.dmg * 3).forEach(([px, py]) => c.fillRect(fx + (g.dir > 0 ? px : TILE - 1 - px), y * TILE + py, 1, 1));
       }
     }
+  }
+
+  // The background gnomes (see JOB_TUNICS): from just past the cart towards the face, squeezed closer
+  // when there are many, two pixels up (further back), at two thirds strength. Drawn with the tunnel, so
+  // the dwarves and gnomes in front pass over them. Each leaves a spot for the tooltip in G.jobSpots.
+  function drawJobs(c, g, lights) {
+    const jobs = g.jobs || [];
+    if (!jobs.length) return;
+    const sp = SPECS.gnome, floor = (g.r0 + 3) * TILE - 2;
+    const near = 3 * TILE, far = Math.max(near, g.len * TILE - 4);
+    const space = jobs.length < 2 ? 0 : Math.min(JOB_SPACE, (far - near) / (jobs.length - 1));
+    jobs.forEach((j, k) => {
+      const h = strHash(j.id);
+      const cx = Math.round(g.ox * TILE + TILE / 2 + g.dir * (near + space * k));
+      const ox = cx - sp.ax, oy = floor - sp.h;
+      const tap = reduceMotion.matches ? 0 : ((G.time * 1.4 + (h % 100) / 100) % 1) < 0.5 ? 1 : 0; // hammer up, then down
+      c.save();
+      c.globalAlpha = 0.68;
+      if (g.dir < 0) { c.translate(cx * 2, 0); c.scale(-1, 1); }
+      c.drawImage(bodySprite(sp, JOB_TUNICS[j.tool] || '#5b6270', pick(GNOME_BEARDS, h), 'A', false, null), ox - 1, oy - 1);
+      // the hammer: a handle from the hand, its head up or down on the rock in front
+      c.fillStyle = '#8b5a2b'; c.fillRect(ox + sp.w, oy + 8 - tap, 1, 2);
+      c.fillStyle = '#9aa0a8'; c.fillRect(ox + sp.w - 1 + tap, oy + 7 - tap * 2, 2, 1);
+      c.restore();
+      lights.push({ x: cx, y: oy + 4, r: 11 + wave(3, h % 7) });
+      G.jobSpots.push({ x: cx, y: floor, w: sp.w, h: sp.h, job: j, g });
+    });
   }
 
   // A tunnel whose project has a colour: a faint haze of it hanging in the tunnel from the entrance to
@@ -1983,6 +2016,7 @@
     drawLodge(c, lights);
     drawHeadframe(c, lights);
     drawStore(c);
+    G.jobSpots = [];
     for (const id of G.order) drawGallery(c, G.galleries.get(id), lights);
 
     const crew = [...G.dwarves.values()].filter(visible).sort((a, b) => a.y - b.y || (a.role === 'lead') - (b.role === 'lead'));
@@ -2093,6 +2127,7 @@
       }
       c.fillStyle = g.state === 'ready' ? '#3ddc97' : g.state === 'done' ? '#8a8f99' : '#6ea8fe';
       c.beginPath(); c.arc(x + 9, y + h / 2 - 1, 3.5, 0, Math.PI * 2); c.fill();
+      if (g.state !== 'busy' && g.jobs && g.jobs.length) { c.strokeStyle = '#6ea8fe'; c.lineWidth = 1.5; c.stroke(); } // background jobs
       c.fillStyle = '#f6ead8';
       c.fillText(label, x + 17, y + h / 2 - 0.5);
       if (pctText) {
@@ -2274,6 +2309,15 @@
       if (visible(d) && Math.abs(d.x - ix) <= d.spec.w / 2 && iy >= d.y - d.spec.h - 2 && iy <= d.y + 1 && (!hit || d.y >= hit.y)) hit = d;
     }
     if (hit) return { text: hit.tip, session: hit.sessionId };
+    const job = (G.jobSpots || []).find((p) => Math.abs(p.x - ix) <= p.w / 2 && iy >= p.y - p.h - 2 && iy <= p.y + 1);
+    if (job) {
+      const j = job.job;
+      return {
+        text: `${gnomeName(j.id)}, background gnome\n${j.detail || 'A job in the background'}\n${j.tool || 'Background job'} · running for ${since(j.at)}` +
+          `\nWorking for: ${job.g.name}\nClick to read that session's conversation`,
+        session: job.g.id,
+      };
+    }
     const ns = G.newSign;
     if (ns && cx >= ns.x && cx <= ns.x + ns.w && cy >= ns.y && cy <= ns.y + ns.h) {
       return { text: 'Start a new Claude session here: pick a folder and type what it should do', newSession: true };
@@ -2282,8 +2326,8 @@
       if (cx >= s.x && cx <= s.x + s.w && cy >= s.y && cy <= s.y + s.h) {
         const g = G.galleries.get(s.id);
         return {
-          text: `${g.name}${g.project ? ' · ' + g.project : ''}\n${tokenLine(g)}\nTunnel: ${g.len} tiles for ${g.calls} tool calls · ${g.gems} of ${CART_FULL} ore in the cart\n` +
-            'Click to read its conversation',
+          text: `${g.name}${g.project ? ' · ' + g.project : ''}\n${tokenLine(g)}\nTunnel: ${g.len} tiles for ${g.calls} tool calls · ${g.gems} of ${CART_FULL} ore in the cart` +
+            jobsLine(g) + '\nClick to read its conversation',
           session: s.id,
         };
       }
@@ -2305,6 +2349,12 @@
     return null;
   }
 
+  // "40s", "12 min", "2 h 5 min"
+  const since = (at) => {
+    const s = Math.max(0, Math.round((Date.now() - (at || Date.now())) / 1000));
+    return s < 60 ? s + 's' : s < 3600 ? Math.round(s / 60) + ' min' : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  };
+  const jobsLine = (g) => (g && g.jobs && g.jobs.length ? `\n${g.jobs.length} background job${g.jobs.length === 1 ? '' : 's'} still running` : '');
   const kTokens = (n) => (n >= 999500 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n));
   // "Context: 650k of 1M (65%) · 312k tokens written"
   const tokenLine = (g) => (g.context
@@ -2356,6 +2406,7 @@
       g.project = s.project || '';
       g.color = PROJECT_COLORS[s.projectColor] || null;
       g.state = stateOf(s);
+      g.jobs = Array.isArray(s.jobs) ? s.jobs : []; // its background jobs (see drawJobs)
       g.parent = s.parent || null; // the session that started this one, if it is running (see layOut)
       // its pull requests, as the desktop app lists them; a newly merged one sets off a couple of rockets
       const prs = s.prs || null;
@@ -2396,7 +2447,7 @@
             (w ? `${w.xp - w.levelAt} of ${w.nextAt - w.levelAt} XP to level ${w.level + 1} · ${w.xp} XP over ${w.sessions} session${w.sessions === 1 ? '' : 's'}\n` : '') +
             tokenLine(G.galleries.get(s.id)) + '\n' +
             ({ ready: 'Needs you', done: 'Finished', busy: stepText(s.activity) })[stateOf(s)] +
-            '\nClick to read its conversation',
+            jobsLine(G.galleries.get(s.id)) + '\nClick to read its conversation',
         });
       }
       for (const a of s.agents) {

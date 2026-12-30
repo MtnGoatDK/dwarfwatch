@@ -131,9 +131,38 @@ function freshStats() {
     prompt: '', step: {}, tools: [], toolIds: new Set(),
     // the latest turn: when it last moved, and whether it ended by asking you something
     lastTurnAt: 0, turnAsk: false, turnText: '', pendingAsk: new Set(), interrupted: false,
+    jobs: new Map(), // background jobs still running: task id -> { tool, detail, at } (see jobOf)
     used: 0, ino: 0,
   };
 }
+
+// Background jobs: a shell command, a Monitor or a workflow Claude left running while the turn went on (or
+// ended). Its tool result names its task id: toolUseResult.backgroundTaskId for a shell command (also one
+// moved to the background), { taskId, timeoutMs } for a Monitor, { status: 'async_launched', taskType:
+// 'local_workflow', taskId } for a workflow. A background subagent is not one: it has its own transcript
+// and shows as a gnome (see listAgents). A job ends with a task notification that has a final status, which
+// the transcript holds twice: queued (written at once, even mid-turn) and as the turn it starts; or when
+// Claude stops it (TaskStop, KillShell). A Monitor that runs out of time has no status, only a last event
+// that says so, and one notification can end several jobs.
+const JOBS_KEEP = 30;
+const JOB_NOTE = /<task-notification>[\s\S]*?<\/task-notification>/g;
+const JOB_ENDED = /<status>(?:completed|failed|killed|stopped)<\/status>|<event>\[Monitor (?:expired|timed out)/;
+function jobOf(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (typeof r.backgroundTaskId === 'string') return r.backgroundTaskId;
+  if (typeof r.taskId !== 'string') return '';
+  return Number.isFinite(r.timeoutMs) || (r.status === 'async_launched' && r.taskType === 'local_workflow') ? r.taskId : '';
+}
+function endJobs(s, text) {
+  if (!s.jobs.size || typeof text !== 'string') return;
+  for (const [note] of text.matchAll(JOB_NOTE)) {
+    if (JOB_ENDED.test(note)) for (const [, id] of note.matchAll(/<task-id>([^<]+)<\/task-id>/g)) s.jobs.delete(id.trim());
+  }
+}
+// Those still running in this run of the CLI: one started before it (a session resumed later) died with the
+// CLI that ran it, and its end was never written.
+const jobsOf = (t, startedAt) => (t ? [...t.jobs].filter(([, j]) => !startedAt || j.at >= startedAt)
+  .map(([id, j]) => ({ id, tool: j.tool, detail: j.detail, at: j.at })) : []);
 
 // Did the turn end by asking the user something? Signs: you interrupted it, the desktop app's
 // wrap-up step carried a question, an AskUserQuestion prompt has no answer yet, or the final
@@ -205,6 +234,7 @@ function ingest(s, line) {
         s.step = { kind: 'tool', tool: call.tool, detail: call.detail };
         if (/wrap_up$/.test(b.name) && b.input && b.input.ask) s.turnAsk = true;
         if (b.name === 'AskUserQuestion') s.pendingAsk.add(b.id);
+        if ((b.name === 'TaskStop' || b.name === 'KillShell') && b.input) s.jobs.delete(String(b.input.task_id || b.input.shell_id || ''));
       } else if (b.type === 'thinking') {
         s.step = { kind: 'thinking' };
       } else if (b.type === 'text') {
@@ -215,7 +245,10 @@ function ingest(s, line) {
     return;
   }
 
+  if (d.type === 'queue-operation') { endJobs(s, d.content); return; }
+
   if (d.type === 'user' && m) {
+    if (d.origin && d.origin.kind === 'task-notification') endJobs(s, typeof m.content === 'string' ? m.content : resultText(m.content));
     if (d.isMeta || d.isCompactSummary) return;
     const human = !d.origin || d.origin.kind === 'human';
     let prompt = typeof m.content === 'string' ? m.content : '';
@@ -228,6 +261,11 @@ function ingest(s, line) {
           s.pendingAsk.delete(b.tool_use_id);
           const call = s.tools.find((t) => t.id === b.tool_use_id);
           if (call) call.state = b.is_error ? 'error' : 'ok';
+          const job = !b.is_error && jobOf(d.toolUseResult);
+          if (job) {
+            s.jobs.set(job, { tool: call ? call.tool : '', detail: call ? call.detail : '', at: Date.parse(d.timestamp) || 0 });
+            if (s.jobs.size > JOBS_KEEP) s.jobs.delete(s.jobs.keys().next().value);
+          }
         } else if (b.type === 'text' && typeof b.text === 'string') {
           texts.push(b.text);
         }
@@ -3094,6 +3132,7 @@ function sessionEntry(file, now) {
       activity: busyOutsideChat(s, t, now) ? { at: s.statusUpdatedAt, kind: 'compacting' } : activityOf(t),
       feed: t ? t.tools.slice(-FEED_SEND).reverse() : [], // newest first
       agents: transcript ? listAgents(transcript, now) : [],
+      jobs: jobsOf(t, s.startedAt || 0), // background jobs still running (see jobOf)
   };
 }
 
@@ -3850,7 +3889,7 @@ if (require.main === module) start();
 
 module.exports = {
   rulesOf, contextOf, clearToolsConfigs, toolsDir,
-  pricing, freshStats, ingest, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
+  pricing, freshStats, ingest, jobsOf, askedYou, readTranscript, listAgents, transcriptPath, freshChat, chatIngest, taskStep, readChat,
   levelOf, xpFor, assignDwarves, customiseDwarf, cleanSchedule, mineOre, haulOre, moveToStore,
   diffOf, mcpServersOf, replyCost, refreshUsage, usage: () => usageScan.summary, usageDetail, liveReading, takeLiveReading, ledger, patchOf, outputOf, imagesOf, widgetPage, WIDGET_CSP, commandsOf, rankFiles, filesOf, changeOf, checkCli, cleanReading, createServer, roster, recentSessions, endAllDrivers, resumeDriven, drivenFile, sleepIdle, DRIVE_MAX,
   nameOf, setSessionName, sessionName, shortName, cleanTitle, NAMES_FILE, projectName, projectOf, knownProjects, folderOf, folderFile, updateProject, PROJECTS_FILE,

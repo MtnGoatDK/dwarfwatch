@@ -184,6 +184,41 @@ test('a turn started by something else clears the question but keeps your prompt
   assert.deepEqual(s.step, { kind: 'thinking' });
 });
 
+test('background jobs: started by their tool result, ended by a final task notification or a stop', () => {
+  const ended = (id, status) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>x</tool-use-id>\n<status>${status}</status>\n<summary>s</summary>\n</task-notification>`;
+  const s = feed([
+    user('go'),
+    assistant([toolUse('t1', 'Bash', { command: 'npm test', description: 'Run the tests' }), toolUse('t2', 'Monitor', { description: 'Watch the build' }),
+      toolUse('t3', 'Workflow', {}), toolUse('t4', 'Bash', { command: 'make' }), toolUse('t5', 'TaskUpdate', {})]),
+    user([toolResult('t1')], { sec: 5, toolUseResult: { stdout: '', backgroundTaskId: 'b1' } }),
+    user([toolResult('t2')], { sec: 5, toolUseResult: { taskId: 'm1', timeoutMs: 300000, persistent: false } }),
+    user([toolResult('t3')], { sec: 5, toolUseResult: { status: 'async_launched', taskId: 'w1', taskType: 'local_workflow' } }),
+    user([toolResult('t4')], { sec: 5, toolUseResult: { stdout: 'built' } }),
+    user([toolResult('t5')], { sec: 5, toolUseResult: { success: true, taskId: '1' } }), // the task list, not a job
+  ]);
+  assert.deepEqual(dw.jobsOf(s, 0).map((j) => j.id), ['b1', 'm1', 'w1']);
+  assert.equal(dw.jobsOf(s, 0)[0].tool, 'Bash');
+  assert.equal(dw.jobsOf(s, Date.parse(at(6))).length, 0, 'started before this run of the CLI: gone with the one that ran it');
+  // a Monitor event has no final status; the shell command's end is queued at once
+  dw.ingest(s, JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>m1</task-id>\n<event>line</event>\n</task-notification>' + ended('b1', 'completed') }));
+  assert.deepEqual(dw.jobsOf(s, 0).map((j) => j.id), ['m1', 'w1']);
+  dw.ingest(s, JSON.stringify(user(ended('w1', 'failed'), { origin: { kind: 'task-notification' } })));
+  dw.ingest(s, JSON.stringify(user(ended('m1', 'completed')))); // quoted by you: not a notification
+  assert.deepEqual(dw.jobsOf(s, 0).map((j) => j.id), ['m1']);
+  dw.ingest(s, JSON.stringify(assistant([toolUse('t6', 'TaskStop', { task_id: 'm1' })], { id: 'm2' })));
+  assert.equal(dw.jobsOf(s, 0).length, 0);
+});
+
+test('background jobs: a Monitor out of time has only an event that says so, and one notification can end several', () => {
+  const monitor = (id) => user([toolResult('x')], { toolUseResult: { taskId: id, timeoutMs: 300000, persistent: false } });
+  const queued = (content) => JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content });
+  const s = feed([user('go'), monitor('m1'), monitor('m2'), monitor('m3')]);
+  dw.ingest(s, queued('<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "x"</summary>\n<event>[Monitor expired after 5m with no events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>'));
+  assert.deepEqual(dw.jobsOf(s, 0).map((j) => j.id), ['m2', 'm3']);
+  dw.ingest(s, queued('<task-notification>\n<task-id>m2</task-id>\n<task-id>m3</task-id>\n<status>stopped</status>\n</task-notification>'));
+  assert.equal(dw.jobsOf(s, 0).length, 0);
+});
+
 // --- files on disk ---------------------------------------------------------------------------------
 
 test('transcripts are read incrementally, whole lines only', () => {
